@@ -20,8 +20,9 @@ use ed25519_dalek::{Signer as _, SigningKey};
 
 use crate::account_identity::{account_identity_public_key, sign_account_device};
 use crate::credential::{
-    encode_base64url, encode_standard, CredentialPayload, CREDENTIAL_VERSION,
-    ED25519_PUBLIC_KEY_BYTES, TOKEN_PREFIX,
+    encode_base64url, encode_standard, BotCredentialPayload, CredentialPayload,
+    BOT_CREDENTIAL_VERSION, BOT_TOKEN_PREFIX, CREDENTIAL_VERSION, ED25519_PUBLIC_KEY_BYTES,
+    TOKEN_PREFIX,
 };
 use crate::error::{Error, Result};
 use crate::identity::TrustedServerKeys;
@@ -132,6 +133,34 @@ impl TestIssuer {
             exp: expires_at,
         };
         self.issue_payload(&payload)
+    }
+
+    /// Mint a `pdc3` for a bot's one device (docs/bots.md §The bot
+    /// credential), certified under [`Self::test_account_key`] of
+    /// `actor_id` as [`Self::issue`] does.
+    pub fn issue_bot(
+        &self,
+        actor_id: &str,
+        device_id: &str,
+        device_key: &[u8; ED25519_PUBLIC_KEY_BYTES],
+        issued_at: i64,
+        expires_at: i64,
+    ) -> Result<Vec<u8>> {
+        let account = Self::test_account_key(actor_id);
+        let payload = CredentialPayload {
+            v: BOT_CREDENTIAL_VERSION,
+            kid: self.kid.clone(),
+            actor_id: actor_id.to_string(),
+            device_id: device_id.to_string(),
+            device_key: encode_standard(device_key),
+            account_key: encode_standard(&account_identity_public_key(&account)?),
+            account_sig: encode_standard(&sign_account_device(&account, device_key)?),
+            iat: issued_at,
+            exp: expires_at,
+        };
+        let encoded = serde_json::to_vec(&BotCredentialPayload::of(&payload))
+            .map_err(|err| Error::invalid(format!("could not encode a payload: {err}")))?;
+        Ok(self.issue_raw(BOT_TOKEN_PREFIX, &encoded))
     }
 
     /// The account key [`Self::issue`] signs `actor_id`'s devices under:

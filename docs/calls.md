@@ -2,7 +2,7 @@
 # Calls
 
 **Status:** describes the protocol as implemented by the `peachy-protocol`
-0.2.0 release. **Revision:** 1, 2026-11-19. **Editor:** Peachy Social, Inc.
+0.3.0 release. **Revision:** 2, 2026-11-22. **Editor:** Peachy Social, Inc.
 
 This document specifies the cryptography of a Peachy call as the MLS core
 implements it: how a call's media keys come out of the conversation's MLS
@@ -181,6 +181,8 @@ then Expand (RFC 5869). `frame_key` is the same in both schedules.
 
 `mls/core/src/call/media.rs`, with the codec in `signal.rs` and the key
 functions in `keys.rs`. These keep a group call's keys to the devices in it.
+A bot seated in the chat joins only with the `call` grant, and what members'
+devices take from it is in [Bots](bots.md#calls).
 
 **What each participant holds.**
 - **A media secret**: 32 random bytes per device and call
@@ -228,8 +230,8 @@ recipient, another call, or as if from another sender (fixture rows
 **Joining.**
 1. `call_media_start(call_id, participant_id, session_id, track_names)`
    draws the secret and the key pairs and keeps the session and tracks for
-   grants. `participant_id` is the id the server's `JoinCall` answered (an
-   rpc of the media server's room, outside this protocol's proto). The core
+   grants. `participant_id` is the id the server answered the join with (a
+   call rpc of the media server's room, outside this protocol's proto). The core
    refuses to seal a `Joined` naming any other id, and refuses a `start`
    naming an id this call's `remove` took out. The server MUST answer every
    join with a fresh random UUID that names no account and is never handed
@@ -245,8 +247,19 @@ grants it to the newcomer alone (`rotated = false`). The others see that
 `MediaKey`, with its generation and no grant for them, and advance their copy
 of the sender's secret to match.
 
+**Bound again.** A participant that dropped this device (a heartbeat it
+missed) binds it anew from its next signed `Joined` as a newcomer, with no
+key of this device's, and grants it an advance. So an advance granted to
+this device by a leaf that already granted it a key since its last `start`,
+and that it has not since seen leave (a stale drop or its signed `Left`),
+is answered with one `call_media_share` that begins after it, at most one
+such share per 10 s in a call, a sooner advance answered by the next one.
+The first grant from each leaf, and the first after a signed `Joined` from
+it under a call key other than its last one since this device's `start` (a
+fresh core there), answers this device's own join and is not answered.
+
 **Leaving.** A participant is gone when its signed `Left` arrives, when its
-heartbeat goes stale (the client calls `call_media_remove` with its leaf), or
+heartbeat goes stale (below; the client calls `call_media_remove` with its leaf), or
 when this device honors a `Remove` of it (`call_media_remove_participant`
 with its participant id; the core then refuses any signed `Joined` under that
 id for the rest of the call, and a `Remove` of this device's own id ends its
@@ -256,6 +269,24 @@ not do: the leaver could advance too), grants it to those that remain
 (`rotated = true`), and switches its sending key to it
 `CALL_MEDIA_ROTATE_DELAY_MS` (5 s) later, so the others hold the new key
 before the first frame under it.
+
+**Going stale, and binding again.** These rules say only when the `Joined`
+a client already sends goes out.
+
+- **Stale.** A participant goes stale after 30 s with no `Joined` from it,
+  signed or live, judged only while this device's event stream and media
+  session are up; when either comes back, every participant's 30 s starts
+  again. A participant silent for 90 s (as long as the server keeps one) is
+  dropped regardless. A check that runs more than 15 s after the one before
+  drops nobody and counts everyone as heard.
+- **Ask and answer.** A live `Joined` from a participant this device hasn't
+  bound gets this device's own signed `Joined` (the ask), and so does any
+  signed `Joined` from another participant (the answer). Never to one
+  removed from the call, nor to the same participant twice in 30 s, nor
+  within 10 s of this device's own last signed `Joined` unless the signed
+  one is from a participant not bound here. A device whose every `Joined` is
+  signed needs neither. A device that drops but neither asks nor answers
+  leaves whoever it dropped unbound until the next epoch.
 
 The core seals every `Left` signed, whichever door the client used. Sealing
 one that names the participant id the last `start` named ends this device's
@@ -426,7 +457,7 @@ order, inside that lane, rather than through `SendSealed`.
 media-server session itself. The admin's device commits the MLS Remove, then
 asks the server, through a call rpc out of scope here, to evict the removed
 participants with an operation signed by the link's admin key
-(`EvictCallParticipantsRequest.admin_op`, op 4): Ed25519 over
+(op 4): Ed25519 over
 `"peachy call link op v1" ‖ 0x00 ‖ room_id ‖ u8(4) ‖ i64be(issued_at_ms) ‖ nonce`,
 whose 16-byte nonce is the first 16 bytes of
 `SHA-256("peachy call link remove v1" ‖ call_id ‖ (u16be(len) ‖ participant_id)…)`
@@ -500,7 +531,7 @@ message CallSignal {
     RaiseHand  raise_hand  = 8;  // MLS lane: an in-call control
     React      react       = 9;  // MLS lane: an in-call control
     RemoteMute remote_mute = 10; // MLS lane: an in-call control
-    Remove     remove      = 11; // MLS lane: a group admin's act
+    Remove     remove      = 11; // MLS lane: an admin's; of a bot, any person's in the call
     MediaState media       = 12; // MLS lane: an in-call control
     Direct     direct      = 13; // MLS lane: a direct 1:1 call's SDP
     MediaKey   media_key   = 14; // MLS lane: media secrets, granted to participants only
@@ -733,9 +764,11 @@ bound. Because they are stored, a device:
    drops it;
 2. takes, per sender, the latest `Media` and `RaiseHand` in MLS order.
 
-`Remove` counts only from a group admin, and is always dropped in a 1:1. Each
-client checks the sender is an admin itself, and once it honors a `Remove`
-it never shows that participant id again, nor does its core bind it (R-K10).
+`Remove` counts from a group admin, or from any person in the call when it
+names a bot's participant
+([Removing a bot from a call](bots.md#removing-a-bot-from-a-call)); never in
+a 1:1. Each client checks this itself; once it honors one, it never
+shows that participant id again, nor does its core bind it (R-K10).
 MLS's own generation check protects the MLS lane from replay.
 
 ## Ringing
@@ -800,8 +833,9 @@ client feeds it what happened and does what the effects say.
   freshness check and asks the block first. A blocked caller rings nothing and
   hears nothing: no `Direct`, no `busy`, no hangup, no `need_permission`, no
   marks or typing ([Blocked accounts](sealed-messages.md#blocked-accounts)).
-  A caller this person has not accepted is told `need_permission` in a 1:1,
-  whatever the offer's age, and rings nothing.
+  A caller this person has not accepted, and who is neither a Friend nor a
+  Contact, is told `need_permission` in a 1:1, whatever the offer's age, and
+  rings nothing.
 - **Answered, declined or busy elsewhere.** A ringing device that hears this
   account's own answer, decline or busy stops and records which
   ([The ring is a message](#the-ring-is-a-message)).
@@ -857,14 +891,15 @@ any field it sees (D1).
 A hang-up turns this device's microphone, camera and screen share off, and
 closes every media connection of the call, before anything else, as local
 work. A client MUST NOT wait for the `Hangup` or `Left` to be sealed or
-sent, or for `LeaveCall`, before stopping capture: a seal waits in the
+sent, or for the media server to let it leave, before stopping capture
+(the media server's rpcs are outside this protocol's proto): a seal waits in the
 conversation's queue behind every call frame peers send, and a send waits on
 the network. The same holds for a decline, a ring timeout, a failure and a
 removal.
 
 What tells the others follows, best effort: the `Hangup` (a 1:1, or a group
 caller still alone), the `Left`, the end of this device's media keys, and
-`LeaveCall`. A client SHOULD wait for these a bounded time or not at all; if
+the leave sent to the media server. A client SHOULD wait for these a bounded time or not at all; if
 they never arrive, the others see this device's media stop, and the server
 ends its session by the heartbeat timeout.
 
@@ -1018,10 +1053,12 @@ Requirements on the core and on every client, tested in
   only. The grace window is for frame keys alone (D7).
 - **R-K10. In a group call, being in the call is the key boundary**
   ([Participant media keys](#participant-media-keys)). A client:
-  1. joins with `start` (under the participant id `JoinCall` answered), then
+  1. joins with `start` (under the participant id the media server answered), then
      a signed `Joined`, then `share`, and sends every envelope a door returns
      in `send`, in order. A `start` that fails fails the join;
-  2. on a participant's heartbeat going stale calls `remove` with its leaf,
+  2. on a participant's heartbeat going stale
+     ([Participant media keys](#participant-media-keys)) calls `remove` with
+     its leaf,
      and on a `Remove` it honors calls `remove` with the participant id; for
      its own id, the core ends this device's participation as `end` does, and
      the client seals its own `Left` and leaves;
@@ -1044,7 +1081,10 @@ Requirements on the core and on every client, tested in
   8. on `CALL_STATE_LOST` from `keys` or from sealing its `Joined`, while it
      is in the call, joins the keys again under the same participant id and
      session ([Participant media keys](#participant-media-keys), lost state),
-     and ends the call if that `start` fails.
+     and ends the call if that `start` fails;
+  9. calls `share` to answer an advance (`rotated = false`) from a
+     participant that bound it again, as **Bound again** in
+     [Participant media keys](#participant-media-keys) says.
 - **R-K11. The core runs no group call on the shared key.** It refuses a
   `Joined` without both call keys or naming a session, and any op it does
   not list, and takes no grant sealed to an X25519 key. A direct

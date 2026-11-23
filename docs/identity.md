@@ -2,7 +2,7 @@
 # Device identity
 
 **Status:** describes the protocol as implemented by the `peachy-protocol`
-0.2.0 release. **Revision:** 1, 2026-11-19. **Editor:** Peachy Social, Inc.
+0.3.0 release. **Revision:** 2, 2026-11-22. **Editor:** Peachy Social, Inc.
 
 This document specifies who a Peachy client is: how a person signs in, how
 each install registers a device key, the server-signed `pdc1` credential an
@@ -36,8 +36,8 @@ Four keys are involved:
 | Key | Size | Who holds it | Purpose |
 |---|---|---|---|
 | Device signing key | Ed25519, 32-byte seed | One install | Signs the device's MLS leaf, approvals and the two-digit exchange. |
-| Account key | 32 random bytes | Every approved device of the account; for a person who sets a PIN, the PIN vault, sealed under a key derived from the PIN | Unlocks the [account store](account-store.md) and derives the account identity key. The server never holds it, except for Peachy's own store-review accounts ([Security considerations](#security-considerations)). |
-| Account identity key | Ed25519, derived from the account key | Every approved device of the account; the vault's copy of the account key derives it | Certifies each device of the account. Its public half is what the security code is computed from. |
+| Account key | 32 or 64 random bytes ([The held account key](account-store.md#the-held-account-key)) | Every approved device of the account; for a person who sets a PIN, the PIN vault holds the store key, sealed under a key derived from the PIN | The store key unlocks the [account store](account-store.md); the identity root derives the account identity key. The server never sees either short of guessing the PIN, except for Peachy's own store-review accounts ([Security considerations](#security-considerations)). |
+| Account identity key | Ed25519, derived from the identity root | Every approved device of the account | Certifies each device of the account. Its public half is what the security code is computed from. |
 | Server credential key | Ed25519 | The Peachy server | Signs `pdc1` credentials. Its public half is published. |
 
 ## Signing in
@@ -77,7 +77,7 @@ device key.
 ### UnlockRegistration
 
 The registration lock is a switch a certified device turns on, with a PIN.
-While it stands, a sign-in must also prove it holds the account key, which
+While it stands, a sign-in must also prove it holds the store key, which
 the person's PIN recovers from a PIN vault. Setting the PIN, the vault and
 unlocking are not specified here: their rpcs are not in the published
 proto, and `RegistrationLockChallenge` carries only:
@@ -142,6 +142,7 @@ NOT match on an empty install id.
 | `account_identity_key`, `account_signature` | 32 and 64 bytes, both or neither. See [The account identity key](#the-account-identity-key). |
 | `mls` | `true` on the MLS row only. |
 | `key_proof` | 64 bytes or empty. See [Taking over a row](#taking-over-a-row). A client SHOULD send it on every registration. |
+| `restore_lock_token` | 32 bytes or empty. The registration lock's token, sent with the account certificate by a device that restored from the PIN under a new identity key. See [Who may certify](#who-may-certify), PIN restore. |
 
 The response carries:
 
@@ -166,8 +167,9 @@ Server behavior:
 - When the server holds no credential signing key, the call fails with
   `failed_precondition`.
 - A bad account signature, or wrong sizes, is `invalid_argument`. An account
-  identity key different from the pinned one is `failed_precondition`: the
-  device holds a stale account key. The client MUST NOT drop the key or its
+  identity key different from the pinned one is `failed_precondition`, short
+  of a PIN restore ([Who may certify](#who-may-certify)): the device holds a
+  stale account key. The client MUST NOT drop the key or its
   store on that answer. It registers without the signature, so the row
   becomes `pending`, and waits to be let in: if the account really started
   over, the new key arrives in a box.
@@ -291,8 +293,7 @@ below and every rejection, with fixed seeds.
 An actor id or device id is 1 to 64 bytes, each one of `A-Z`, `a-z`, `0-9`,
 `.`, `_` or `-`. Peachy's server issues only lowercase UUIDs and refuses to
 sign a credential naming anything else. A verifier MUST refuse any other id
-as `malformed`, and the core refuses one as an argument wherever a client
-names a device to it (`is_valid_id` in `mls/core/src/credential.rs`). An id
+as `malformed` (`is_valid_id` in `mls/core/src/credential.rs`). An id
 never carries a separator such as a newline or the `#` of the
 [new-device notice](#what-the-adder-checks)'s long form. Lists of ids cross
 the native boundary length-prefixed, never joined by a character
@@ -421,14 +422,19 @@ key to what a build carries.
 
 ## The account identity key
 
-Each account has one Ed25519 identity key. Every holder of the account key
-derives it, so no second secret exists:
+Each account has one Ed25519 identity key. Every device that holds the
+account key derives it from the key's identity root
+([The held account key](account-store.md#the-held-account-key)):
 
 ```
-seed = HKDF-SHA256(ikm = account_key (32 bytes), salt = empty,
+seed = HKDF-SHA256(ikm = identity_root (32 bytes), salt = empty,
                    info = "peachy account identity v1", L = 32)
 identity key = Ed25519 key pair from seed
 ```
+
+The device that creates the account, starts it over or restores it from the
+PIN mints the identity root; every other device gets it in an approval's box
+([Fetching and opening the account key](#fetching-and-opening-the-account-key)).
 
 It signs one statement per device, the **account certificate**:
 
@@ -441,13 +447,26 @@ The signature is 64 bytes. Verifiers MUST use Ed25519 `verify_strict`.
 `mls/core/src/account_identity.rs` implement it; `mls/fixtures/device-link.json`
 pins it.
 
+It signs a second statement, the **guest signer certificate**, carried on
+every guest order (`ac`, [Guest orders](sealed-messages.md#guest-orders),
+which says how a device proves it):
+
+```
+"peachy guest signer v1" || 0x00 || lp(guest group id) || lp(actor id) || stamp_key (32 bytes)
+```
+
+`lp` is a u8 length, then the bytes; both ids are lowercase. Verifiers MUST
+use `verify_strict`. `sign_guest_signer` and `verify_guest_signer` in the
+same file implement it.
+
 A device that holds the account key certifies itself: it sends
 `account_identity_key` and `account_signature` in `RegisterDevice` for its MLS
 row. The server:
 
 1. verifies the signature, and refuses a bad one with `invalid_argument`;
 2. pins the first identity key it sees for the account, and refuses any other
-   with `failed_precondition`;
+   with `failed_precondition` (only [ClaimSoleDevice](#claimsoledevice) clears
+   the pin, and only a PIN restore moves it: [Who may certify](#who-may-certify));
 3. admits it ([Who may certify](#who-may-certify));
 4. sets `Device.account_certified`;
 5. copies both values into the credential as `account_key` and `account_sig`.
@@ -471,12 +490,24 @@ when one of these holds:
   certified.
 - **PIN restore.** The account has a PIN, and in the last hour this same
   login, holding no certified device, asked the PIN vault for a restore or
-  unlocked the registration lock. The server first signs out every other
-  install and session of the account (revoked as by
-  [RevokeDevice](#revokedevice), their approvals voided), which leaves this
-  install the only device. The identity key does not change. A restore signs
-  out once: the login's mark is spent. It is read only when neither Relaunch
-  nor Approved admits the certificate.
+  unlocked the registration lock. The vault gives back the store key; the
+  restoring device mints a new identity root and certifies itself under the
+  new identity key it derives. In a governed group it proves itself with
+  the account's stamp key, which the store key derives, and keeps its seat
+  and role ([Restored from the PIN](delivery.md#restored-from-the-pin)). It sends `restore_lock_token`, the
+  registration lock's token derived from the store key
+  ([Key derivation domains](account-store.md#key-derivation-domains)). The
+  server takes the new identity key only when the login's mark is live, the
+  token matches the lock's salted hash, and the key is not one the account
+  has retired; otherwise the certificate is refused as stale. The server
+  then retires the old identity key, voids every certificate under it, pins
+  the new one, and signs out every other install and session of the account
+  (revoked as by [RevokeDevice](#revokedevice), their approvals voided),
+  which leaves this install the only device. Every peer sees
+  [Security code changed](#security-code-changed). The store stays: the
+  store key did not change. A restore signs out once: the login's mark is
+  spent. For a certificate under the pinned identity key, the mark is read
+  only when neither Relaunch nor Approved admits it.
 
 A certificate that none of these admits is dropped, not refused: the row
 registers uncertified and becomes `pending`. A client MUST be ready for that:
@@ -502,7 +533,9 @@ judges only the second half of the rule in
 ### The first device
 
 The first device of an account finds no box and no pinned identity key. It
-mints a fresh 32-byte account key, keeps it, certifies itself with it, and
+mints a fresh account key in the two-key form
+([The held account key](account-store.md#the-held-account-key)), keeps it,
+certifies itself with it, and
 only then writes the account store's first manifest (see
 [Account store](account-store.md#a-device-without-the-key)): the store serves
 only a certified device. A device MUST NOT mint an account key when
@@ -744,7 +777,7 @@ a restart.
 | `device_id` | The pending device. |
 | `approver_device_id` | The caller's own approving device. |
 | `signature` | The approval signature, below. |
-| `account_key_box` | The account key sealed to the pending device: a version-3 box (1213 bytes). The server also accepts a 93-byte version-1 box, and refuses any other size or none. |
+| `account_key_box` | The account key sealed to the pending device: a version-3 box (1245 bytes for the two-key form, 1213 for the one-key form). The server also accepts a version-1 box (125 or 93 bytes), and refuses any other size or none. |
 | `signed_out_box` | The approver's signed-out list, `{"v":1,"keys":[…]}` (at most 64 lowercase-hex keys), sealed under the account key to the pending device's id ([Key derivation domains](account-store.md#key-derivation-domains)); returned by `FetchAccountKey`. Optional, at most 8 KiB. |
 
 The approval signature is made with the approver's device signing key over:
@@ -758,7 +791,7 @@ and `verify_device_approval` in `mls/core/src/device_link.rs` implement it.
 
 | Refusal | Code |
 |---|---|
-| Same id twice; box neither 93 nor 1213 bytes; bad signature | `invalid_argument` |
+| Same id twice; box not 93, 125, 1213 or 1245 bytes; bad signature | `invalid_argument` |
 | Either device is not the caller's | `not_found` |
 | The calling login is not the approver's; approver revoked | `permission_denied` |
 | Approver not certified; subject revoked or not pending | `failed_precondition` |
@@ -857,10 +890,11 @@ e   = 32 random bytes;  E = X25519(e, 9)
 ikm = X25519(e, R) || X25519(a, R)          (refuse an all-zero output)
 key = HKDF-SHA256(ikm, salt = empty,
                   info = "peachy account key v1" || 0x00 || A || B || id (ASCII), L = 32)
-box = 0x01 || E (32) || nonce (12) || AES-256-GCM(key, nonce, account_key (32), aad = E)
+box = 0x01 || E (32) || nonce (12) || AES-256-GCM(key, nonce, account_key (64 or 32), aad = E)
 ```
 
-The box is 1 + 32 + 12 + 32 + 16 = 93 bytes. To open, the recipient computes
+The box is 1 + 32 + 12 + 64 + 16 = 125 bytes for the two-key form, or 93
+for the one-key form; the box carries the held key whole. To open, the recipient computes
 `X25519(r, E) || X25519(r, A_x)` with its own secret `r` and the approver's
 mapped key `A_x`.
 
@@ -874,10 +908,11 @@ enc, k_pq  = HPKE SetupBaseS(L, info) then Export(exporter_context = empty, L = 
 ikm        = X25519(e, R) || X25519(a, R) || k_pq      (refuse an all-zero X25519 output)
 key        = HKDF-SHA256(ikm, salt = empty, info, L = 32)
 box        = 0x03 || E (32) || enc (1120) || nonce (12) ||
-             AES-256-GCM(key, nonce, account_key (32), aad = 0x03 || E || enc)
+             AES-256-GCM(key, nonce, account_key (64 or 32), aad = 0x03 || E || enc)
 ```
 
-The box is 1 + 32 + 1120 + 12 + 32 + 16 = 1213 bytes. To open, the recipient
+The box is 1 + 32 + 1120 + 12 + 64 + 16 = 1245 bytes for the two-key form, or
+1213 for the one-key form. To open, the recipient
 derives its X-Wing private key from the seed of the `L` it posted, runs
 `SetupBaseR(enc, info)` and the same export, and computes the two X25519
 agreements as for version 1. A recipient that posted no `L` MUST refuse a
@@ -957,7 +992,9 @@ under.
 
 After opening the box, the device keeps the account key, certifies itself
 with `RegisterDevice`, and only then reads the store, which serves only a
-certified device. A restore from the PIN vault takes the same order. A key
+certified device. A restore from the PIN vault takes the same order, with the
+store key the vault gives back and an identity root the device mints
+([Who may certify](#who-may-certify), PIN restore). A key
 that does not open the store's manifest is not treated as no key: the device
 MUST NOT write the store with it, and MUST keep it and its floor and MUST NOT
 mint a key over it. A held key whose floor is above 0 has opened the store
@@ -1052,7 +1089,8 @@ The restoring device closes each restore with at most one answer:
   closes unanswered. In a browser each step on the mark runs under a lock
   shared by the account's tabs, taken for at most 20 seconds.
 - The device keeps only the keys whose certificate verifies under the account
-  identity key it derives, and never its own key (`note_restore_signed_out`,
+  identity key it derives (none, after a restore under a new identity key,
+  whose peers reseat the person instead), and never its own key (`note_restore_signed_out`,
   which checks each certificate again; the first answer kept for a restore
   wins). It then spends the mark and ignores every later answer.
 - Any approval this device makes closes the restore: with no answer kept yet,
@@ -1142,8 +1180,9 @@ is not the caller's, and `permission_denied` when the kept device did not
 register under the calling login, or when `keep_device_ids` names a row that
 is neither that device's twin nor a row the same login registered.
 
-The client then mints a fresh account key, writes a fresh store and certifies
-itself under it.
+The client then mints a fresh account key in the two-key form, writes a
+fresh store and certifies itself. The account identity key changes, so every other device is signed out
+and every peer sees [Security code changed](#security-code-changed).
 
 **Seating the device that started over.** Its new account key is refused
 beside the person's old leaves ([One account key per person](#one-account-key-per-person)),
@@ -1155,8 +1194,7 @@ key package carrying an account certificate, only when the named leaves are
 all of that person's leaves, never for the committer's own person, and never
 for the same device or device key. The key package's account key MUST be
 new: when every named leaf carries the same account key, the device is an
-ordinary add, which removes nobody (a PIN restore keeps the key, and its old
-leaves go by their revocations); named leaves under different account keys
+ordinary add, which removes nobody; named leaves under different account keys
 are refused; and a key the device saw the person move away from
 (`account_retired` in `mls/core/src/storage.rs`) is refused for good. So a
 reseat is always a [security-code change](#security-code-changed) for every
@@ -1194,8 +1232,9 @@ connects again loses it. The removed device sees what any removed device sees
 
 ## The MLS leaf
 
-A leaf carries exactly one credential: the device's `pdc1`, with the account
-certificate inside, as a `BasicCredential`. Its signature key is the device
+A leaf carries exactly one credential, as a `BasicCredential`: the device's
+`pdc1` with the account certificate inside, or a bot's `pdc3`
+([The bot credential](bots.md#the-bot-credential)). Its signature key is the device
 key.
 
 ### What the adder checks
@@ -1330,8 +1369,8 @@ actor id; it cannot make a certificate under the person's real key. A device
 pins no key for its own actor, so the rule below is what keeps such a device
 out of the person's own groups.
 
-Every member MUST refuse, as `account_key_conflict`, a commit that adds a leaf
-when:
+Every member MUST refuse, as `account_key_conflict`, a commit whose Add
+proposals add a leaf when:
 
 - the leaf's actor is the reader's own and its account identity key is not
   the reader's own; or
@@ -1347,10 +1386,14 @@ same verdict. Leaves a commit does not add are not judged against each
 other, so a tree that already holds two keys for one person does not freeze;
 nobody joins it by Welcome until the old leaves are gone.
 
-A person whose account [started over](#claimsoledevice) has a new key. Their
-new devices are seated in a group only after the leaves of their old devices
-have left it ([Revocation reaches a seated leaf through the roster](#revocation-reaches-a-seated-leaf-through-the-roster)),
-and peers then see [Security code changed](#security-code-changed). The first
+A person whose account [started over](#claimsoledevice), or who restored
+from the PIN ([Who may certify](#who-may-certify)), has a new key. Their
+new devices join by Welcome only once their old leaves have left
+([Revocation reaches a seated leaf through the roster](#revocation-reaches-a-seated-leaf-through-the-roster));
+in a governed group, a device restored from the PIN rejoins by resync
+beside them and removes them
+([Restored from the PIN](delivery.md#restored-from-the-pin)). Peers then see
+[Security code changed](#security-code-changed). The first
 time a device sees an actor, it takes that actor's key on the server's word.
 
 ### Refreshing a seated leaf
@@ -1612,9 +1655,9 @@ refuse a new message as `expired`, rolled back like any refusal
 ## The security code
 
 Two people compare a 60-digit code to check that each holds the other's real
-account identity key. It changes only when a person's account identity key
-changes, which is after [ClaimSoleDevice](#claimsoledevice) or
-`became_sole_device`. Adding or removing a device never changes it.
+account identity key. It changes only when the person's account identity key
+does: after [ClaimSoleDevice](#claimsoledevice), `became_sole_device` or a PIN
+restore ([Who may certify](#who-may-certify)). Adding or removing a device never changes it.
 
 ### Computing it
 
@@ -1747,8 +1790,8 @@ A client:
 
 - MUST keep the device seeds and the account key in storage that is bound to
   this device and excluded from every platform backup, sync and
-  device-transfer path (the PIN vault's copy, sealed under a key derived
-  from the PIN, is the one exception);
+  device-transfer path (the PIN vault's copy of the store key, sealed under a
+  key derived from the PIN, is the one exception);
 - MUST NOT fall back to an exportable key where the platform cannot hold one.
   A browser SHOULD hold the plain device key as a non-extractable WebCrypto
   key;
@@ -1779,9 +1822,9 @@ What this document trusts:
   vouches for the first sight of an account's identity key. Comparing
   security codes ([The security code](#the-security-code)) is the check that
   does not rest on it.
-- **The account certificate does not name its account.** Which account a
-  certified device belongs to is the server's word
-  ([The account identity key](#the-account-identity-key)).
+- **The account certificate does not name its account or its kind.** Which
+  account a certified device belongs to, and whether it is a bot's, is the
+  server's word ([The account identity key](#the-account-identity-key)).
 - **Keys are only as safe as the client keeps them.** The device key is a raw
   Ed25519 seed in the client's key store
   ([The key stores](#the-key-stores)). Code that reads the app's memory, or

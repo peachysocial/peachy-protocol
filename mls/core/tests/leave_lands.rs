@@ -125,7 +125,7 @@ fn bo_leaves_and_cy_commits(w: &mut World) -> Vec<u8> {
         queue(&mut w.bo_laptop, proposal);
     }
     let bundle =
-        w.cy.commit_proposed_leaves(G)
+        w.cy.commit_proposals(G)
             .unwrap()
             .expect("Cy has a leave to commit");
     w.cy.merge_pending_commit(G).expect("merge the leave");
@@ -232,7 +232,7 @@ fn a_commit_that_takes_the_epoch_first_gets_the_leave_proposed_again() {
     for member in [&mut w.bo_laptop, &mut w.cy, &mut w.di] {
         follow(member, &update.commit);
     }
-    assert!(w.cy.commit_proposed_leaves(G).unwrap().is_none());
+    assert!(w.cy.commit_proposals(G).unwrap().is_none());
 
     // Bo's stub follows the update and proposes again, at the new epoch.
     let again = w.bo_phone.follow_leave(G, &update.commit).unwrap();
@@ -249,7 +249,7 @@ fn a_commit_that_takes_the_epoch_first_gets_the_leave_proposed_again() {
     for proposal in &again {
         queue(&mut w.cy, proposal);
     }
-    let bundle = w.cy.commit_proposed_leaves(G).unwrap().expect("a leave");
+    let bundle = w.cy.commit_proposals(G).unwrap().expect("a leave");
     w.cy.merge_pending_commit(G).unwrap();
     assert_bo_left(follow(&mut w.ada, &bundle.commit));
     assert_bo_left(follow(&mut w.di, &bundle.commit));
@@ -281,7 +281,7 @@ fn the_stub_is_out_of_sight_but_its_envelopes_still_open() {
         Err(Error::NoSuchGroup)
     ));
     assert!(matches!(
-        w.bo_phone.commit_proposed_leaves(G),
+        w.bo_phone.commit_proposals(G),
         Err(Error::NoSuchGroup) | Ok(None)
     ));
     // The roster is hidden, but the leave can still be addressed.
@@ -340,7 +340,7 @@ fn the_leave_survives_a_restart() {
     for proposal in &again {
         queue(&mut w.cy, proposal);
     }
-    let bundle = w.cy.commit_proposed_leaves(G).unwrap().expect("a leave");
+    let bundle = w.cy.commit_proposals(G).unwrap().expect("a leave");
     w.cy.merge_pending_commit(G).unwrap();
     assert!(w
         .bo_phone

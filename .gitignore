@@ -5,6 +5,7 @@
 /mls/swift/.swiftpm/
 /mls/wasm/pkg/
 /mls/wasm/pkg-node/
+/mls/keytrans-node/pkg/
 node_modules/
 .DS_Store
 ._*

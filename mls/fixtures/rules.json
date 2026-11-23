@@ -30,7 +30,8 @@
     "",
     "The 'by-reference/' cases carry byReference: true, a proposal sent on its own or",
     "named by a commit through its reference rather than carried inline. Peachy",
-    "takes none but a leave; it defaults to false, every proposal a commit carries inline.",
+    "takes a leave, an Update of the proposer's own leaf and an Add, each judged as its",
+    "proposer's by the group's policy; it defaults to false, every proposal a commit carries inline.",
     "A leave is a Remove by reference with removesOwnLeaf: true, the removed leaf being",
     "one of the proposer's own person's. It defaults to false.",
     "",
@@ -450,24 +451,24 @@
     },
     {
       "id": "by-reference/remove",
-      "why": "A proposal BY REFERENCE - sent on its own, or named by a commit through its reference - is a member's change that a different member commits. Every Peachy change is a commit carrying its own proposals inline, so none is taken: refused when it arrives, before the proposal store, and refused inside a commit. Without this, a queued Remove from somebody who may not remove would ride into an admin's ordinary commit and be judged as the admin's.",
+      "why": "A proposal BY REFERENCE - sent on its own, or named by a commit through its reference - is a member's change that a different member commits. A Remove of somebody else's leaf is never one: refused when it arrives, before the proposal store, and refused inside a commit. Without this, a queued Remove from somebody who may not remove would ride into an admin's ordinary commit.",
       "call": "evaluate",
       "proposal": { "kind": "remove", "sender": "member", "byReference": true },
       "expect": { "decision": "deny", "reason": "proposal_by_reference", "reasonCode": 23 }
     },
     {
       "id": "by-reference/leave",
-      "why": "A LEAVE: a member cannot commit its own removal, so it proposes the removal of its own person's leaves on their own and another member commits them. The one proposal by reference Peachy takes. The group's policy lets anybody remove their own leaves.",
+      "why": "A LEAVE: a member cannot commit its own removal, so it proposes the removal of its own person's leaves on their own and another member commits them. The group's policy lets anybody remove their own leaves.",
       "call": "evaluate",
       "proposal": { "kind": "remove", "sender": "member", "byReference": true, "removesOwnLeaf": true },
       "expect": { "decision": "allow" }
     },
     {
-      "id": "by-reference/leave-is-a-remove",
-      "why": "Only a Remove is a leave. Any other kind by reference is refused, whatever removesOwnLeaf says.",
+      "id": "by-reference/update-of-another-leaf",
+      "why": "An Update by reference changes only its proposer's own leaf, as any Update does.",
       "call": "evaluate",
-      "proposal": { "kind": "update", "sender": "member", "byReference": true, "removesOwnLeaf": true },
-      "expect": { "decision": "deny", "reason": "proposal_by_reference", "reasonCode": 23 }
+      "proposal": { "kind": "update", "sender": "member", "byReference": true, "targetsSenderLeaf": false },
+      "expect": { "decision": "deny", "reason": "update_of_another_leaf", "reasonCode": 8 }
     },
     {
       "id": "by-reference/leave-sender-first",
@@ -485,17 +486,17 @@
     },
     {
       "id": "by-reference/add",
-      "why": "Every kind, the ordinary ones included: an Add by reference is refused like the rest.",
+      "why": "An Add by reference is taken: a member of a group whose admins alone commit adds by proposal where the group's policy lets them, and the policy judges it as the proposer's add.",
       "call": "evaluate",
       "proposal": { "kind": "add", "sender": "member", "byReference": true },
-      "expect": { "decision": "deny", "reason": "proposal_by_reference", "reasonCode": 23 }
+      "expect": { "decision": "allow" }
     },
     {
       "id": "by-reference/update",
-      "why": "An Update can only travel by reference, so a member's own leaf changes through the committer's update path (self_update, refresh_credential) and never through a proposal.",
+      "why": "An Update of the proposer's own leaf by reference is taken: a key update or a renewal from a member of a group whose admins alone commit, committed by an admin's device.",
       "call": "evaluate",
       "proposal": { "kind": "update", "sender": "member", "byReference": true },
-      "expect": { "decision": "deny", "reason": "proposal_by_reference", "reasonCode": 23 }
+      "expect": { "decision": "allow" }
     },
     {
       "id": "by-reference/sender-first",

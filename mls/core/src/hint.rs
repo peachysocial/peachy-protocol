@@ -235,8 +235,7 @@ pub struct MessagePeek {
 
 /// Read a group message's epoch and content hint without any key. `None` for
 /// bytes that are not a group message at all. A carried commit
-/// ([`crate::carried_commit`]), and a steward's veto frame around either
-/// ([`crate::steward`]), is read by its commit.
+/// ([`crate::carried_commit`]) is read by its commit.
 pub fn peek_message(message: &[u8]) -> Option<MessagePeek> {
     let message = crate::carried_commit::split_carried(message).ok()?.commit;
     let incoming = MlsMessageIn::tls_deserialize_exact(message).ok()?;

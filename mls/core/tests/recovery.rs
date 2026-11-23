@@ -145,17 +145,27 @@ fn the_rules_replay_the_apps_fixture() {
                     "{name}: {started}"
                 );
             } else {
+                let strands = stuck.note_behind(
+                    b"g",
+                    e["localEpoch"].as_u64().unwrap(),
+                    e["atMs"].as_i64().unwrap(),
+                    e["lastDrainStartedAtMs"].as_i64(),
+                );
                 assert_eq!(
-                    stuck.note_behind(
-                        b"g",
-                        e["localEpoch"].as_u64().unwrap(),
-                        e["atMs"].as_i64().unwrap(),
-                        e["lastDrainStartedAtMs"].as_i64(),
-                    ),
+                    strands,
                     e["stuck"].as_bool().unwrap(),
                     "{name} at {}",
                     e["atMs"]
                 );
+                if strands {
+                    let governed = c["governed"].as_bool() == Some(true);
+                    assert_eq!(
+                        RecoveryStep::stuck(governed).name(),
+                        e["step"].as_str().unwrap_or("rejoin_stuck"),
+                        "{name} at {}",
+                        e["atMs"]
+                    );
+                }
             }
         }
         assert!(!stuck.note_behind(b"other", 4, 10_000_000, None), "{name}");

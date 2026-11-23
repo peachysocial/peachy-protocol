@@ -46,7 +46,7 @@ fn every_roster_case_gets_the_verdict_it_expects() {
         failures.len(),
         failures.join("\n")
     );
-    for call in ["handle", "seal", "open", "judge"] {
+    for call in ["handle", "seal", "open", "judge", "capabilities", "welcome"] {
         assert!(calls.contains(call), "no `{call}` case");
     }
 }

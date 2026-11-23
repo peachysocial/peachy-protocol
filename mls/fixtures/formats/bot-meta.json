@@ -1,0 +1,867 @@
+{
+  "_about": [
+    "Golden cases for the bot keys of the group's own state (the `peachy_group_meta` value): `bot`, `pol.bot`, `bots`, `bat`, `bap`, and `rb` inside `inv` and each `dir` entry.",
+    "Normative: docs/bots.md §The chat's bot keys. Who may change each key is judged by the core, not here.",
+    "The value is parsed as group-meta.json says (strict JSON; an unknown top-level key is kept and written back). This table pins only the bot keys, and how each one reads when it is absent or unreadable. Every unreadable key reads as its CLOSED value, never as permission: an unreadable `bot` as \"off\", `pol.bot` as \"adm\", `bots` as unreadable (null: every seated bot leaf is then unnamed, and a device addresses none of them), `bap` as on with nothing approved.",
+    "`bot` reads as one of three modes: \"off\", \"member\" (On: the chat seats bots) or \"dm\" (a person-to-bot chat, set only at its founding). ABSENT, it reads as \"member\" outside a direct chat and as \"off\" in a direct chat (`dm: true`): no bot reads a direct chat between people. \"invoke\", written by no current writer, reads exactly as absent. \"member\" with `dm: true`, \"dm\" without it, and anything else read as \"off\". A writer writes Off as \"off\", and On by leaving the key out (or writing \"member\").",
+    "`bots`: at most `maxBots` entries `{a, by, at, o, gr}`, distinct `a`. `a`, `by` and `o` are ids, `at` a non-negative integer at most 9007199254740991 (unix seconds), `gr` a sorted, repeat-free subset of `grants`. An unknown key inside an entry is ignored. One bad entry makes the whole list unreadable. A bot's history is not in its entry: what it is given is a history share, made as for a person (docs/sealed-messages.md §History shares).",
+    "`bap` (a community's own group): `{on, ask, why, ok}`, three JSON booleans and at most `maxApproved` distinct bot ids. Absent is null; present and unreadable is the closed value. `rb`: at most `maxReadingBotHandles` handles `[a-z0-9_]{3,30}`; anything else reads as none.",
+    "`parse` gives a whole value and the bot keys in long names: `mode` (`bot`), `policyBot` (`pol.bot`), `bots` (entries as `actor`, `addedBy`, `addedAt`, `owner`, `grants`), `approval` (`bap`), `readingBots` (`rb` of `inv` and of each `dir` entry, in order). A value that is not a readable JSON object gives null. `encode` gives the long names and the exact bot keys a writer writes (the rest of the value is group-meta.json's).",
+    "`bat`: a non-negative integer, the largest `at` any seating in the group was written with; absent, 0. The commit that seats a bot writes its entry's `at` and the group's `bat` both as `seatingAt`: the later of now (unix seconds) and `bat` + 1, so no two seatings in a group share an `at`, and a re-add is always a new seating, but never more than 9007199254740991 (2^53 - 1, the largest `at` that reads): at that ceiling `bat` saturates, and a seating there writes it again. `seatingAt` gives `bat` as the value holds it (null when absent) and `now`; null when `bat` does not read (a value past the ceiling included), and no seating is then written.",
+    "Ids, handles, names and keys in these cases are test values; nothing here is, or could be mistaken for, a real one.",
+    "To replay: run each case through your own implementation of the format and compare the result with the case's expectation, field by field."
+  ],
+  "maxBots": 8,
+  "maxApproved": 100,
+  "maxReadingBotHandles": 8,
+  "grants": [
+    "call",
+    "post",
+    "react"
+  ],
+  "cases": [
+    {
+      "id": "parse/none",
+      "why": "A chat with no bot keys reads every one as its default: On, and admins decide who seats a bot.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"]}",
+      "expect": {
+        "mode": "member",
+        "policyBot": "adm",
+        "bots": [],
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/off",
+      "why": "Off is written; it is the only way a group says no to bots.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"bot\":\"off\"}",
+      "expect": {
+        "mode": "off",
+        "policyBot": "adm",
+        "bots": [],
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/reads-everything",
+      "why": "The spec's example: a group that seats a bot that reads everything.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"bot\":\"member\",\"pol\":{\"bot\":\"adm\"},\"bots\":[{\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794400000,\"o\":\"44444444-4444-4444-8444-444444444444\",\"gr\":[\"post\",\"react\"]}]}",
+      "expect": {
+        "mode": "member",
+        "policyBot": "adm",
+        "bots": [
+          {
+            "actor": "b0b0b0b0-0000-4000-8000-000000000001",
+            "addedBy": "11111111-1111-4111-8111-111111111111",
+            "addedAt": 1794400000,
+            "owner": "44444444-4444-4444-8444-444444444444",
+            "grants": [
+              "post",
+              "react"
+            ]
+          }
+        ],
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/member",
+      "why": "On, written out, and members may seat bots.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"bot\":\"member\",\"pol\":{\"bot\":\"any\",\"add\":\"any\"}}",
+      "expect": {
+        "mode": "member",
+        "policyBot": "any",
+        "bots": [],
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/invoke",
+      "why": "\"invoke\" reads exactly as absent: On.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"bot\":\"invoke\"}",
+      "expect": {
+        "mode": "member",
+        "policyBot": "adm",
+        "bots": [],
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/unknown-mode",
+      "why": "A mode this build does not know is off.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"bot\":\"everything\"}",
+      "expect": {
+        "mode": "off",
+        "policyBot": "adm",
+        "bots": [],
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/mode-not-a-string",
+      "why": "So is a mode that is not a string.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"bot\":1}",
+      "expect": {
+        "mode": "off",
+        "policyBot": "adm",
+        "bots": [],
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/dm-mode-outside-a-dm",
+      "why": "\"dm\" names a person-to-bot chat; in a group it is off.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"bot\":\"dm\"}",
+      "expect": {
+        "mode": "off",
+        "policyBot": "adm",
+        "bots": [],
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/bot-dm",
+      "why": "A person-to-bot chat.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"dm\":true,\"bot\":\"dm\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"]}",
+      "expect": {
+        "mode": "dm",
+        "policyBot": "adm",
+        "bots": [],
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/member-in-a-dm",
+      "why": "No bot reads a direct chat between people.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"dm\":true,\"bot\":\"member\"}",
+      "expect": {
+        "mode": "off",
+        "policyBot": "adm",
+        "bots": [],
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/absent-in-a-dm",
+      "why": "A direct chat between people with no `bot` key: off.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"dm\":true}",
+      "expect": {
+        "mode": "off",
+        "policyBot": "adm",
+        "bots": [],
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/invoke-in-a-dm",
+      "why": "\"invoke\" in a direct chat reads as absent there: off.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"dm\":true,\"bot\":\"invoke\"}",
+      "expect": {
+        "mode": "off",
+        "policyBot": "adm",
+        "bots": [],
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/pol-bot-unknown",
+      "why": "An unknown `pol.bot` is the admins'.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"pol\":{\"bot\":\"everyone\"}}",
+      "expect": {
+        "mode": "member",
+        "policyBot": "adm",
+        "bots": [],
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/pol-not-an-object",
+      "why": "So is a `pol` that is not an object.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"pol\":\"open\"}",
+      "expect": {
+        "mode": "member",
+        "policyBot": "adm",
+        "bots": [],
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/two-bots",
+      "why": "Entries keep the order they were added in.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"bot\":\"member\",\"bots\":[{\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794400000,\"o\":\"44444444-4444-4444-8444-444444444444\",\"gr\":[\"post\",\"react\"]},{\"a\":\"b0b0b0b0-0000-4000-8000-000000000002\",\"by\":\"22222222-2222-4222-8222-222222222222\",\"at\":1794400100,\"o\":\"0a0a0a0a-0000-4000-8000-000000000001\",\"gr\":[]}]}",
+      "expect": {
+        "mode": "member",
+        "policyBot": "adm",
+        "bots": [
+          {
+            "actor": "b0b0b0b0-0000-4000-8000-000000000001",
+            "addedBy": "11111111-1111-4111-8111-111111111111",
+            "addedAt": 1794400000,
+            "owner": "44444444-4444-4444-8444-444444444444",
+            "grants": [
+              "post",
+              "react"
+            ]
+          },
+          {
+            "actor": "b0b0b0b0-0000-4000-8000-000000000002",
+            "addedBy": "22222222-2222-4222-8222-222222222222",
+            "addedAt": 1794400100,
+            "owner": "0a0a0a0a-0000-4000-8000-000000000001",
+            "grants": []
+          }
+        ],
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/entry-extra-key",
+      "why": "An unknown key inside an entry is ignored.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"bots\":[{\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794400000,\"o\":\"44444444-4444-4444-8444-444444444444\",\"gr\":[\"post\",\"react\"],\"z\":1}]}",
+      "expect": {
+        "mode": "member",
+        "policyBot": "adm",
+        "bots": [
+          {
+            "actor": "b0b0b0b0-0000-4000-8000-000000000001",
+            "addedBy": "11111111-1111-4111-8111-111111111111",
+            "addedAt": 1794400000,
+            "owner": "44444444-4444-4444-8444-444444444444",
+            "grants": [
+              "post",
+              "react"
+            ]
+          }
+        ],
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/old-history-key",
+      "why": "An `sh` left by an earlier writer is an unknown key, and ignored: a bot's history is a share, not its entry.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"bots\":[{\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794400000,\"o\":\"44444444-4444-4444-8444-444444444444\",\"gr\":[\"post\",\"react\"],\"sh\":\"days:0\"}]}",
+      "expect": {
+        "mode": "member",
+        "policyBot": "adm",
+        "bots": [
+          {
+            "actor": "b0b0b0b0-0000-4000-8000-000000000001",
+            "addedBy": "11111111-1111-4111-8111-111111111111",
+            "addedAt": 1794400000,
+            "owner": "44444444-4444-4444-8444-444444444444",
+            "grants": [
+              "post",
+              "react"
+            ]
+          }
+        ],
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/old-member-sets",
+      "why": "`ab`, `nv` and `ctx` are not bot keys: kept and written back as any unknown key, and read as nothing.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"bot\":\"member\",\"bots\":[{\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794400000,\"o\":\"44444444-4444-4444-8444-444444444444\",\"gr\":[\"post\",\"react\"]}],\"ctx\":true,\"ab\":[\"AAAAAAAAAAA\"],\"nv\":7}",
+      "expect": {
+        "mode": "member",
+        "policyBot": "adm",
+        "bots": [
+          {
+            "actor": "b0b0b0b0-0000-4000-8000-000000000001",
+            "addedBy": "11111111-1111-4111-8111-111111111111",
+            "addedAt": 1794400000,
+            "owner": "44444444-4444-4444-8444-444444444444",
+            "grants": [
+              "post",
+              "react"
+            ]
+          }
+        ],
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/bots-too-many",
+      "why": "Nine entries is one too many.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"bots\":[{\"a\":\"b0b0b0b0-0000-4000-8000-000000000010\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794400000,\"o\":\"44444444-4444-4444-8444-444444444444\",\"gr\":[\"post\",\"react\"]},{\"a\":\"b0b0b0b0-0000-4000-8000-000000000011\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794400000,\"o\":\"44444444-4444-4444-8444-444444444444\",\"gr\":[\"post\",\"react\"]},{\"a\":\"b0b0b0b0-0000-4000-8000-000000000012\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794400000,\"o\":\"44444444-4444-4444-8444-444444444444\",\"gr\":[\"post\",\"react\"]},{\"a\":\"b0b0b0b0-0000-4000-8000-000000000013\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794400000,\"o\":\"44444444-4444-4444-8444-444444444444\",\"gr\":[\"post\",\"react\"]},{\"a\":\"b0b0b0b0-0000-4000-8000-000000000014\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794400000,\"o\":\"44444444-4444-4444-8444-444444444444\",\"gr\":[\"post\",\"react\"]},{\"a\":\"b0b0b0b0-0000-4000-8000-000000000015\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794400000,\"o\":\"44444444-4444-4444-8444-444444444444\",\"gr\":[\"post\",\"react\"]},{\"a\":\"b0b0b0b0-0000-4000-8000-000000000016\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794400000,\"o\":\"44444444-4444-4444-8444-444444444444\",\"gr\":[\"post\",\"react\"]},{\"a\":\"b0b0b0b0-0000-4000-8000-000000000017\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794400000,\"o\":\"44444444-4444-4444-8444-444444444444\",\"gr\":[\"post\",\"react\"]},{\"a\":\"b0b0b0b0-0000-4000-8000-000000000018\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794400000,\"o\":\"44444444-4444-4444-8444-444444444444\",\"gr\":[\"post\",\"react\"]}]}",
+      "expect": {
+        "mode": "member",
+        "policyBot": "adm",
+        "bots": null,
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/bots-not-an-array",
+      "why": "An object is not a list.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"bots\":{\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\"}}",
+      "expect": {
+        "mode": "member",
+        "policyBot": "adm",
+        "bots": null,
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/bots-repeat",
+      "why": "One bot, two entries.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"bots\":[{\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794400000,\"o\":\"44444444-4444-4444-8444-444444444444\",\"gr\":[\"post\",\"react\"]},{\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"by\":\"22222222-2222-4222-8222-222222222222\",\"at\":1794400000,\"o\":\"44444444-4444-4444-8444-444444444444\",\"gr\":[\"post\",\"react\"]}]}",
+      "expect": {
+        "mode": "member",
+        "policyBot": "adm",
+        "bots": null,
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/grants-unsorted",
+      "why": "Grants are written sorted.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"bots\":[{\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794400000,\"o\":\"44444444-4444-4444-8444-444444444444\",\"gr\":[\"react\",\"post\"]}]}",
+      "expect": {
+        "mode": "member",
+        "policyBot": "adm",
+        "bots": null,
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/grants-unknown",
+      "why": "A grant this build does not know.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"bots\":[{\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794400000,\"o\":\"44444444-4444-4444-8444-444444444444\",\"gr\":[\"admin\"]}]}",
+      "expect": {
+        "mode": "member",
+        "policyBot": "adm",
+        "bots": null,
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/grants-repeat",
+      "why": "A grant twice.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"bots\":[{\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794400000,\"o\":\"44444444-4444-4444-8444-444444444444\",\"gr\":[\"post\",\"post\"]}]}",
+      "expect": {
+        "mode": "member",
+        "policyBot": "adm",
+        "bots": null,
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/at-not-an-integer",
+      "why": "A time is an integer.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"bots\":[{\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794400000.5,\"o\":\"44444444-4444-4444-8444-444444444444\",\"gr\":[\"post\",\"react\"]}]}",
+      "expect": {
+        "mode": "member",
+        "policyBot": "adm",
+        "bots": null,
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/at-negative",
+      "why": "A seating's time is not negative.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"bots\":[{\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":-1,\"o\":\"44444444-4444-4444-8444-444444444444\",\"gr\":[\"post\",\"react\"]}]}",
+      "expect": {
+        "mode": "member",
+        "policyBot": "adm",
+        "bots": null,
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/at-past-the-ceiling",
+      "why": "Nor past 2^53 - 1, the largest that reads.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"bots\":[{\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":9007199254740992,\"o\":\"44444444-4444-4444-8444-444444444444\",\"gr\":[\"post\",\"react\"]}]}",
+      "expect": {
+        "mode": "member",
+        "policyBot": "adm",
+        "bots": null,
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/entry-without-adder",
+      "why": "Every entry names who added it.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"bots\":[{\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"at\":1794400000,\"o\":\"44444444-4444-4444-8444-444444444444\",\"gr\":[\"post\",\"react\"]}]}",
+      "expect": {
+        "mode": "member",
+        "policyBot": "adm",
+        "bots": null,
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/approval",
+      "why": "A community that takes approved bots only, and asks why.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"bap\":{\"on\":true,\"ask\":true,\"why\":true,\"ok\":[\"b0b0b0b0-0000-4000-8000-000000000001\"]}}",
+      "expect": {
+        "mode": "member",
+        "policyBot": "adm",
+        "bots": [],
+        "approval": {
+          "on": true,
+          "ask": true,
+          "why": true,
+          "ok": [
+            "b0b0b0b0-0000-4000-8000-000000000001"
+          ]
+        },
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/approval-not-boolean",
+      "why": "An unreadable approval is on with nothing approved.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"bap\":{\"on\":1,\"ask\":true,\"why\":false,\"ok\":[]}}",
+      "expect": {
+        "mode": "member",
+        "policyBot": "adm",
+        "bots": [],
+        "approval": {
+          "on": true,
+          "ask": false,
+          "why": false,
+          "ok": []
+        },
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/approval-repeat",
+      "why": "One bot approved twice.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"bap\":{\"on\":true,\"ask\":false,\"why\":false,\"ok\":[\"b0b0b0b0-0000-4000-8000-000000000001\",\"b0b0b0b0-0000-4000-8000-000000000001\"]}}",
+      "expect": {
+        "mode": "member",
+        "policyBot": "adm",
+        "bots": [],
+        "approval": {
+          "on": true,
+          "ask": false,
+          "why": false,
+          "ok": []
+        },
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      }
+    },
+    {
+      "id": "parse/reading-bots",
+      "why": "The handles of the reading bots an invite and each directory entry name.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"inv\":{\"c\":1,\"rb\":[\"tower\",\"echo\"]},\"dir\":[{\"rb\":[\"tower\"]},{\"x\":1},\"not an object\"]}",
+      "expect": {
+        "mode": "member",
+        "policyBot": "adm",
+        "bots": [],
+        "approval": null,
+        "readingBots": {
+          "invite": [
+            "tower",
+            "echo"
+          ],
+          "directory": [
+            [
+              "tower"
+            ],
+            [],
+            []
+          ]
+        }
+      }
+    },
+    {
+      "id": "parse/reading-bots-bad",
+      "why": "A handle that is not a handle, or nine of them, reads as none.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"inv\":{\"rb\":[\"Tower\"]},\"dir\":[{\"rb\":[\"a1bot\",\"a2bot\",\"a3bot\",\"a4bot\",\"a5bot\",\"a6bot\",\"a7bot\",\"a8bot\",\"a9bot\"]}]}",
+      "expect": {
+        "mode": "member",
+        "policyBot": "adm",
+        "bots": [],
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": [
+            []
+          ]
+        }
+      }
+    },
+    {
+      "id": "parse/not-json",
+      "why": "An unreadable value is not a value.",
+      "call": "parse",
+      "wire": "{\"v\":1,",
+      "expect": null
+    },
+    {
+      "id": "parse/duplicate-key",
+      "why": "Strict: `bot` twice.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"bot\":\"off\",\"bot\":\"member\"}",
+      "expect": null
+    },
+    {
+      "id": "parse/not-an-object",
+      "why": "An array is not a value.",
+      "call": "parse",
+      "wire": "[]",
+      "expect": null
+    },
+    {
+      "id": "encode/reads-everything",
+      "why": "A writer writes the keys it holds and nothing for a default (On is absence); grants sorted.",
+      "call": "encode",
+      "meta": {
+        "mode": "member",
+        "policyBot": "adm",
+        "bots": [
+          {
+            "actor": "b0b0b0b0-0000-4000-8000-000000000001",
+            "addedBy": "11111111-1111-4111-8111-111111111111",
+            "addedAt": 1794400000,
+            "owner": "44444444-4444-4444-8444-444444444444",
+            "grants": [
+              "post",
+              "react"
+            ]
+          }
+        ],
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      },
+      "expect": {
+        "pol": {
+          "bot": "adm"
+        },
+        "bots": [
+          {
+            "a": "b0b0b0b0-0000-4000-8000-000000000001",
+            "by": "11111111-1111-4111-8111-111111111111",
+            "at": 1794400000,
+            "o": "44444444-4444-4444-8444-444444444444",
+            "gr": [
+              "post",
+              "react"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "encode/defaults",
+      "why": "On and empty write nothing but the policy: absence is On.",
+      "call": "encode",
+      "meta": {
+        "mode": "member",
+        "policyBot": "adm",
+        "bots": [],
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      },
+      "expect": {
+        "pol": {
+          "bot": "adm"
+        }
+      }
+    },
+    {
+      "id": "encode/off",
+      "why": "Off is written as \"off\", since an absent `bot` is On.",
+      "call": "encode",
+      "meta": {
+        "mode": "off",
+        "policyBot": "adm",
+        "bots": [],
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      },
+      "expect": {
+        "bot": "off",
+        "pol": {
+          "bot": "adm"
+        }
+      }
+    },
+    {
+      "id": "encode/bot-dm",
+      "why": "A person-to-bot chat's founding value.",
+      "call": "encode",
+      "meta": {
+        "mode": "dm",
+        "policyBot": "adm",
+        "bots": [],
+        "approval": null,
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      },
+      "expect": {
+        "bot": "dm",
+        "pol": {
+          "bot": "adm"
+        }
+      }
+    },
+    {
+      "id": "encode/approval",
+      "why": "`bap` is written whole.",
+      "call": "encode",
+      "meta": {
+        "mode": "member",
+        "policyBot": "any",
+        "bots": [],
+        "approval": {
+          "on": true,
+          "ask": true,
+          "why": false,
+          "ok": [
+            "b0b0b0b0-0000-4000-8000-000000000001"
+          ]
+        },
+        "readingBots": {
+          "invite": [],
+          "directory": []
+        }
+      },
+      "expect": {
+        "pol": {
+          "bot": "any"
+        },
+        "bap": {
+          "on": true,
+          "ask": true,
+          "why": false,
+          "ok": [
+            "b0b0b0b0-0000-4000-8000-000000000001"
+          ]
+        }
+      }
+    },
+    {
+      "id": "seatingAt/first",
+      "why": "The group's first seating: `bat` is absent (0), so now.",
+      "call": "seatingAt",
+      "bat": null,
+      "now": 1794400000,
+      "expect": 1794400000
+    },
+    {
+      "id": "seatingAt/after-a-removal",
+      "why": "A re-add later than the last seating: now, above `bat`.",
+      "call": "seatingAt",
+      "bat": 1794400000,
+      "now": 1794400600,
+      "expect": 1794400600
+    },
+    {
+      "id": "seatingAt/same-second",
+      "why": "A re-add in the second the last seating was written: one past `bat`, never the old `at`.",
+      "call": "seatingAt",
+      "bat": 1794400000,
+      "now": 1794400000,
+      "expect": 1794400001
+    },
+    {
+      "id": "seatingAt/clock-behind",
+      "why": "A device whose clock is behind the last seating's: still one past `bat`.",
+      "call": "seatingAt",
+      "bat": 1794400000,
+      "now": 1794300000,
+      "expect": 1794400001
+    },
+    {
+      "id": "seatingAt/unreadable",
+      "why": "A `bat` that is not a non-negative integer: no seating can be written (the core refuses every add until it reads).",
+      "call": "seatingAt",
+      "bat": "1794400000",
+      "now": 1794400000,
+      "expect": null
+    },
+    {
+      "id": "seatingAt/negative",
+      "why": "Nor a negative one.",
+      "call": "seatingAt",
+      "bat": -1,
+      "now": 1794400000,
+      "expect": null
+    },
+    {
+      "id": "seatingAt/below-the-ceiling",
+      "why": "One below the largest `at` that reads: the ceiling.",
+      "call": "seatingAt",
+      "bat": 9007199254740990,
+      "now": 1794400000,
+      "expect": 9007199254740991
+    },
+    {
+      "id": "seatingAt/at-the-ceiling",
+      "why": "A seating once written at the ceiling: `bat` saturates, and the next is written there again, so the group is never closed to bots.",
+      "call": "seatingAt",
+      "bat": 9007199254740991,
+      "now": 1794400000,
+      "expect": 9007199254740991
+    }
+  ]
+}

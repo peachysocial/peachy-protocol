@@ -103,13 +103,23 @@ impl<S: Storage> Prover<S> {
                 "only a provisional credential is updated",
             ));
         };
+        self.credential_update_at(&credential.label, credential.version, tree_head.tree_size)
+    }
+
+    /// [`Prover::credential_update`] from what it reads of the credential:
+    /// its label, its version and its tree head's size `n0`. A holder that
+    /// asks the log for the update sends these three, not the credential.
+    pub fn credential_update_at(
+        &self,
+        label: &[u8],
+        version: u32,
+        n0: u64,
+    ) -> Result<Option<CredentialUpdate>> {
         let n = self.served_size()?;
-        let n0 = tree_head.tree_size;
         if n0 == 0 || n0 > n {
             return Err(Error::InvalidArgument("credential head outside the log"));
         }
-        let version = credential.version;
-        let at_n0 = Label::load(self, &credential.label, n0)?;
+        let at_n0 = Label::load(self, label, n0)?;
         if at_n0.greatest() != Some(version) {
             return Err(Error::InvalidArgument(
                 "credential version is not the greatest at its head",
@@ -134,7 +144,7 @@ impl<S: Storage> Prover<S> {
         };
         let size = q + 1;
         let retained = (n0 <= size).then_some(n0);
-        let mut l = Label::load(self, &credential.label, size)?;
+        let mut l = Label::load(self, label, size)?;
         let mut b = Builder::new(self, size, retained)?;
         b.update_view()?;
         contact(

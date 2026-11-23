@@ -11,7 +11,7 @@
 use crate::implicit::frontier;
 use crate::ladder::LadderKind;
 use crate::verify::error::{VerifyError, VerifyResult};
-use crate::verify::head::{signing_keys, verify_signatures};
+use crate::verify::head::verify_bare;
 use crate::verify::reader::ProofReader;
 use crate::verify::search::{commitment_to, ladder_table};
 use crate::verify::state::{ClientState, PendingCredential};
@@ -33,6 +33,9 @@ pub struct CredentialResult {
     pub value: Vec<u8>,
     /// For a provisional proof, what to keep until its update arrives
     /// ([`Verifier::verify_credential_update`]); `None` for a standard one.
+    /// A provisional result rests on the log's signature alone: nothing ties
+    /// its head to the auditors' view, so it proves nothing about another
+    /// device (the key transparency design).
     pub pending: Option<PendingCredential>,
 }
 
@@ -42,7 +45,7 @@ fn peer(e: VerifyError) -> VerifyError {
         VerifyError::Inconsistent(what) => VerifyError::Proof(what),
         VerifyError::TimestampOrder => VerifyError::Proof("timestamps out of order"),
         VerifyError::BadTreeHeadSignature { .. } => VerifyError::Proof("bad tree head signature"),
-        VerifyError::MissingAuditor { .. } => VerifyError::Proof("an auditor's signature missing"),
+        VerifyError::BelowQuorum { .. } => VerifyError::Proof("an auditor's signature missing"),
         other => other,
     }
 }
@@ -136,8 +139,7 @@ impl Verifier {
                 }
                 // Steps 3 and 4.
                 let fin = reader.finish(n, Some(d + 1), &anchor.full_subtrees, &[])?;
-                let keys = signing_keys(&self.deployment, state, tree_head)?;
-                verify_signatures(&self.deployment, &keys, tree_head, &fin.roots.root)?;
+                verify_bare(&self.deployment, state, tree_head, &fin.roots.root)?;
                 let frontier_entries = frontier(n)
                     .into_iter()
                     .map(|x| {

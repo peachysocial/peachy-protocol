@@ -87,6 +87,21 @@ pub enum CredentialRejection {
     /// credential with no certificate at all is still this device's own while
     /// it waits (docs/identity.md §The account identity key).
     NotOwnAccountKey = 13,
+    /// Key transparency: the proven mismatch (the key transparency design).
+    /// Proofs this device verified show the account closed, or show
+    /// the claimed account key replaced after this device verified it as the
+    /// account's, and this device's view of the log is not at fault. Refused
+    /// at the adder, the founder and the joiner (the Welcome's committer
+    /// only) under [`KtMode::Require`](crate::keytrans::KtMode::Require);
+    /// never at a received commit, and never for a key that is only
+    /// unverified. Not a `pdc1` verdict: `mls/fixtures/keytrans.json`
+    /// reaches it, not `mls/fixtures/credentials.json`.
+    NotInLog = 14,
+    /// Reserved: no door produces it. It once refused every seat while this
+    /// device's view of the log was faulted; a faulted view now seats keys
+    /// unverified (the key transparency design). The code stays
+    /// so a binding that reads it still decodes it, and is never reused.
+    LogFault = 15,
 }
 
 impl CredentialRejection {
@@ -98,7 +113,7 @@ impl CredentialRejection {
     /// reached by some case. A rejection no case produces is a branch the
     /// fixture cannot protect, and it could go wrong in one client with
     /// nothing anywhere going red.
-    pub const ALL: [CredentialRejection; 12] = [
+    pub const ALL: [CredentialRejection; 14] = [
         Self::Malformed,
         Self::UnknownKid,
         Self::BadSignature,
@@ -111,7 +126,14 @@ impl CredentialRejection {
         Self::AccountSignature,
         Self::NotApproved,
         Self::NotOwnAccountKey,
+        Self::NotInLog,
+        Self::LogFault,
     ];
+
+    /// The rejections key transparency makes, not the `pdc1` checks: the
+    /// golden credential fixture does not reach them, the key transparency
+    /// doors do (`mls/core/tests/keytrans_doors.rs`).
+    pub const KEY_TRANSPARENCY: [CredentialRejection; 2] = [Self::NotInLog, Self::LogFault];
 
     /// The stable discriminant, for the C ABI and for fixtures.
     pub fn code(self) -> u32 {
@@ -141,6 +163,8 @@ impl CredentialRejection {
             Self::AccountSignature => "account_signature",
             Self::NotApproved => "not_approved",
             Self::NotOwnAccountKey => "not_own_account_key",
+            Self::NotInLog => "not_in_log",
+            Self::LogFault => "log_fault",
         }
     }
 }
@@ -457,7 +481,7 @@ mod tests {
             // ALL is in discriminant order, pinned here, so a variant added in
             // the middle without renumbering fails here rather than in a
             // fixture nobody reads twice. 9 is a retired code and stays unused.
-            const PINNED: [u32; 12] = [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13];
+            const PINNED: [u32; 14] = [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15];
             assert_eq!(
                 rejection.code(),
                 PINNED[index],

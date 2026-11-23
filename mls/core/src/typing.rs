@@ -187,8 +187,7 @@ pub fn typing_statement(group_id: &[u8], epoch: u64, frame: &TypingFrame) -> Vec
 }
 
 /// Whether `public_key` (a leaf's 32-byte Ed25519 key) signed `frame` in
-/// `group_id` at `epoch`. `verify_strict`, as every signature this crate
-/// checks outside MLS.
+/// `group_id` at `epoch`, under `verify_strict`.
 pub fn typing_signature_holds(
     public_key: &[u8],
     group_id: &[u8],

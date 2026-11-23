@@ -475,14 +475,25 @@ impl<'o, O: Oracle> Walk<'o, O> {
                 out.push(e);
             }
         }
-        let mut kept = Vec::with_capacity(out.len());
+        let mut kept: Vec<MonitorMapEntry> = Vec::with_capacity(out.len());
         for e in out {
             if !self.is_distinguished(e.position)? {
                 kept.push(e);
             }
         }
-        kept.sort_by_key(|e| e.position);
-        Ok(kept)
+        // A version can move up onto the position a greater version started
+        // at (two versions in neighboring entries): one position keeps one
+        // entry, the greatest version's, which covers the other, or the next
+        // request would name the position twice.
+        kept.sort_by_key(|e| (e.position, e.version));
+        let mut merged: Vec<MonitorMapEntry> = Vec::with_capacity(kept.len());
+        for e in kept {
+            match merged.last_mut() {
+                Some(last) if last.position == e.position => *last = e,
+                _ => merged.push(e),
+            }
+        }
+        Ok(merged)
     }
 
     /// The first algorithm of §8.3 from the distinguished entry `start`,

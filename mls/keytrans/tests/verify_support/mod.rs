@@ -16,7 +16,7 @@ use peachy_keytrans::prefix_proof::{bit, leaf_hash as prefix_leaf_hash, parent_h
 use peachy_keytrans::suite::{Hash, Opening, SecretKey, VrfOutput};
 use peachy_keytrans::verify::{
     base_ladder, AuditorKey, AuditorSlot, ClientState, Deployment, LogSource, OwnerPolicy,
-    OwnerState, ProofRecorder, Recency, Walk,
+    OwnerState, PinnedKey, ProofRecorder, Recency, Walk,
 };
 use peachy_keytrans::vrf::VrfSecretKey;
 use peachy_keytrans::wire::{
@@ -162,14 +162,21 @@ pub fn deployment(log: &SecretKey, vrf: &VrfSecretKey, auditors: &[SecretKey]) -
         recency: Recency::Count(8),
         auditors: auditors
             .iter()
-            .map(|k| AuditorSlot {
+            .enumerate()
+            .map(|(i, k)| AuditorSlot {
+                id: format!("auditor-{i}"),
+                independent: false,
                 max_auditor_lag: 20 * STEP,
                 key: AuditorKey::Pinned {
-                    public_key: k.public_key().to_bytes(),
-                    start_position: 0,
+                    keys: vec![PinnedKey {
+                        public_key: k.public_key().to_bytes(),
+                        start_position: 0,
+                        rotation_sig: None,
+                    }],
                 },
             })
             .collect(),
+        quorum: u8::try_from(auditors.len()).unwrap(),
     }
 }
 

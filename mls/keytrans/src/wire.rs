@@ -7,11 +7,12 @@
 //!
 //! - **Vector lengths count elements** ([`crate::codec`] says why).
 //! - **Mode-dependent selects take the third-party auditing branch.** The
-//!   Peachy profile runs in `thirdPartyAuditing` mode (spec §5.2), so
-//!   `UpdateSuffix` is empty: [`UpdateValue`] is just its value and
-//!   [`UpdateInfo`] just its opening. [`Configuration`] itself encodes every
-//!   mode, since it is what gets signed. `ManagerUpdateRequest` (§15.1),
-//!   which only a third-party manager receives, is not implemented.
+//!   Peachy profile runs in `thirdPartyAuditing` mode
+//!   (the key transparency design), so `UpdateSuffix` is empty:
+//!   [`UpdateValue`] is just its value and [`UpdateInfo`] just its opening.
+//!   [`Configuration`] itself encodes every mode, since it is what gets signed.
+//!   `ManagerUpdateRequest` (§15.1), which only a third-party manager receives,
+//!   is not implemented.
 //! - **The response to a search depends on its request.** `SearchResponse`
 //!   carries `version` only when the request named none (§13.1), so it has
 //!   its own [`SearchResponse::encode`] and [`SearchResponse::decode`].
@@ -19,11 +20,11 @@
 //! # The profile's extension: one signature per auditor
 //!
 //! The draft's `Configuration` names one auditor and its `TreeHead` carries
-//! one signature. The profile carries a list of auditors (spec §5.2), and a
-//! client must see a valid auditor head for every auditor its build carries.
-//! Each auditor gets its own `Configuration`, the draft's structure with that
-//! auditor's key in `auditor_public_key`, and the log signs one
-//! `TreeHeadTBS` per auditor. So:
+//! one signature. The profile carries a list of auditors
+//! (the key transparency design), and a client must see a valid auditor
+//! head for every auditor its build carries. Each auditor gets its own
+//! `Configuration`, the draft's structure with that auditor's key in
+//! `auditor_public_key`, and the log signs one `TreeHeadTBS` per auditor. So:
 //!
 //! - [`TreeHead`] carries a list of [`TreeHeadSignature`]s, each naming the
 //!   auditor key whose configuration it was computed under, where the draft

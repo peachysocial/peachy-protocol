@@ -2,7 +2,7 @@
 # Message formats
 
 **Status:** describes the protocol as implemented by the `peachy-protocol`
-0.2.0 release. **Revision:** 1, 2026-11-19. **Editor:** Peachy Social, Inc.
+0.3.0 release. **Revision:** 2, 2026-11-22. **Editor:** Peachy Social, Inc.
 
 This page lists the golden tables that pin the message formats in these
 specs. A golden table is a JSON file of cases: inputs and the exact output
@@ -22,7 +22,7 @@ shown here.
 (`rules.json`, `credentials.json`, `rosters.json`, `device-link.json`,
 `account-store.json`, `join-request.json`, `welcome-frame.json`,
 `carried-commit.json`, `calls.json`, `client-refusals.json`,
-`device-seal.json` and `steward.json`) pin what the MLS core does. Each
+`device-seal.json` and `stamps.json`) pin what the MLS core does. Each
 language binding replays them through one function, the fixture door
 ([The fixture door](mls-core.md#the-fixture-door)). `keytrans.json` pins
 `mls/keytrans`: its generator (`mls/keytrans/src/bin/gen_fixture.rs`) writes it
@@ -34,11 +34,10 @@ in the specs that use them: [MLS core](mls-core.md), [Device identity](identity.
 **Tables for the formats clients write.** The files in
 `mls/fixtures/formats/` pin formats that live above the MLS core: the frames
 inside application messages, the group's own state, self-notes, and a few
-client decisions. The MLS core carries these as opaque bytes, so the fixture
-door does not evaluate them. Each client replays them with its own code.
-`formats/commit-refusal.json` is the exception: the core's recovery driver
-replays it (`mls/core/tests/recovery.rs`). An
-independent client SHOULD replay them the same way.
+client decisions. Each client replays them with its own code; the core's
+tests also replay `commit-refusal`, `typing`, `resend`, `self-note-trust` and
+`bot-ask` (`mls/core/tests/`). An independent client SHOULD replay them the
+same way.
 
 ## Reading a table
 
@@ -255,6 +254,42 @@ Pins the security code: the 60 digits and the QR text for each pair
 Normative: [Computing it](identity.md#computing-it) and
 [Verified](identity.md#verified).
 
+### bot-meta.json
+
+Pins the bot keys of the group's own state (`parse`, `encode`): how `bot`
+reads (absent is On outside a direct chat, off in one) and the time a
+seating is written with (`seatingAt`). Who may change each key is pinned
+with the core's bot rules, not here.
+
+Normative: [The chat's bot keys](bots.md#the-chats-bot-keys).
+
+### bot-ask.json
+
+Pins asking a community's admins to approve a bot and their decline: both
+frames (`encode`, `parse`) and what each device does with them (`receive`).
+
+Normative: [Asking for a bot](bots.md#asking-for-a-bot).
+
+### bot-history.json
+
+Pins what a bot files from a history share that names it, an ordinary
+person share (`fileForBot`).
+
+Normative: [History to bots](bots.md#history-to-bots).
+
+### bot-addressing.json
+
+Pins which frames a person's device addresses to a bot leaf (`address`),
+the keys it strips where a bot can read (`strip`), the resend asks it
+answers a bot (`resendAsk`), what it takes from a bot leaf, its typing
+included (`receive`), and where it files a bot's own words in a
+person-to-bot chat (`dmFile`): the chat, a message request, or nowhere.
+
+Normative: [Addressing bot leaves](bots.md#addressing-bot-leaves),
+[What a seated bot sends](bots.md#what-a-seated-bot-sends),
+[Typing](bots.md#typing) and
+[The person's bot settings](bots.md#the-persons-bot-settings).
+
 ## Retiring a wire format
 
 A format two devices exchange (an envelope version, a Welcome's framing, a
@@ -270,18 +305,27 @@ became the group's head is evidence of nothing.
 
 ## What is not here
 
-Formats that belong to features outside this specification (Feed, events,
-communities, group links and join inboxes, and stories) have no table here,
-and cases that exercise their keys were left out of the tables above.
+Formats of features outside this specification (the Feed, events, stories,
+and group links and join inboxes beyond a community's link and its listed
+groups' inboxes) have no table here,
+and cases exercising their keys were left out of the tables above.
 
-Two formats in the specs have no table. For these the prose is the
+These formats in the specs have no table. For these the prose is the
 specification:
 
 - link previews ([Link previews](sealed-messages.md#link-previews));
+- a community's admin orders (`order`, `order-done`;
+  [Admin orders](sealed-messages.md#admin-orders)), and its directory asks
+  and suggestions (`dra`, `sga`, `sgc`;
+  [Governing a group](mls-core.md#governing-a-group));
+- a guest community's `guest-order` frame, and its required signer
+  certificate `ac` ([Guest orders](sealed-messages.md#guest-orders));
 - when a device asks a sibling for a history hand-off, and when a sibling
   hands one over unasked ([Handing history to your own new device](sealed-messages.md#handing-history-to-your-own-new-device)).
   Whether a sibling answers an ask is pinned in `self-note-trust.json`
   (`answers`), and the `history` note's body in `transfer.json`.
+- the system rows a history share or hand-off carries (`rows`, `sr`;
+  [System rows in history](sealed-messages.md#system-rows-in-history)).
 
 ## Security considerations
 

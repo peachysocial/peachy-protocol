@@ -1175,8 +1175,8 @@ fn a_member_catching_up_past_the_grace_applies_what_the_rest_merged() {
 /// member reaches the same verdict on it whatever its wall. Bo's leaf is good
 /// to day 30 and he proposes an Update on day 29. Ada reads it on day 29 and
 /// Cy on day 31; on their walls they disagreed. On the tree clock his leaf is
-/// live for both, and both refuse the proposal for the one reason that does
-/// not depend on time: it arrived by reference, and Peachy takes none
+/// live for both, and both queue it: an Update of its proposer's own leaf
+/// is one of the proposals by reference Peachy takes
 /// (`mls/core/tests/proposals_by_reference.rs`).
 #[cfg(feature = "test-forgery")]
 #[test]
@@ -1192,9 +1192,9 @@ fn every_member_reaches_the_same_verdict_on_a_proposal_whatever_its_wall() {
         assert!(
             matches!(
                 receiver.forge_process_any(GROUP, &proposal),
-                Err(Error::PolicyRefused(DenyReason::ProposalByReference))
+                Ok(Incoming::ProposalQueued { .. })
             ),
-            "{} judged a proposal the tree clock calls live as anything but by reference",
+            "{} did not queue a proposal the tree clock calls live",
             receiver.identity().device_id
         );
     }

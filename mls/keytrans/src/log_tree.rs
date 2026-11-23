@@ -17,7 +17,8 @@
 //! the verifier has: the leaves whose log entries it was given, and the full
 //! subtrees of the last tree size it verified (when it advertised one). What
 //! it needs: the root of the current tree, plus the root at each auditor's
-//! tree size (spec §5.2 has one auditor head per auditor).
+//! tree size (the profile in the key transparency design has one auditor
+//! head per auditor).
 //!
 //! Both sides compute the same list of subtrees from a [`BatchSpec`] with
 //! [`batch_positions`]: the prover fills it with values, the verifier zips it

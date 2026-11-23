@@ -54,7 +54,7 @@ enum RostersFixture {
 /// lost its byte, an empty inner that came back as a failure.
 final class RostersFixtureTests: XCTestCase {
     private let formatVersion = 1
-    private let calls = ["handle", "seal", "open", "judge"]
+    private let calls = ["handle", "seal", "open", "judge", "judgeRejoin", "judgeResync", "capabilities", "welcome"]
 
     private func cases() throws -> [[String: Any]] {
         let root = try RostersFixture.load()

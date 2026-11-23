@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "peachy-kt-auditor"
+description = "The reference external auditor of Peachy's key transparency log: polls the log's audit feed, runs every check of peachy-keytrans's auditor, keeps its state durably, publishes and submits the heads it signs. Blocking I/O, no async runtime."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "peachy-kt-auditor"
+path = "src/main.rs"
+
+[dependencies]
+# The auditor's checks (draft §15.2, the log's signature, its own state and
+# the other auditors' heads) are the library's; this crate is the host around
+# them: files, a clock and HTTPS.
+peachy-keytrans = { path = "../keytrans", features = ["auditor"] }
+# Every version is pinned once, in the workspace manifest. All but `ureq` were
+# already in the workspace graph at that version.
+tls_codec = { workspace = true, features = ["derive"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+hex = { workspace = true }
+getrandom = { workspace = true }
+ureq = { workspace = true }
+
+[dev-dependencies]
+# The tests run the auditor against an in-process log built with the prover.
+peachy-keytrans = { path = "../keytrans", features = ["auditor", "prover"] }

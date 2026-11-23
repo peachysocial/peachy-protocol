@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "peachy-keytrans-node"
+description = "The key transparency log for Node: peachy-keytrans's prover over a host-hydrated cache, with each write handed to the host to persist before it is applied, and the auditor that checks it. Bytes cross as Uint8Array; no I/O, no clock, no randomness."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+# `cdylib` is what wasm-pack links; `rlib` so the crate's own tests run on the
+# host like any Rust library.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# The log's side of the library. `prover` brings the storage trait, appends
+# and the request handlers; `auditor` the auditor's checks, which the attested
+# auditor runs from this same bundle (src/auditor.rs, the auditor's host);
+# the verifier is always compiled.
+peachy-keytrans = { path = "../keytrans", features = ["prover", "auditor"] }
+# Every version below is pinned once, in the workspace manifest, and was
+# already in the workspace graph (the web binding's set) at that version.
+wasm-bindgen = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde-wasm-bindgen = { workspace = true }
+serde_bytes = { workspace = true }
+# Device lists are stored in the library's own `DeviceEntry entries<0..1024>`
+# encoding (the rpc's `KtDevices.all`).
+tls_codec = { workspace = true, features = ["derive"] }

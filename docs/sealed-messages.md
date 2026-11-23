@@ -2,7 +2,7 @@
 # Sealed messages
 
 **Status:** describes the protocol as implemented by the `peachy-protocol`
-0.2.0 release. **Revision:** 1, 2026-11-19. **Editor:** Peachy Social, Inc.
+0.3.0 release. **Revision:** 2, 2026-11-22. **Editor:** Peachy Social, Inc.
 
 This document specifies what a Peachy device puts inside an MLS group: the
 envelope every sealed byte travels in, the plaintext of an application
@@ -40,11 +40,10 @@ twice, compared after unescaping. A reader MUST ignore keys it does not know,
 unless a section says otherwise. Key order is not significant, except in the
 typing frame, whose bytes are pinned.
 
-The ciphersuite is `MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519`. Every
-handshake and application message is a `PrivateMessage`; the core refuses
-`PublicMessage`. Credentials, key packages, commits and the group's lifecycle
-are specified with the core (`mls/core`) and in
-[Device identity](identity.md#the-mls-leaf).
+The ciphersuite is `MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519`. The core
+refuses every `PublicMessage` but a resync's external commit. Credentials, key
+packages, commits and the group's lifecycle are specified with the core
+(`mls/core`) and in [Device identity](identity.md#the-mls-leaf).
 
 ## The layers
 
@@ -66,9 +65,10 @@ wrapped in an envelope.
 Every sealed byte a conversation sends (application message, commit, seat
 ask, typing frame, call signal) is wrapped in an envelope before it reaches
 the server. A member MUST seal version 3, keyed by the epoch it was sealed
-at, and seals version 2, keyed by the group id, only for a seat ask and a
-link preview; a receiver still opens a version 2 envelope of the other kinds
-([The wrapped envelope](delivery.md#the-wrapped-envelope) says why). The
+at, except where one side holds no epoch of the group: a seat ask, a link
+preview, a resync answer and a resync's external commit are version 2, keyed
+by the group id. A receiver still opens a version 2 envelope of the other
+kinds ([The wrapped envelope](delivery.md#the-wrapped-envelope)). The
 envelope hides the group id, the epoch and the MLS framing. Its layout,
 versions and kinds, and the `handle` that is the server's only name for a
 conversation, are specified in
@@ -79,13 +79,8 @@ implement.
 
 ### Recipients and your own envelopes
 
-A send names every leaf of the sender's current tree, its own device
-included, and no other device, so every send in a conversation at one
-epoch names the same set ([Who to address](delivery.md#sending)). This holds
-for every frame, receipts included, except a group ring's `*_elsewhere`
-reply ([The ring is a message](calls.md#the-ring-is-a-message)) and
-typing, which leaves out the devices of a blocked account
-([Typing inside the group](#typing-inside-the-group)). A device gets its own
+Unless a section says otherwise, a send names every leaf of the sender's
+current tree, its own device included ([Who to address](delivery.md#sending)). A device gets its own
 envelopes back, recognizes them by nonce and acknowledges them unopened
 ([Own sends come back](delivery.md#own-sends-come-back)); MLS cannot decrypt
 a member's own application message, so the sender records its own message,
@@ -109,13 +104,10 @@ sealed messages (`ak`, [Keys of a frame](#keys-of-a-frame), and
 `mls/core/tests/padding.rs`): transcript frames, lane frames and resend
 answers alike.
 
-**Commits** are padded the same way to a target no member's commit could
-exceed, so that a commit's length depends on the tree's width, its member
-count and what the commit carries, never on which member made it or where
-any member sits (`mls/core/src/commit_padding.rs`;
-`mls/core/tests/commit_sizes.rs`). The target is computed from what every
-member holds alike, the public tree as the commit's proposals leave it and
-the proposals themselves:
+**Commits** sent as a `PrivateMessage` are padded the same way to a target no
+member's commit could exceed, computed from what every member holds alike,
+the public tree as the commit's proposals leave it and the proposals themselves
+(`mls/core/src/commit_padding.rs`; `mls/core/tests/commit_sizes.rs`):
 
 1. The largest leaf node of the members that survive the commit, other than
    this commit's joiners, as it would be re-signed as a commit's leaf; plus
@@ -130,20 +122,37 @@ the proposals themselves:
    that grows it by 64 bytes or less are one length.
 3. Rounded up to a multiple of 256 bytes.
 
-A sender MUST pad every commit this way, its `PrivateMessageContent` to
-exactly that target; a receiver needs nothing new, since the padding is
-zeros. The target does not depend on where the tree's blanks and filled
-parents are, where the founder's device sits
-([Founding a conversation](delivery.md#founding-a-conversation)), or which
-leaves a commit last re-signed. A renewal that brings the sender a credential
-or capability list larger than its leaf now holds is the one input not from
-the tree: a sender MUST add that growth to every surviving leaf's figure,
-not only to its own, the growth measured against its own leaf (what it still
-shows is in [The floor](metadata.md#the-floor)). A credential's length is fixed by
-its fields ([Format](identity.md#format)). A leave, the one standalone
-proposal the protocol takes ([Leaving](#leaving)), is padded to the 256-byte
-block like a message. A commit of leaves counts each leave by reference (34
-bytes) toward its proposals, within the floor of step 2.
+A sender MUST pad every commit's `PrivateMessageContent` to exactly that
+target; the padding is zeros. In a tree of 1,024 members or fewer the
+target does not depend on where any member sits or which leaves a commit
+last re-signed. A renewal that brings the sender a
+credential or capability list larger than its leaf now holds is the one
+input not from the tree: a sender MUST add that growth, measured against its
+own leaf, to every surviving leaf's figure (what it still shows is in
+[The floor](metadata.md#the-floor)). A credential's length is fixed by its
+fields ([Format](identity.md#format)). A leave, the one standalone proposal
+the protocol takes ([Leaving](#leaving)), is padded to the 256-byte block
+like a message. A commit of leaves counts each leave by reference (34 bytes)
+toward its proposals, within the floor of step 2. A resync's external
+commit is a `PublicMessage` and carries only its envelope's padding, so its
+length can show the shape of the tree around the joining device.
+
+**In a tree of more than 1,024 members** step 1 counts, in place of one
+ciphertext per other member (about 1.2 KB a member, 5.9 MB at 5,000), the
+ciphertexts of the longest UpdatePath any non-joining member could send:
+for each member, along its direct path, the size of each copath node's
+resolution with this commit's joiners left out, and the largest of those
+sums. Step 3 then rounds up to the next step of a ladder that starts at
+16 KiB and grows by a quarter at each step, in whole 256-byte blocks. Every
+member computes the same figure from the same public tree, so a commit's
+own length names no committer. In a sparse wide tree, the next commit's
+padded length can narrow where the previous committer sits.
+
+**Welcomes** are padded inside the encryption by a GroupInfo pad of zeros
+(`peachy_welcome_pad`; [The padded Welcome frame](delivery.md#the-padded-welcome-frame);
+`mls/core/tests/welcome_padding.rs`, `mls/core/tests/welcome_inner_length.rs`).
+A padded Welcome's length gives the server the tree's shape and the state's
+size to the block. Cores older than 0.3.0 send Welcomes unpadded.
 
 **Typing frames** are padded to 128 bytes
 ([Typing inside the group](#typing-inside-the-group)), **link previews** with
@@ -152,11 +161,8 @@ and self-notes** by their own rule ([Self-notes](#self-notes)).
 **Attachments** are padded to a size bucket before they are sealed
 ([Padded objects](#padded-objects-version-3)).
 
-**Envelopes.** Every envelope, version 2 or 3, whatever it carries, is padded
-to at least 512 bytes and above that to a Padmé bucket of its length
-([The wrapped envelope](delivery.md#the-wrapped-envelope)), so a short
-message, a reaction, a receipt, a seat ask, a typing frame and a call frame
-are one length on the wire.
+**Envelopes** are padded to at least 512 bytes and above that to a Padmé
+bucket ([The wrapped envelope](delivery.md#the-wrapped-envelope)).
 
 Padding does not hide that a message was sent, when, to which devices, or
 the bucket an attachment falls in.
@@ -196,9 +202,8 @@ Rules:
   implicit. Nothing the server says stands in for a hint.
 - The hint also sets the send's `urgent` bit: set for hints 1 and 3, clear
   for 0 and 2 ([The urgent bit](delivery.md#the-urgent-bit)).
-- A receiver SHOULD hold at most 200 hidden placeholders. Holding a 201st
-  shows the one due soonest. A held loss is always shown in the end, never
-  dropped unseen.
+- A receiver SHOULD hold at most 200 hidden placeholders; a 201st shows the
+  one due soonest. A held loss is always shown in the end.
 - An answer to a resend ask clears a hidden placeholder only if it is of the
   same class: a transcript answer clears one held for hint 1, a resent lane
   frame one held for hint 3.
@@ -264,12 +269,14 @@ Fixture: `mls/fixtures/formats/payload.json`.
 | `pk` | string | no | The sender's profile key: base64 of exactly 32 bytes (43 characters and `=`), read by the rule `ak` is. A sender includes it only once the server holds the access key it derives ([Sharing the key](profiles.md#sharing-the-key)). |
 | `x` | integer | no | The disappearing timer in seconds, 1 to 2,419,200. **Fails closed**: an `x` present with any other value makes the whole frame unreadable. |
 | `lp` | object | no | A link preview ([Link previews](#link-previews)). |
+| `kt` | string | no | The sender's key transparency proofs: standard base64 of a proof set, at most 16,384 bytes before encoding. Read by the rule `ak` is: anything else reads as absent. It never decides whether the message is shown. |
 | `ev`, `st`, `ge`, `c` | object | no | Keys of features outside this specification (`ge` is a group-link event, `c` a call record). A client that does not implement them MUST NOT draw a frame carrying `ge` or `c` as a person's message. |
 
 Rules for writers and readers:
 
 - A malformed optional key is dropped and the rest of the frame decodes,
   except `x`.
+- A key the reader does not know is ignored.
 - A sender MUST write `x` equal to the conversation's current timer (`dis`,
   [The group's own state](#the-groups-own-state)) and omit it when the timer
   is off.
@@ -310,18 +317,15 @@ looking at the object:
 **Upload.** A sender calls `CreateUpload` with `UPLOAD_KIND_FILE`,
 `SEALED_CLASS_ATTACHMENT`, content type `application/octet-stream` and the
 exact ciphertext length, and PUTs the ciphertext to `upload_url` with header
-`content-disposition: attachment`, or, for an object larger than one part,
-asks for `resumable` and sends it in parts
+`content-disposition: attachment`, or sends a larger object in parts
 ([Resumable upload](delivery.md#resumable-upload)). The returned `object_key`
 goes in `o`. The send that carries the pointer MUST NOT name the object
-outside the ciphertext: the server records no account against a sealed
-upload, and a key named beside the send would tie the two together.
+outside the ciphertext.
 
-**Download.** The object is at `<media_base_url>/<o>`, where
-`media_base_url` comes from `GetMeResponse`. A reader MUST compose the URL
-itself and MUST NOT follow a URL found in a message. The object is public to
-anyone who holds its key name and is deleted 30 days after upload, so a
-recipient SHOULD download it when the envelope arrives. A 403, 404 or 410
+**Download.** The object is at `<media_base_url>/<o>`, `media_base_url`
+from `GetMeResponse`. A reader MUST compose the URL itself and MUST NOT
+follow a URL found in a message. The object is deleted 30 days after upload,
+so a recipient SHOULD download it when the envelope arrives. A 403, 404 or 410
 means it is gone. A reader of version 1 MUST check `d` before showing
 anything. A reader of version 2 or 3 MAY open each chunk as it arrives
 ([Reading as it arrives](#reading-as-it-arrives)), but MUST NOT show any of it
@@ -390,12 +394,11 @@ of version 2 or 3 opens the object incrementally:
    it kept for this object and show the attachment as unreadable.
 
 A reader MUST NOT show, play, store or pass on any of the kept bytes before
-step 4 has passed: the tags prove the bytes were sealed under the pointer's
-key, but only `d` proves they are the one file the pointer describes. A
-download that breaks off resumes at the start of the first chunk that has not
-verified, discarding any bytes of it already received
-([Download](delivery.md#download)). The vectors of
-`mls/fixtures/formats/chunking.json` are fed to openers in arbitrary slices.
+step 4 has passed: only `d` proves they are the one file the pointer
+describes. A download that breaks off resumes at the start of the first
+chunk that has not verified ([Download](delivery.md#download)). The vectors
+of `mls/fixtures/formats/chunking.json` are fed to openers in arbitrary
+slices.
 
 ### Link previews
 
@@ -433,8 +436,7 @@ with the hint its section names, `urgent` as that hint sets it, and its own
 retry key, the same on every retry of one send, never derived from the
 message it names or from its content ([Idempotency](delivery.md#idempotency)).
 A reaction, an edit and a delete are retried as a message is, in order per
-conversation, so a retried reaction never lands after the unreact that
-followed it. Every frame parser in this section is strict. A frame with an
+conversation. Every frame parser in this section is strict. A frame with an
 unknown `v` MUST be dropped. The MLS sender is the frame's author.
 
 ### Reactions
@@ -465,45 +467,39 @@ Fixture: `mls/fixtures/formats/reaction.json`.
 
 - `k` is `"read"`, `"delivered"` or `"lane"`; a receiver ignores any other
   value. A read or delivered mark is a high-water mark: it covers every
-  earlier message by that author. The latest mark by transcript position
-  wins, so an older mark never moves the line back. Read implies delivered.
+  earlier message by that author, and the latest mark by transcript position
+  wins. Read implies delivered.
 - `"k":"lane"` is a **lane mark**: `m` is the `MailboxEnvelope.id` of a
   reaction, an edit or a delete, never a message. A receiver MUST NOT keep
-  or draw it, even when `m` matches a frame id it holds.
-- A receiver MUST also take a `delivered` mark carrying `"l":true` (the JSON
-  boolean; any other value is ignored) as a lane mark. A device MUST NOT send
-  one.
+  or draw it, even when `m` matches a frame id it holds. A receiver MUST
+  also take a `delivered` mark carrying `"l":true` (the JSON boolean) as a
+  lane mark; a device MUST NOT send one.
 - A device MUST NOT send read marks while the person's read-receipts setting
   is off. Delivered marks still go.
 - **When a delivered mark is due.** A device owes a delivered mark when it
-  opens an urgent frame from somebody else, not when it shows it: a
-  transcript message (hint 1), and a reaction, an edit or a delete (hint 3),
-  whether or not it applies the frame. A frame that arrives in an answer to a
-  resend ask is not owed one. Marks are batched per conversation: a device
-  SHOULD wait about 1.5 seconds after the first mark falls due and then send
-  one mark of each kind, naming the last message opened (delivered) or read
-  (read). A device MUST NOT send a mark for a frame from its own account or
-  from an account it has blocked ([Blocked accounts](#blocked-accounts)), and
-  SHOULD NOT send a mark it has already sent for the same message. It SHOULD
-  NOT send a delivered mark that a read mark it sends in the same batch, or
-  has already sent, covers.
+  opens an urgent frame from somebody else (hint 1 or 3), whether or not it
+  applies the frame, but not for a frame that arrives in an answer to a
+  resend ask. Marks are batched per conversation: a device SHOULD wait about
+  1.5 seconds after the first mark falls due and then send one mark of each
+  kind, naming the last message opened (delivered) or read (read). A device
+  MUST NOT send a mark for a frame from its own account or from an account
+  it has blocked ([Blocked accounts](#blocked-accounts)), and SHOULD NOT send
+  a mark it has already sent for the same message, nor a delivered mark that
+  a read mark it sends in the same batch, or has sent, covers.
 - **A lane frame is owed the same follow-up as a message.** When a batch
   opened a reaction, an edit or a delete from somebody else and would
   otherwise send nothing, the device MUST send one lane mark, naming the
-  newest such frame's envelope id. Neither "nothing new" rule above applies
-  to it, and it moves neither line those rules keep. When the batch sends any
-  other mark, that mark is the follow-up. So the server sees the same quiet
-  send about 1.5 seconds after every urgent send a device opened.
-- **Read marks are about messages only.** A device sends a read mark when a
-  person reads a transcript message, never for a reaction, an edit or a
+  newest such frame's envelope id; the "nothing new" rules above don't apply
+  to it, and it moves neither line. So the server sees the same quiet send
+  about 1.5 seconds after every urgent send a device opened.
+- **Read marks are about messages only**, never a reaction, an edit or a
   delete ([G2](metadata.md#what-the-server-never-holds)).
 - Hint 2. A receipt is never `urgent`.
 
-**Routing.** A receipt is addressed like every other send: to every leaf in
-the sender's current tree, its own device included
+**Routing.** A receipt is addressed like every other send, to every leaf in
+the sender's current tree, a blocked account's included
 ([Recipients and your own envelopes](#recipients-and-your-own-envelopes)). A
-device MUST NOT address a receipt to only the authors it covers. A receipt
-that is owed goes to every leaf, a blocked account's included.
+device MUST NOT address a receipt to only the authors it covers.
 
 **Spacing.** After a batch that sent anything, a device SHOULD send the next
 batch into that conversation no sooner than min(300 s, max(1.5 s, 250 ms ×
@@ -564,9 +560,9 @@ at most 10 automatic asks per mailbox drain. A device whose own epoch is
 behind the group's MUST rejoin instead of asking ([Rejoining](#rejoining)).
 
 **Who answers.** Each of the author's devices that still holds the words
-answers. It MUST answer only when the asking device is a current leaf, and
-only when every person in the group now was also in it when the message was
-sent. Answers are idempotent.
+answers, idempotently. It MUST answer only when the asking device is a
+current leaf and every person in the group now was in it when the message
+was sent.
 
 A transcript message is answered with:
 
@@ -590,8 +586,8 @@ or the conversation's timer if shorter, at most 500):
 itself a `resend-frame` or a `resend-ask`. Both answers are hint 2.
 
 **The author's commitment.** Every member can decrypt every answer, so the
-lost message itself names its author, in the 16 bytes after its hint
-([Content hints](#content-hints)), readable without opening it:
+lost message names its author in the 16 bytes after its hint
+([Content hints](#content-hints)):
 
 ```text
 commitment = SHA-256("peachy resend author v1"
@@ -604,11 +600,10 @@ commitment = SHA-256("peachy resend author v1"
   for a lane frame, its whole JSON text, which the answer carries back as
   `f`. A message with no such secret carries zeros and commits to nobody
   (`resend_secret_of` in the core).
-- A resendable lane frame MUST carry `z`, standard base64 of 16 bytes a
-  receiver ignores, so its text cannot be guessed and tested against each
-  member's commitment. A stored send's salt SHOULD be the same on every retry
-  of that send, since the server answers a repeated `client_message_id` with
-  the first copy ([Sending](delivery.md#sending)).
+- A resendable lane frame MUST carry `z`, standard base64 of 16 random
+  bytes a receiver ignores, so its text cannot be guessed against a
+  commitment. A stored send's salt SHOULD be the same on every retry of that
+  send ([Sending](delivery.md#sending)).
 - A receiver that cannot open a message keeps its commitment beside the
   hidden placeholder, and takes an answer only if the commitment computed from
   the answer's MLS sender and the secret the answer carries equals it. A
@@ -626,14 +621,21 @@ Fixture: `mls/fixtures/formats/resend.json` (`acceptCases`,
 
 ### History shares
 
-A member who adds somebody MAY share recent history with them. The share is
-one or more lane frames, each at most 131,072 bytes of JSON before
-encryption, hint 2:
+A member who adds somebody MAY share recent history with them, and any
+member MAY share with somebody already in the chat. A seat with no Add of
+the device's own in front of it (from a listing ask, an approved request, a
+group link's ask or an accepted invite) is an add too. A device offers a
+share only when it holds a message it would share from before the earliest
+seat the offer is for; event and invite cards and system rows don't count.
+A share with a bot is this same share, naming the bot
+([History to bots](bots.md#history-to-bots)). The share is one or more lane
+frames, each at most 131,072 bytes of JSON before encryption, hint 2:
 
 ```json
 {"peachy":"history","v":2,"share":"<uuid>","chunk":0,"chunks":1,
  "window":"days:30","for":"<actor id>","with":["<actor id>", …],"to":"person",
- "messages":[{"id":"…","by":"<actor id>","at":1790000000000,"text":"…","i":"…","r":"…","b":true}]}
+ "messages":[{"id":"…","by":"<actor id>","at":1790000000000,"text":"…","i":"…","r":"…","b":true,
+               "ev":{"i":"<event id>","k":"<card key>"}}]}
 ```
 
 - `window` is `"nothing"`, `"days:<n>"` or `"everything"`. `for` is the first
@@ -641,26 +643,22 @@ encryption, hint 2:
   than one.
 - A reader MUST refuse a `v` other than 2 or a `to` other than `"person"`,
   and a `chunk` outside 0 to `chunks` − 1.
+- `ev`, on an event card's entry, is the card's pointer as its envelope
+  carries it (events are outside this specification;
+  [Keys of a frame](#keys-of-a-frame)). A bad `ev` drops only the pointer.
 - A shared message is a **quotation**: the sharer vouches for it. The
   original author's signature is not carried, so a member could put words in
   anyone's mouth with one. A reader therefore MUST file a quotation only:
   - for a message from before its device joined the group: an `at` in a
-    whole second strictly earlier than the second of the join. The join is
-    the server's time of the latest Welcome that seated the device, since a
-    re-add or a rejoin seats it again, else a lower bound such as its first
-    join or its own registration. Both times are the server's to the second;
-    the millisecond of `at` is only the sharer's delivery order. With no join
-    time known, a reader MUST NOT drop the share: it leaves the envelope
-    unacknowledged and reads it again later;
+    whole second strictly earlier than the second of the join (the server's
+    time of the latest Welcome that seated the device, else a lower bound
+    such as its first join or its registration). With no join time known, a
+    reader MUST NOT drop the share: it leaves the envelope unacknowledged
+    and reads it again later;
   - and only from a gap the device really missed: an `at` in a whole second
-    later than the newest message it holds in the conversation from before
-    the join that is not itself a quotation (one it was sent, opened or not,
-    its own, words its author resent, or one handed over by another of the
-    account's own devices). A re-added or rejoined device keeps
-    its earlier stint, and a linked device may hold history from before its
-    own join; a share never writes in among that;
-  - into a seat that holds nothing: no words, and no message the device was
-    sent itself, a placeholder it could not open included. Those words come
+    later than the newest non-quotation message it holds there from before
+    the join;
+  - into a seat that holds nothing, not even a placeholder: those words come
     back only from their author
     ([Asking for a message again](#asking-for-a-message-again)).
 
@@ -671,40 +669,57 @@ encryption, hint 2:
   again against the messages it now holds there from before the join that
   are not quotations, and delete each whose `at` is in a whole second from
   the oldest such message's second to the newest's, both included. A
-  quotation below every such message stays: it sits in a stretch the reader
-  holds nothing of (a share it was given as a newcomer, before an earlier
-  stint), and a transfer carries no quotations, so it is the reader's only
-  copy. A quotation of a message the transfer carries is replaced by the
-  transfer's copy. The reader MUST write the transfer's messages before the
-  check, and MUST NOT let a share's look at what it holds and its filing
-  interleave with the check in the same conversation: a share that looked
-  before the messages landed has filed by the time the check reads, and one
-  that looks after finds them held, so a share filed before, during or after
-  a transfer never stays in among the messages the reader then holds.
-  The cost is accepted: an honest share of a stretch the reader missed
-  between two it holds (a gap between an earlier stint and the history a
-  later transfer brings) is deleted too, and that stretch then reads as
-  missing. A reader that files two direct chats with the same people as one
-  (Peachy keeps the one with the lower handle) checks the kept one the same
-  way, under the same exclusion, once the other's messages are filed under
-  it, against the latest of their joins: a share admitted into the other
-  was judged against that chat's history alone, and may be dated among
-  messages the reader holds in the kept one after its own join. A reader
-  that cannot run that check yet (no join known) runs it again on its next
-  pass. A transfer's copy of a message whose id a share filed in
-  another conversation takes the message back into the conversation the
-  transfer names. A reader that cannot finish the check, or whose write of
-  the messages fails (the check still runs), imports the transfer again
-  before it counts it as imported.
-- So a quotation only ever sits in a stretch of the conversation the reader
-  never held, where every message is a sharer's copy. The author's own words,
-  the original or a resend, always replace a quotation, and a second
-  quotation never rewrites the first.
-- A reader MUST name the sharer where the message is explained (Peachy's
-  clients: "Shared by <sharer>" in the message's Info), and MUST keep it when
-  the words leave the app (Copy).
+  quotation of a message the transfer carries is replaced by the transfer's
+  copy, which also takes a message a share filed elsewhere back into the
+  conversation the transfer names. The reader MUST write the transfer's
+  messages before the check, and MUST NOT let a share's filing interleave
+  with the check in the same conversation. A reader that files two direct
+  chats with the same people as one checks the kept one the same way,
+  against the latest of their joins. An honest share of a stretch the reader
+  missed between two it holds is deleted too. A reader that cannot finish the check
+  (no join known, a failed write) runs the import again before it counts it
+  as imported.
+- The author's own words, the original or a resend, always replace a
+  quotation, and a second quotation never rewrites the first.
+- A reader MUST name the sharer where the message is explained, and MUST
+  keep the attribution when the words leave the app (Copy).
 
 Fixture: `mls/fixtures/formats/history.json`.
+
+### System rows in history
+
+A device draws a group's system rows (a rule change, a join, a leave, the
+disappearing timer, the group link's rows) from the commits and signed lane
+frames it handles, so a device seated later gets them with the history:
+
+- A person share carries them as `rows` on chunk 0, and a hand-off to the
+  account's own device as `sr` on each conversation
+  ([Handing history to your own new device](#handing-history-to-your-own-new-device)):
+  oldest first, at most 500 (the newest), within the share's window, outside
+  a chunk's budget. A `nothing` share, and a share to a bot, carry none.
+- An entry is `{"k","e","at","s","j",…}`: the kind (`group_link`,
+  `member_left`, `disappearing_timer`), the epoch the change landed at (from
+  1; a row with none is not handed), its original time, who did it, who it
+  was about, then the kind's own keys. `at` is unix milliseconds; `s` and
+  `j` are actor ids, absent or `""` for nobody. `member_left` needs `j` and
+  may carry `ct`, how many left (from 1, default 1). `disappearing_timer`
+  carries `sec`, the new timer in seconds (from 0). `group_link` carries
+  `ev`: `link_on` (with `ap`: `true` when admin approval is on), `link_off`,
+  `approval_on`, `approval_off`, `link_reset`, `who_can_join`, `policy`
+  (with `pk`, one of `add`, `meta`, `post`, `join`, and `p` and `n`, the
+  rule before and after, each `any` or `adm`, never equal), the subject
+  events `denied`, `joined`, `requested`, `approved`, `added`, `invited`,
+  `revoked` (with `ad`: `true` when an admin revoked it) and `removed`,
+  which need `j`, and `listed`, `unlisted`, `shared`, `unshared` (with `c`,
+  the community's name, or `""`). A reader drops an entry that breaks
+  these, and reads `rows` or `sr` that is not an array as none.
+- From a person share a reader takes rows by its quotation rule (above),
+  counting the newest row it drew itself as held. From a hand-off it takes
+  the rows from before it was first seated, or every row when it is not
+  seated yet.
+- A reader keys each row from the entry alone, so two copies make one, and
+  draws it at its original time. It never passes a handed row on, and never
+  lets one decide anything: that reads only rows it drew itself.
 
 ### Hellos
 
@@ -717,44 +732,258 @@ the anonymous door ([Access keys](delivery.md#access-keys)).
 ```
 
 - `ak` is read exactly as a transcript frame's `ak`
-  ([Keys of a frame](#keys-of-a-frame)): base64 of exactly 16 bytes, 22
-  characters and `==`. A hello without a valid `ak` MUST be dropped.
-- A receiver keeps `ak` under the MLS sender's actor id, exactly as it keeps
-  the `ak` of a transcript frame, and never for its own account. Nothing in
-  the frame names an account.
-- Parsing is strict: a duplicate key or a trailing comma makes the payload
-  not a hello, and so does a `v` other than the number 1. An unknown extra
-  key is ignored.
+  ([Keys of a frame](#keys-of-a-frame)). A hello without a valid `ak` MUST
+  be dropped. A receiver keeps `ak` under the MLS sender's actor id, never
+  for its own account.
+- Parsing is strict: a duplicate key, a trailing comma or a `v` other than
+  the number 1 makes the payload not a hello. An unknown extra key is
+  ignored.
 - Hint 2, never `urgent`, its own retry key, the same on every retry of one
   send ([Idempotency](delivery.md#idempotency)), addressed like every send
   ([Recipients and your own envelopes](#recipients-and-your-own-envelopes)).
   A hello is never shown, never notifies, and is owed no delivered mark.
 
-Every client sends hellos, and every reader MUST accept one. A client MUST:
+Every reader MUST accept a hello. A client MUST:
 
 1. send one hello to the whole tree after it has applied a Welcome;
-2. send one hello to the whole tree after it has applied a commit, anybody's
-   and its own included, that brings into the tree an account that was not
-   in it before. A new device of an account already in the tree does not
-   count, and neither does its own account: its own devices hold every key
-   it has learned, in the account store;
-3. wait a random time of up to 30 seconds before either, so that the hellos
-   of one add, and those of one account's devices, do not leave together;
+2. send one hello to the whole tree after it has applied a commit, its own
+   included, that brings into the tree an account that was not in it
+   before (a new device of an account already there, or of its own
+   account, does not count);
+3. wait a random time of up to 30 seconds before either;
 4. send it through the anonymous door when it holds the key of every
-   account in its tree, and with its session otherwise, like any send;
+   account in its tree, and with its session otherwise;
 5. include `ak` in every transcript frame;
 6. not let whether it sends a hello, or to whom, depend on whom it has
    blocked ([Blocked accounts](#blocked-accounts)).
 
 A hello owed is written down, so a relaunch inside the wait still sends it.
 A second reason before the first hello has gone keeps the earlier time and
-sends one hello under a fresh retry key, since a send under the old key may
-have reached the server before the newcomer was in the tree. A hello that
-cannot go yet (no access key the server holds, no seat, a failed send) is
-tried again a minute later and given up a day after its latest reason. A
-tree that holds only the sender's own account is owed nothing.
+sends one hello under a fresh retry key. A hello that cannot go yet is tried
+again a minute later and given up a day after its latest reason. A tree
+that holds only the sender's own account is owed nothing.
 
 Fixture: `mls/fixtures/formats/hello.json`.
+
+### Admin orders
+
+A community's admins manage the groups it owns without being in them. An
+admin sends an `order` in the community's own group; members' devices check
+it against that group's `adm` and carry it out with an ordinary commit in the
+target group. The admin never holds the target group's keys.
+
+```json
+{"peachy":"order","v":1,"o":"<16 bytes, base64url>","at":1789516800,"g":"<group id>","k":"rm","p":["<actor id>"]}
+```
+
+| `k` | Fields | Carried out as |
+|---|---|---|
+| `rm` | `p`: 1 to 50 distinct actor ids | their leaves removed, and each added to `ban` |
+| `post` | `to`: `"any"` or `"adm"` | `pol.post` |
+| `join` | `to`, and `wj` when set | `pol.join` and `wj` |
+| `name` | `n` | the name |
+| `unshare` | `c`: a community id | that community taken out of `sh` |
+| `unban` | `p`: as `rm` | each taken out of `ban` |
+
+`o` is 16 random bytes, unpadded base64url. `at` is the sender's clock in
+whole seconds. `g` is a group id, or `"*"` with `rm` and `unban` only: every
+group the community owns. Any other `k` MUST be dropped. No order adds
+anyone, makes an admin or reads anything.
+
+A device reads a community's authority only from the community group it
+pinned ([Pins](#pins)); an order in any other group is dropped. It takes an
+order only when the MLS sender is a person leaf whose actor is in that
+group's `adm` at that epoch, `at` is at most 7 days old and at most 5
+minutes ahead, and `o` is new. The target group must be under the community
+([Pins](#pins); `under_community`, door call `underCommunity`). A device
+that is in the target group and may make the change under the group's
+policy ([Only admins edit group info](#only-admins-edit-group-info)) waits a
+random 2 to 20 seconds, reads both groups again and commits. After its
+commit lands it sends:
+
+```json
+{"peachy":"order-done","v":1,"o":"<the order's o>","g":"<group id>"}
+```
+
+An order is done for a group when the change is in its state at the epoch a
+device reads; a device that finds it done does nothing. `order-done` is a
+hint for the admins' log, never an input. A device about to send into a
+group first carries out any order it can, without the wait. An order nobody
+carries out lapses 7 days after `at`. A device that may remove but not ban
+removes, and until an admin's device adds the ban no device seats anyone a
+live `rm` names (`readdBlocked`), until an `unban` taken after it. Orders are
+ordered by when this device took them, never by `at`. A community admin's
+device re-adding someone a live `rm` names sends the `unban` first.
+
+Both frames are sent with hint 2 (implicit), so neither wakes a device: an
+order is carried out when a member's device next runs. A device that does
+not hold the community's group (a bot, a guest community's member) never
+sees an order, and sends to the target's tree as it stands until a member
+carries the order out. The core decides whether an order is taken and what carrying it out commits; every client replays one
+golden table of cases through it.
+
+A device MUST NOT send a `join` order with `to` of `"adm"` for a group the
+`dir` marks `au` (the literal `true`); `order_refusal` (door call
+`orderRefusal`, asked by `encode`) answers `{"refused": "auto-join"}`. A
+device that receives one carries it out like any other `join` order.
+
+### Guest orders
+
+A group one community owns can be shared into guest communities. The
+owner's admins remove anyone; a guest's admins remove the people their
+community placed, by a `guest-order` checked against a record the shared
+group holds.
+
+**The share record** is the group's `sh` entry for a guest,
+`{"c", "n", "gg", "sd", "p"}`, written only by the group's admins. In a
+group that is not governed, a guest order acts on nothing and no device
+places anyone by a tag in `p`.
+
+- `c` and `n` are the guest community's id and name.
+- `gg` is the guest community's group id.
+- `sd`, the guest admins digest, is `base64url(SHA-256("peachy guest admins
+  v1" ‖ 0x00 ‖ for each entry of the guest group's `stk`, sorted by key: key
+  ‖ u8 len(actor) ‖ actor))` ([Commit stamps](delivery.md#commit-stamps)).
+  The accepting device writes `sg` and `sd` on the share offer
+  ([Invites](#invites)) from the guest group it holds; the offering device
+  copies them into the entry.
+- `p` is one 8-character tag per person the guest placed,
+  `base64url(SHA-256("peachy guest seat v1" ‖ 0x00 ‖ group id ‖ 0x00 ‖
+  actor)[..6])`, concatenated, sorted and distinct; at most 512 tags across
+  all of `sh`. The commit that seats a guest's person writes their tag under
+  that guest and removes it from every other's; a removal strips it. Nobody
+  in the owner's tree is tagged.
+
+**The frame** goes, hint 2, into the shared group, or into the guest's
+group for a member of both to forward unchanged:
+
+```json
+{"peachy":"guest-order","v":1,"o":"<16 bytes, base64url>","at":1789516800,"g":"<group id>","c":"<guest community id>","gg":"<guest group id>","k":"rm","p":["<actor id>"],"ks":[{"a":"<actor id>","k":"<stamp key>"}],"a":"<signer actor id>","s":"<64 bytes, base64url>","ac":"<96 bytes, base64url>"}
+```
+
+| `k` | Fields | Carried out as |
+|---|---|---|
+| `rm` | `p`: 1 to 50 distinct actor ids | the named people the guest placed, removed |
+| `leave` | none | everyone the guest placed, removed, and the guest taken out of `sh` |
+| `keys` | `l` | the record's `sd` moved; nobody removed |
+
+- `ks` is the guest group's `stk` as the signer holds it. `s` is the
+  signer's stamp key signature, for the guest group, over `"peachy guest
+  order v1" ‖ 0x00 ‖ lp(o) ‖ BE64(at) ‖ lp(g) ‖ lp(c) ‖ lp(gg) ‖ lp(k) ‖
+  BE16(n) ‖ lp(p)… ‖ admins digest(ks)` (`lp`: a u8 length, then the bytes;
+  `p` sorted, `n` its count).
+- `ac`, required, is the signer certificate: the signer's account identity
+  key `ik` (32 bytes) and its signature (64) over the guest signer statement
+  for `gg`, `a` and the stamp key `ks` gives `a`
+  ([The account identity key](identity.md#the-account-identity-key)), as
+  unpadded base64url, exactly 128 characters. It is made at every sign, and
+  covered by neither the signature nor the id. A frame whose `ac` is missing
+  or isn't 128 characters, 96 bytes and a usable key is not an order.
+- An order's id is `base64url(SHA-256("peachy guest order id v1" ‖ 0x00 ‖
+  lp(o) ‖ BE64(at) ‖ lp(g) ‖ lp(c) ‖ lp(gg) ‖ lp(k) ‖ BE16(n) ‖ lp(p)… ‖
+  lp(a))[..16])`. It is local, never on the wire; a re-signed copy keeps it.
+
+**Key links.** `l` carries up to 4 links `{"f": <an admin set>, "s":
+<signature>}`, each signed by a key of `f` over `"peachy guest keys v1" ‖
+0x00 ‖ lp(gg) ‖ digest(f) ‖ digest(to)`, `to` the set the change left. The
+core signs one, with the committer's stamp key, in every commit that changes
+a governed group's `stk`, and keeps the newest 4 in the state as `glk`,
+oldest first, within 6 KiB, the newest always kept. The signing door
+attaches the longest suffix of `glk` that leads to the current `stk`, and
+signs nothing from a guest group copy that is not settled.
+
+An order stands on the record when `ks`'s digest is `sd`, or when a path of
+links leads from `sd`'s set to `ks`, each link's `f` the set the path is at
+and its signature verifying. A key keeps the actor the record, or the first
+set on the path naming it, gives it; a step naming a known key under
+another actor is not taken. The search backtracks over the order's links
+and those of other copies held for that guest (at most 16, verified copies'
+first). The signer's name comes from `ac` alone (step 5b).
+
+**Sending.** When a guest admin change commits, one `keys` order goes into
+each shared group the guest lists, from the committing device when its
+account is in the new set, else from the first device in the new set that
+merges it, after a random 2 to 20 seconds, unless one for the new set was
+already seen there. A guest admin's device records each `rm` and `leave`
+before signing, and sends it again (same `o`, `at` and fields, re-signed
+under the current `ks`) when its last send failed, the guest's admins digest
+moved, or a day passed. An order closes when a settled copy of the group
+shows it done (`gone`), when its signer leaves the guest's admins
+(`not-admin`), or 7 days after `at`.
+
+**Judging.** One core function decides, in order:
+
+1. Drop it when it doesn't parse, names another group, or is more than 7
+   days old or 5 minutes ahead.
+2. Leave it when this device holds no state for the group.
+3. Drop it when `sh` doesn't name `c` with that `gg`; leave it when the
+   entry has no `sd`.
+4. Drop it when `s` doesn't verify under `a`'s key in `ks`, or `ac` doesn't
+   verify under its own `ik` over (`gg`, `a`, the key `ks` gives `a`)
+   (`bad-signature`).
+5. Drop it when its id was closed here (`seen`). An id closes only when this
+   device carried a verified copy, or a verified copy judged against a
+   settled copy of the group is `leave` `in-place`. Copies are held keyed by
+   id and the SHA-256 of their wire, and relayed by the same key.
+   - 5a. Wait, holding the copy, when `ks` isn't the record or reached from
+     it by valid links (`unknown-keys` when no link's `f` is the record, else
+     `bad-link`).
+   - 5b. Wait while this device can't prove that `ik` is `a`'s
+     (`signer-unproven`): proven when `a` is its own account and `ik` the
+     identity key of the account key it holds, when `ik` is a current pin
+     for `a`, or, for an `a` with no pin and no retired key, when a key
+     transparency search this device made found `ik` in `a`'s live value at
+     a head less than a day old (never a proof bundle); under `REQUIRE` a pin
+     proves only once it is itself proven, or marked verified (the account
+     store's `verifiedKey`). The server's directory is never asked. A
+     waiting copy gets one search for its signer, at most 8 in flight per
+     guest group, none while key transparency is off
+     ([Key transparency doors](mls-core.md#key-transparency-doors)).
+6. Leave it when the group's state is not governed (`ungoverned`).
+7. Wait while the stamp-set digest the server answers for the guest group's
+   handle is unread or isn't `ks`'s. The server can only delay an order this
+   way.
+8. Leave it when this device doesn't hold the owner community's group, or
+   may not make the change under the group's policy.
+9. Carry it out. A person goes only when seated, not this device's, in
+   neither the owner's tree nor the group's `adm`, placed by this guest (a
+   tag in its `p`, or its tree when this device holds it) and by no other.
+
+A copy is **verified** when its latest judging passed steps 4, 5a and 5b,
+and **standing** when it also passed step 7. Copies rank by receipt order,
+never `at`, and an unverified copy never displaces a verified one: at most
+4 verified copies of one id and 64 open per signer, 2 unverified copies of
+one id per MLS sender and 64 in all, and 512 copies on the device. Any
+member can make a device hold copies it signed itself, within these caps.
+The host
+book (`guestHost`) decides the hold and the closing for every client.
+
+A guest's removal never bans. The device waits a random 2 to 20 seconds,
+judges again and commits; before sending into the group it carries out any
+order it can, without the wait. No `order-done` is sent or read for a guest
+order. When an owner's admin stops sharing with a guest, the same rule names
+who goes. Every client replays one golden table of cases through the core.
+
+### Resync confirmations
+
+```json
+{"peachy":"resync-confirm","v":1}
+```
+
+A device whose copy of a governed group is settled sends this frame, hint 2,
+to the asking account's devices only, when it takes a seat ask from a
+device that already holds a leaf in its tree (the roots door's
+`seatAskStep` answers `confirm`; `resync_confirm(group_id, asker_device)`
+gives the wire, or nothing for an unconfirmed copy, a bot's device or an
+asker with no leaf).
+
+When the group's copy is unconfirmed and the MLS sender is a person (not a
+bot, not this account) whom this account's records name for the group, the
+frame confirms the copy ([Confirming a copy](delivery.md#confirming-a-copy)),
+since it opens only at an epoch descending from the reader's own join. It
+is read leniently: keys besides
+`peachy` and `v` are ignored, and only a `v` other than 1 drops it. The core
+writes and reads it as `encodeResyncConfirm` and `parseResyncConfirm`.
 
 ## Typing inside the group
 
@@ -782,9 +1011,7 @@ frame     = nonce (12) ‖ AES-256-GCM(key, nonce, padded)   (no AAD)
 - A receiver strips trailing `0x00` bytes and parses strictly: a duplicate
   key, another `v`, an empty `u`, a non-boolean `t`, an `s` that is not a
   whole number, a `g` that is not 64 bytes, or a frame missing `g` or `s` is
-  ignored. It drops a frame whose
-  `u` is its own actor, and any frame that does not open.
-
+  ignored, as is a frame whose `u` is its own actor or that does not open.
 - A receiver MUST drop a signed frame unless the signature verifies, with
   `verify_strict`, under the leaf key of a current leaf whose credential names
   `u`, at the receiver's own epoch. It MUST drop a frame whose `s` is more
@@ -799,27 +1026,27 @@ frame     = nonce (12) ‖ AES-256-GCM(key, nonce, padded)   (no AAD)
   receiver expires an indicator 15 seconds after the last `true`, and clears
   it when a message from that person arrives.
 - A device MUST NOT address typing to the devices of an account it has
-  blocked, and sends none at all into a conversation where no other account
-  is left once they are taken out, such as a 1:1 with a blocked account
-  ([Blocked accounts](#blocked-accounts)).
+  blocked, and sends none into a conversation with no other account left
+  once they are taken out ([Blocked accounts](#blocked-accounts)).
 
 Fixture: `mls/fixtures/formats/typing.json`.
 
 ### The key is the epoch's exporter secret, not the application ratchet
 
 Heartbeats on the application ratchet would spend a generation for every
-receiver and could push a sleeping device past the 1000-generation limit;
-the exporter secret is stateless and per epoch, and a frame from an earlier
-epoch does not open. Since every member derives the key, the leaf signature
-is what names the sender.
+receiver and could push a sleeping device past the 1000-generation limit.
+The exporter secret is per epoch, so every member derives the key and the
+leaf signature names the sender.
 
 ## The group's own state
 
 A private group's state is the GroupContext extension `peachy_group_meta`,
 type `0xF1A9` (RFC 9420 private-use range). Its value is UTF-8 JSON, at least
-1 byte and at most 16 384 bytes (`mls/core/src/group_meta.rs`). It is changed
-by a `GroupContextExtensions` proposal in a commit. A joiner reads it from the
-Welcome.
+1 byte and at most 16 384 bytes, or 65 536 for a community's own group in
+the long form ([A long directory](#a-long-directory);
+`mls/core/src/group_meta.rs`); a receiver refuses a commit past the cap. It
+is changed by a `GroupContextExtensions` proposal in a commit. A joiner
+reads it from the Welcome.
 
 Rules for the proposal:
 
@@ -827,9 +1054,8 @@ Rules for the proposal:
   `required_capabilities` (keeping what is there). The core checks this
   (`group_meta_change`).
 - Every leaf MUST advertise `0xF1A9` in its capabilities.
-- External joins, PSK proposals, ReInit and SelfRemove are refused. A member
-  cannot commit a Remove of its own leaf; how it leaves is in
-  [Leaving](#leaving).
+- PSK proposals, ReInit and SelfRemove are refused. A member cannot commit a
+  Remove of its own leaf; how it leaves is in [Leaving](#leaving).
 - The proposal travels inline in its sender's own commit. A proposal by
   reference is refused ([The proposal rules](mls-core.md#the-proposal-rules)).
 
@@ -841,31 +1067,75 @@ Rules for the proposal:
 
 | Key | Type | Meaning |
 |---|---|---|
-| `v` | 1 | Format. A reader MUST refuse any other value. It stays 1: new keys are added, existing keys never change meaning. |
+| `v` | 1 | Format. A reader MUST refuse any other value. New keys are added; existing keys never change meaning. |
 | `n` | string | The name ([The name is in the group](#the-name-is-in-the-group)). May be empty. |
-| `t` | string | The topic. Same character rules as `n`, at most 500 scalars and 1000 bytes. Written only when non-empty. |
+| `t` | string | The topic. Same character rules as `n`, at most 1,000 scalars and 4,000 bytes ([Long topics](#long-topics)). Written only when non-empty. |
 | `a` | object | The group photo ([The group photo](#the-group-photo)). |
 | `adm` | array | Admins: 1 to 64 distinct actor ids. A group whose `adm`, `pol`, `lk` and `ban` all read is a policy group ([The group's policy](mls-core.md#the-groups-policy)). |
 | `pol` | object | The policy ([Policy](#policy)). |
-| `dm` | `true` | A direct chat: a 1:1, a note to self, or an unnamed chat of several people. Every member is an admin and the name is empty. See [A direct chat](delivery.md#founding-a-conversation). |
+| `stk` | array | Stamp keys: 1 to 64 entries `{a, k}`, an admin in `adm` and their account's Ed25519 stamp key for this group (base64url, 32 bytes), computed by the core from the admins' leaves ([The stamp keys are the leaves'](delivery.md#the-stamp-keys-are-the-leaves)). With `pol.meta` of `"adm"` it makes the group governed ([Commit stamps](delivery.md#commit-stamps)). |
+| `dm` | `true` | A direct chat: a 1:1, a note to self, or an unnamed chat of several people. Every member is an admin and the name is empty ([A direct chat](delivery.md#founding-a-conversation)). |
 | `dis` | integer | The disappearing timer in seconds, 1 to 2,419,200. Absent means off. |
 | `ban` | array | Banned actor ids ([Bans](#bans)). |
-| `lk` | object | The group link, `{"k":…,"r":…,"a":"any"|"adm"|"off"}`. Group links are out of scope; see [Bans](#bans) for the one rule that touches policy. |
+| `lk` | object | The group link, `{"k":…,"r":…,"a":"any"|"adm"|"off"}`; on a community's own group, the community link's key ([The community link's key](#the-community-links-key)). Other group links are out of scope ([Bans](#bans)). |
 | `inv` | object | Marks an invite ([Invites](#invites)). |
 | `pnd` | object | The group's pending invites, invitee to inviter ([Invites](#invites)). |
-| `acp` | any | Advanced Chat Privacy: while it is on, no member's app sends the conversation's messages to Peachy's AI notification feature, which is outside this specification. |
-| `cg`, `cm`, `dir`, `jk`, `ev` | any | State of features outside this specification. |
+| `cg` | string | This group is community `cg`'s own group, never drawn as a chat. Never beside `cm`. |
+| `dir` | array | Only beside `cg`: the community's open groups, `[{g, n, t?, k, au?, rb?, ra?}]` ([A long directory](#a-long-directory)): group id, copies of its name and topic, its join key, `au` for a group everyone joins, `rb` its reading bots ([bots.md](bots.md)), `ra` its own admins (1 to 64 distinct actor ids). Written only by an admin, except as [Only admins edit group info](#only-admins-edit-group-info) allows. |
+| `dl` | `true` | Only beside `cg`: the long form of the directory ([A long directory](#a-long-directory)). Anything but the literal `true` reads as absent. |
+| `dto` | array | Only beside `cg`: groups an admin took out of the directory, newest last, at most 64, written only by an admin. No member lists such a group again, nor one it holds an honored successor of. |
+| `cm` | string | This group belongs to community `cm`. Never beside `cg`. |
+| `jk` | string | Only beside `cm`: the open group's join key, 16 bytes as 22 base64url characters. Absent: the group is not listed. |
+| `acp` | any | Advanced Chat Privacy: while on, no member's app sends the conversation's messages to Peachy's AI notification feature (outside this specification) or to a bot ([bots.md](bots.md)). |
+| `ev` | any | State of a feature outside this specification. |
+| `xdir` | array | In a community's own group: further listed groups, `[{g, n, t?, k, rb?, ra?, o?, on?}]`, at most 40, never with `au`. `o` and `on` name the community that owns a group shared in; no `o` is a group brought in. |
+| `lst` | object | `{"c":<community id>,"k":<join key>}`: this group is brought into community `c`, its join inbox opened by `k`. |
+| `sh` | array | The communities this group is shared with, `[{"c":…,"n":…,"gg"?:…,"sd"?:…,"p"?:…}]`, at most 10, in the order they accepted ([Guest orders](#guest-orders)). |
+| `glk` | array | In a governed group: the key links between its admin sets, `[{"f":<an admin set>,"s":<signature>}]`. Written only by the core ([Guest orders](#guest-orders)). |
+| `wj` | string | Who can join, as words for a listed group's join sheet. The character rules of `t`, line breaks allowed. |
+| `lr` | string | A listed group's reader key: 16 bytes, unpadded base64url, the only key that reads and clears the listing's inbox ([A listed group's inbox](#a-listed-groups-inbox)). Written only by an admin. |
+| `own` | string | In a community's own group or an organization's group: the owner's actor id, read only while `pol.meta` is `adm` and the person is in `adm`. Any admin may move it; it is never removed. |
+| `og` | object | In a community's own group: `{"o":<organization id>,"g":<its group id>}`, the organization group whose admins this community's `adm` carries ([Pins](#pins)). |
+| `org` | string | In an organization's group: the organization's id. |
+| `prev` | string | The group this one was founded again from, written at the founding ([A commit the policy refuses](delivery.md#a-commit-the-policy-refuses)). |
+| `bot`, `bots`, `bat`, `bap` | | The chat's bots ([The chat's bot keys](bots.md#the-chats-bot-keys)). |
 
 The parser is strict. A value that does not parse is unreadable, and an
 unreadable value is not a rename: the reader keeps what it showed before.
 
-A writer MUST carry through, unchanged, every key it does not mean to change.
-That includes `adm`, `pol`, `dm`, `dis`, `acp`, `lk`, `ban`, `inv`, the
-out-of-scope keys and any key it does not know. A commit that dropped `lk`
-or `ban` would also be refused by every honest member.
+A writer MUST carry through, unchanged, every key it does not mean to change,
+including `adm`, `pol`, `dm`, `dis`, `acp`, `lk`, `ban`, `inv`, `cg`, `dir`,
+`cm`, `jk`, the out-of-scope keys and any key it does not know.
 
 Fixtures: `mls/fixtures/formats/group-meta.json` for the value;
 `mls/fixtures/rosters.json` for the policy.
+
+### A long directory
+
+A community's own group lists its open groups in `dir`, in one of two forms:
+
+| | Short form | Long form |
+|---|---|---|
+| Marked by | no `dl` | `"dl": true` |
+| `dir` entries | at most 40 | at most 200 |
+| An entry's `t` | a copy of the group's topic | never written |
+| The whole value | at most 16,384 bytes | at most 65,536 bytes |
+
+- A reader on this core takes a `dir` of up to 200 in either form and
+  refuses the whole value past that; a receiver holds a commit only to its
+  form's byte cap. The writer holds every change to its form's entry count
+  (`check_directory_form`).
+- A device writes `dl` only when every leaf, a bot's included, lists
+  `peachy_long_directory` (0xF1B7), as this core's leaves do. A leaf seated
+  later is not checked; one without 0xF1B7 refuses a `dir` past 40, and its
+  core a value past 16,384 bytes.
+
+### Long topics
+
+A group's topic `t` is at most 1,000 Unicode scalars and 4,000 bytes of
+UTF-8; a reader before 0.3.0 refuses the whole state past 500 scalars or
+1,000 bytes. Every writer carries through a topic another device wrote. `wj`
+stays at 500 scalars and 1,000 bytes.
 
 ### The name is in the group
 
@@ -913,18 +1183,75 @@ its own `media_base_url`, never from the value.
 
 `pol` is `{"add":…,"meta":…,"acp":…,"rm":…}`, each `"any"` or `"adm"`.
 Absent keys take defaults: `add` any, `meta` any, `acp` adm (any in a DM),
-`rm` adm.
+`rm` adm. `pol.bot` is in [The chat's bot keys](bots.md#the-chats-bot-keys).
+
+Two more keys, changed only by an admin, are kept by devices and read past
+by the core: `pol.post`, who can send messages (`"adm"`: only admins post to
+the transcript, members still react and reply in threads, a device drops a
+post that breaks it, and a value that does not read means `"adm"`), and
+`pol.join`, whether a listed group's admins approve joiners. A device that
+reads them MUST write them explicitly (`"any"` or `"adm"`) and MUST NOT
+delete them; a missing key reads as `"any"`. A drop by a commit that also
+changed something else, while some leaf does not list the capability that
+reads the key (`0xF1AE` for `post`, `0xF1AF` for `join`), is an accident: an
+admin's device that reads the key waits a random 2 to 20 s and, if it is
+still missing, commits the prior value. Any other drop stands.
 
 Every member's device judges every commit before merging it (`judge_commit`
-in `mls/core/src/policy.rs`), by the rules and deny codes in
-[The group's policy](mls-core.md#the-groups-policy); a group whose state
-names no readable policy is judged as one with no admin, and a receiver
-refuses what that rule refuses.
-
+in `mls/core/src/policy.rs`) by [The group's policy](mls-core.md#the-groups-policy).
 A device that founds a group MUST write `adm`. The server does not enforce
-the policy: it accepts a commit that breaks it into the order, every honest
-member refuses to merge it, and the group cannot advance until that is
-resolved.
+the policy: a commit that breaks it is accepted into the order, every honest
+member refuses to merge it, and the group cannot advance past it.
+
+### Only admins edit group info
+
+Under `pol.meta: "adm"`, every member's core (`judge_commit`) refuses a
+commit from someone not in `adm` that changes any key of the state: the
+name, topic, photo and timer, `adm`, `own`, `og`, `cg`, `cm`, `lst`, `xdir`,
+`sh`, `lk`, `lr`, `pol`, `wj`, and every key the core does not know. A plain
+member may still:
+
+- write `inv`, answering their own invitation ([Invites](#invites)), at most
+  512 bytes;
+- add entries to `dir`, keeping every entry in order, each new one a group
+  it did not list and `dto` does not name, with no `au` and an `ra` that
+  reads when present, leaving `dir` at most 40 entries and 8 KiB of JSON;
+- move an entry of `dir` or `xdir` whose `ra` names them: its `k`, `n`, `t`
+  and `ra` only.
+
+A device MUST found a community's own group, an organization's group and
+every group a community lists with `pol.meta: "adm"`, `pol.rm: "adm"` and
+`stk` naming its own stamp key (a **governed** group). A group founded
+otherwise is never brought under the rule in place: an admin founds it again
+([A commit the policy refuses](delivery.md#a-commit-the-policy-refuses)).
+
+**Only admins remove** in a governed group; a member leaves by themselves
+([Leaving](#leaving)). Removing a leaf of somebody `adm` names takes an
+admin whatever `pol.rm` says, and the core refuses a commit that would leave
+no one in `adm` holding a leaf (deny code 29).
+
+**Only admins commit** in a governed group, other than a member's
+[own-scope commits](delivery.md#own-scope-commits). A member leaves by
+proposal and adds nobody else. A device that rejoins a governed group takes a Welcome back only from someone
+in `adm` of the state it kept.
+
+### Pins
+
+A device takes a community's or an organization's admins only from a group
+it pinned for it: a community's own group it founded, or else the first one
+it was seated in whose `cg` names the community and whose handle the server
+names for it; an organization's group from the community group's `og`, only
+while that group's `pol.meta` is `"adm"`. A pin moves only to the pinned
+group's honored successor
+([A commit the policy refuses](delivery.md#a-commit-the-policy-refuses)), of
+several the one whose handle the server names. Any other group claiming
+the same `cg`, `og` or `org` changes nothing.
+
+A group is under a community, for its orders, its listed inbox's seating
+and every copy a device writes into it, only if it is governed, its own `cm`
+or `lst.c` names the community, and the pinned group's `dir`, or an `xdir`
+entry without `o`, lists it. An ungoverned group's `cm` or `lst` binds
+nothing. An organization's communities are only its governed ones.
 
 ### Bans
 
@@ -943,6 +1270,75 @@ An implementation that never writes `lk` MUST still carry `lk` and `ban`
 through and honor them when judging commits: an `lk` whose `a` is `any` lets
 any member add, whatever `pol.add` says.
 
+### The community link's key
+
+A community's link is `https://pchy.app/c/<slug>#<k>`. The slug goes to the
+server; `k` never does. `k` is the `k` of the community's own group's `lk`:
+16 random bytes, exactly 22 unpadded base64url characters, whose last
+character's 4 spare bits are zero. A fragment that is anything else reads as
+no key. From `k`, by HMAC-SHA256 keyed with its 16 bytes over an ASCII label:
+
+| Value | Label | Taken as |
+|---|---|---|
+| link id | `peachy community link id v1` | the first 16 bytes, version-4 and variant bits set, as a lowercase UUID |
+| join key | `peachy community link join v1` | the first 16 bytes |
+
+The link id stands in for a group id: an ask is signed for it and sealed
+under it, and the link's inbox is the handle `SHA-256("peachy handle v1" ‖
+link id)`, a head of its own that never commits, read with `r` and closed
+while `lk.a` is `"off"`. Its send key is HMAC-SHA256 keyed with `lk.r`'s 16
+bytes over `peachy community link head v1` (all 32 bytes).
+
+- **Joining.** Once on the community's roster and not in its group, the
+  joiner's device sends a signed seat ask (envelope kind 3) for the link id
+  to the link's inbox, again every 12 hours until a Welcome lands, for up to
+  7 days.
+- **Seating.** While `lk.a` is `"any"` and the roster names the asker, a
+  member's device seats them in the community's group, after checking the
+  ask's proof for the link id against the asker's key package. It acks every
+  other ask, a stranger's only after 5 minutes.
+- **Reset** writes a fresh `k` and `r`, so a new link id, handle and join
+  key.
+
+### A listed group's inbox
+
+A listed group (a community's open group, `cm` with `jk`, or a group brought
+in, `lst`) takes asks in an inbox that is a head of its own, keyed as the
+community link's is, from the listing's join key `k` (`jk` or `lst.k`) and
+its reader key `lr`:
+
+| Value | Derivation |
+|---|---|
+| listing id | HMAC-SHA256 keyed with `k`'s 16 bytes over `peachy listing id v1`, the first 16 bytes, version-4 and variant bits set, as a lowercase UUID |
+| handle | `SHA-256("peachy handle v1" ‖ listing id)` |
+| send key | HMAC-SHA256 keyed with `lr`'s 16 bytes over `peachy listing head v1` (all 32 bytes) |
+
+The device that makes a fresh `k` and `lr` opens the head before writing
+either anywhere, so nobody can claim it first; only `lr` reads and clears
+the inbox, and the head never commits. An ask names the group's own id, as
+any seat ask does. `listing_inbox(k, lr)` (C `peachy_mls_listing_inbox`,
+wasm `listingInbox`) derives every value in the table, the approval key and
+each key's SHA-256 as JSON, every byte value unpadded base64url; an asker,
+who holds only `k`, passes no `lr` and gets the handle and the two keys an
+ask may present. Golden vectors: `mls/fixtures/listing-inbox.json`.
+
+**Reset link**, by any admin of a governed group, writes a fresh `k` and `lr`, so a
+new listing id and head. The admin's commit moves the directory entry to the
+new `k`; once it lands, the old head is closed, and asks waiting there stay
+readable with the old `lr` until they expire after 30 days. In a governed
+group, the first admin device that sees a removal resets the link, so the removed
+person or bot reads no later ask; unlisting the group or removing it from
+its community closes its head too. In a listed group that is not governed
+nothing resets the listing, so a removed member keeps reading its join asks.
+A device that finds a fresh listing's
+head already taken resets the listing.
+
+A listing's inbox may instead be on the group's own handle, read by `k` (or
+the approval key). An asker tries the listing's own head first and, when it
+is not found, the group's own head with the same key. A device whose person
+is an admin of both the group and its community gives such a listing a head
+of its own, as Reset link does.
+
 ### Invites
 
 `inv` marks a two-person conversation that is an invitation into another
@@ -960,50 +1356,63 @@ own. Besides `t` and `r`, `inv` MAY carry `c`, the target group's member count,
 an integer from 1 to 500, and `p: true`, meaning the inviter listed the invitee
 in the target group's `pnd`. A reader treats each that does not read as
 absent, and ignores any other key inside `inv`. The invitation's `n` is the
-target group's name. It carries no `a` and names no member: who is in the
-group, and its photo, reach the invitee only when they are seated. A writer of
-`r` MUST carry `c` and `p` through.
+target group's name; it carries no `a` and names no member. A writer of `r`
+MUST carry `c` and `p` through.
+
+**A share offer** is an invitation whose `inv` also carries `sh`,
+`{"c", "n", "g", "k"}`: the owner community's id and name, the shared group's
+id and its join key. It writes no `pnd` and sends no `added`. The invitee, an
+admin of another community, lists the group in that community's `xdir` and
+accepts with `r: join` plus `sc` and `sn`, that community's id and name, and
+`sg` and `sd`, its community group's id and admins digest
+([Guest orders](#guest-orders)), when that group has stamp keys. The
+offerer's device adds `{"c": sc, "n": sn, "gg": sg, "sd": sd}` to the group's
+`sh`, then seats the invitee. A writer of `r` carries `sh` through. A client
+that does not implement sharing MUST NOT answer or serve an `inv` that
+carries `sh`.
+
+`dn: true` marks an invitation the inviter's account has served: the device
+that seated the invitee, or found them already in the target group, commits
+it, `r` left `join`, before it forgets the invitation. A reader takes only
+the literal `true`. A device that reads `r: join` with `dn` ends the
+invitation without seating anyone or writing the target group's state. A
+later `r: no` or `r: void` carries `dn` through.
 
 The invitee answers by a commit to the invitation's own state: `r: join` to
-accept, `r: no` to decline. A client that accepts every invitation (a bot)
-writes `r: join` on each it receives. The device that sees `r: join` seats
-the invitee in the target group by an ordinary add; one that can no longer do
-so writes `r: void`.
+accept, `r: no` to decline. A bot writes `r: join` on each invitation it
+receives. The device that sees `r: join` seats the invitee in the target
+group by an ordinary add; one that can no longer do so writes `r: void`.
 
 `pnd`, on the target group, is an object from each invited actor id to the
 actor id of who invited them, at most 500 entries. A reader that cannot read
 it treats it as absent and MUST still carry it through unchanged, and MUST NOT
 write a `pnd` over it. A writer builds every change from the value on its own
 tree, and MUST NOT add an entry to a list of 500. The inviter writes the
-entry when it sends the invitation, where its own rule allows the meta change,
-and sends the `added` group event then; the device that seats the invitee
-removes the entry and sends `added` again. An `added` event is backed when its
-subject is in the tree or is in `pnd` under the event's sender; one only `pnd`
-backs is drawn without the invitee's name except on the inviter's own devices.
+entry when it sends the invitation, where its own rule allows the meta
+change, and sends the `added` group event then; the device that seats the
+invitee removes the entry and sends `added` again. An `added` event is
+backed when its subject is in the tree or is in `pnd` under the event's
+sender; one only `pnd` backs is drawn without the invitee's name except on
+the inviter's own devices.
 
-Any member the meta rule allows can write `pnd`, so a reader counts an entry
-only while the inviter's own backed `added` for it is the newest of that
-inviter's `added` events and the `revoked` events about that invitee.
-Cancelling is a `revoked` group event about the invitee, sent before the
-commit that removes the entry. It is backed when its subject is not in the
-tree and its sender is an admin, or sent an `added` about that invitee that
-this device kept while only `pnd` backed it (its invited row); `pnd` never
-backs it. A reader keeps, with the row, whether
-its sender was an admin when it arrived, and counts a `revoked` against an
-inviter's invitation only when the sender is that inviter or was an admin.
-Rows are ordered by the server's time, a device's own rows included. A device
-of the inviter's that holds a counted `revoked` for an invitation marked `p`,
-newer than its own `added`, writes `r: void`, answered or not; an entry that
-is gone without one cancels nothing. A cancel whose `revoked` was not sent
-MUST NOT remove the entry.
+A reader counts a `pnd` entry only while the inviter's own backed `added`
+for it is the newest of that inviter's `added` events and the `revoked`
+events about that invitee. Cancelling is a `revoked` group event about the
+invitee, sent before the commit that removes the entry. It is backed when
+its subject is not in the tree and its sender is an admin, or sent an
+`added` about that invitee that this device kept while only `pnd` backed it;
+`pnd` never backs it. A reader keeps, with the row, whether its sender was
+an admin when it arrived, and counts a `revoked` against an inviter's
+invitation only when the sender is that inviter or was an admin. Rows are
+ordered by the server's time. A device of the inviter's that holds a counted
+`revoked` for an invitation marked `p`, newer than its own `added`, writes
+`r: void`. A cancel whose `revoked` was not sent MUST NOT remove the entry.
 
 An invitation that closes without the inviter's device seating the invitee
-ends the entry that inviter listed, on the inviter's device that sees it.
-After `r: no`, that device removes the entry and sends no group event: a
-`revoked` reads as the invitation withdrawn, so a decline MUST NOT send one.
-After `r: void`, while the invitee is not in the tree, it sends `revoked`
-first, as a cancel. For an invitee already in the tree it only removes the
-entry, since a `revoked` about a member is not backed.
+ends the entry that inviter listed. After `r: no`, that device removes the
+entry and sends no group event: a decline MUST NOT send a `revoked`. After
+`r: void`, while the invitee is not in the tree, it sends `revoked` first;
+for an invitee already in the tree it only removes the entry.
 
 A device that declines an invitation as a block keeps its tag: it answers
 `r: no` to every later invitation carrying that tag, whoever sends it, and
@@ -1019,101 +1428,102 @@ nothing sent before its Welcome.
 
 ### Removal
 
-A removed member reads nothing sealed at an epoch after its removal: the removal is a
-Remove commit signed by a member's device, and every later epoch derives from
-secrets the removed leaf never held (`mls/core/tests/removal.rs`). A Welcome
-that would move a group back to an epoch the removed leaf held is refused as
-[Welcome semantics](delivery.md#welcome-semantics) describes
-(`mls/core/tests/stale_welcome.rs`).
+A removed member reads nothing sealed at an epoch after its removal, since
+every later epoch derives from secrets the removed leaf never held
+(`mls/core/tests/removal.rs`). A Welcome that would move a group back to an
+epoch the removed leaf held is refused
+([Welcome semantics](delivery.md#welcome-semantics);
+`mls/core/tests/stale_welcome.rs`).
 
 - A device MUST remove the leaves the server names in `stale_device_ids`
-  (revoked devices) that the core's `stale_leaf_removable` allows: on the
-  account's signed revocation, a lapsed credential (a person's last leaf
-  only past the grace), or, while signed revocations are not enforced and
-  the person keeps another unlapsed leaf in the group, the server's word
-  alone
+  (revoked devices) that the core's `stale_leaf_removable` allows
   ([Revocation reaches a seated leaf through the roster](identity.md#revocation-reaches-a-seated-leaf-through-the-roster)).
-  This only ever removes; it never seats anyone.
+  This only ever removes.
 - A removal names the leaf by its index and its leaf key from one roster
   read, so a leaf that another commit emptied and refilled since that read
   is not removed ([The commit lifecycle](mls-core.md#the-commit-lifecycle)).
+- Removing a person takes every leaf of theirs in ONE commit, one inline
+  Remove per leaf (`remove_person`, `mls/core/tests/remove_person.rs`). A
+  removed device with no leaf of its person left ends; with one left, it
+  asks for its seat back.
 - Messages a removed member already opened stay on its devices.
 - A removal is not a device revocation.
+
+**Who removed whom.** A Remove commit alone names no remover (cleanups and
+rewinds are plain Removes too). A remover is named only by the signed
+group event `{"k":"removed","s":<subject actor id>}` (`ge`, beside the
+`added` and `revoked` events of [Invites](#invites)). A reader keeps it only
+when the sender is not the subject, the subject holds no leaf in the tree,
+the newest commit this device applied that took the subject's last leaf was
+signed by the sender, and the event arrived within 10 minutes of that
+commit. A subject the commit names as leaving took their own last leaf,
+whoever committed it. Anything else is dropped. A reader that does not know
+the kind drops it, as it does any unknown `ge` kind.
 
 ### Leaving
 
 A member cannot commit its own removal (RFC 9420 §12.2), so another member's
-device commits it (`begin_leave`, `follow_leave` and `commit_proposed_leaves`
+device commits it (`begin_leave`, `follow_leave` and `commit_proposals`
 in `mls/core/src/group.rs`; `mls/core/tests/leave.rs`,
 `mls/core/tests/leave_lands.rs`):
 
 1. The leaving device proposes the removal of each leaf of its own person,
    its own included (`begin_leave`): one Remove proposal per leaf, each sent
    alone to the group's leaves as a message (envelope kind 1, not urgent).
-   It forgets the conversation at once, but keeps the group as a **leaving
+   It forgets the conversation at once, keeps the group as a **leaving
    stub** with a leaving record beside it (step 5), and writes the person's
    leave record, on which the person's other devices forget the group
    (`forget_group`, then `forget_remembered_roster`;
-   [Record values](account-store.md#record-values)). A person who is alone in
-   the group, with no leaf of anybody else's, has nobody to commit the leave:
-   the device forgets the group and sends nothing.
+   [Record values](account-store.md#record-values)). A person alone in the
+   group, with no leaf of anybody else's, forgets the group and sends
+   nothing.
 2. Every member's device takes each proposal through the message door, which
-   takes a leave and no other proposal, and keeps it in the proposal store,
-   together with the bytes it arrived as.
+   takes a leave, an Update of its sender's own leaf and an Add, and no other
+   proposal, and keeps it in the proposal store with the bytes it arrived as.
 3. After the drain, each device that kept a leave waits a random 0 to 3
-   seconds, catches up, and commits the leaves still kept: one commit naming
-   each by reference and carrying nothing else, submitted and merged like
-   any other ([Membership](#membership)). The commit **carries the proposal
+   seconds, catches up, and commits the proposals still kept: one commit
+   naming each by reference and carrying nothing else (in a governed group,
+   only an admin's device commits). The commit **carries the proposal
    messages it names**, in the same entry, ahead of the commit
    ([The carried commit](delivery.md#the-carried-commit)). A device never
    commits a leave of its own person. The server takes one commit for the
    epoch; the other devices clear theirs.
 4. Every device that applies the commit, its maker included, takes the
-   carried proposals through the message door first, so a device the leave
-   never reached still holds them, and then the commit. It learns who left:
-   each person every one of whose leaves the commit removed by that
-   person's own proposals (`CommitOutcome::left`). It draws "{name} left"
-   for each, whoever made the commit. A device the commit removes because
-   its own person left asks for no seat back.
+   carried proposals through the message door first, then the commit. Who
+   left is each person all of whose leaves the commit removed by that
+   person's own proposals (`CommitOutcome::left`). A device the commit
+   removes because its own person left asks for no seat back.
 5. **The leave is sent again until it takes.** A different commit that takes
-   the proposals' epoch first drops them. So the leaving device follows the
+   the proposals' epoch first drops them, so the leaving device follows the
    group's commits through the stub (`follow_leave`): a commit that moves the
    group on with this device still seated gets the leave proposed again at
-   the new epoch, once per epoch, sent as in step 1 to the stub's leaves
-   (`leave_recipients`); the commit that removes this device ends the leave,
-   and the group, its kept roster and the leaving record are forgotten. The
-   stub is in no list, opens no message, and makes no commit or send of its
-   own; only its commit entries are read, and every other entry of it is
-   dropped unread. It survives a restart. A Welcome into the group's id ends
-   the leave, and so does forgetting the group. A commit this device cannot
-   apply gives the leave up: the stub is forgotten, and the person's leaves
-   stay in the others' trees until an admin removes them or they lapse past
-   their grace ([Refreshing a seated leaf](identity.md#refreshing-a-seated-leaf)).
+   the new epoch, once per epoch, to the stub's leaves (`leave_recipients`);
+   the commit that removes this device ends the leave, and the group, its
+   kept roster and the leaving record are forgotten. The stub is in no list
+   and makes no commit or send of its own; only its commit entries are read.
+   It survives a restart. A Welcome into the group's id, or forgetting the
+   group, ends the leave. A commit this device cannot apply gives the leave
+   up: the person's leaves stay in the others' trees until an admin removes
+   them or they lapse past their grace
+   ([Refreshing a seated leaf](identity.md#refreshing-a-seated-leaf)).
 
 A Remove by reference is taken only when the leaf it removes belongs to the
-person who proposed it, and is judged as theirs; the group's policy lets
-anyone remove their own leaves
+person who proposed it, and is judged as theirs
 ([The proposal rules](mls-core.md#the-proposal-rules)).
 
 ### Seating a person's second device
 
-A group seats devices, not people, so a person's device added after the
-group was made is in nothing until a member adds it. A device that knows a
-group but holds no leaf in it, while the member list still names its actor,
-sends a **seat ask** (envelope kind 3) to the group's leaves. The ask, its
-proof and the member's steps, with both checks against the tree, are
-specified in [Rejoin with a sealed seat ask](delivery.md#rejoin-with-a-sealed-seat-ask)
+A device that knows a group but holds no leaf in it, while the member list
+still names its actor, sends a **seat ask** (envelope kind 3) to the
+group's leaves, as specified in [Rejoin with a sealed seat ask](delivery.md#rejoin-with-a-sealed-seat-ask)
 and [Seat asks are taken in once](delivery.md#seat-asks-are-taken-in-once).
 
-**The member's answer.** A signed ask proves who is asking, not that they
-belong. A member's device seats the asker only when the asker's person holds
-a leaf in its own tree, is its own person (but not a device the account
-removed), or is someone it is itself still adding (`pending_actors`); any
-other asker, and a person whose last leaf it saw leave and who holds none
-again, is `NotAMember` (verdict 7) and seated by nobody (step 5 of
-[Rejoin with a sealed seat ask](delivery.md#rejoin-with-a-sealed-seat-ask)).
-Seeing a person leave also drops them from the roster a device keeps for a
-group it forgot
+**The member's answer.** A member's device seats the asker only when the
+asker's person holds a leaf in its own tree, is its own person (but not a
+device the account removed), or is someone it is itself still adding
+(`pending_actors`); any other asker, and a person whose last leaf it saw
+leave, is `NotAMember` (verdict 7). Seeing a person leave also drops them
+from the roster a device keeps for a group it forgot
 ([A Welcome into a group this device knew](delivery.md#a-welcome-into-a-group-this-device-knew)).
 
 ### Seating your own new devices
@@ -1133,26 +1543,22 @@ group and sends a seat ask addressed to the leaves it last saw. The core
 paces it (`recovery_judge`, [Group recovery](mls-core.md#group-recovery)): a
 fork or stranded rejoin of one group waits nothing the first time, then 10
 minutes, doubling to at most 6 hours; a rejoin after a lost mailbox is not
-paced. It keeps the
-envelopes it could not open; the reseat hands it the envelope secrets of the
-epochs it missed, and each message then becomes a placeholder and a resend
-ask to its author by its content hint
+paced. It keeps the envelopes it could not open; the reseat hands it the
+envelope secrets of the epochs it missed, and each message then becomes a
+placeholder and a resend ask to its author by its content hint
 ([Rejoin with a sealed seat ask](delivery.md#rejoin-with-a-sealed-seat-ask)).
 
-Forgetting a group forgets its MLS state, not the device's history: what it
-read stays, and so does every placeholder it held. A rejoin is not a join for
-"sent before this device joined". The re-seated leaf keeps its device id, and
-an author MUST NOT refuse its ask because it answered that device id for the
-same message before the rejoin.
+Forgetting a group forgets its MLS state, not the device's history. A rejoin
+is not a join for "sent before this device joined". The re-seated leaf keeps
+its device id, and an author MUST NOT refuse its ask because it answered
+that device id for the same message before the rejoin.
 
 An ask the device sent before it forgot the group MUST NOT count as asked
-once the device forgets the group or is re-seated. Each placeholder of that
-group the device had asked for goes back to unasked, and the device asks for
-it again, without a tap, once the Welcome lands (within the 10 automatic asks
-of that drain). The 14 days an ask may stand still run from the message's
-arrival (its first ask when its arrival is not known): a re-armed ask past
-them is not sent, and the placeholder says it cannot be recovered. A
-placeholder the device never asked for keeps waiting for a tap.
+once the device forgets the group or is re-seated: each such placeholder
+goes back to unasked and is asked for again once the Welcome lands (within
+the 10 automatic asks of that drain). The 14 days an ask may stand still run
+from the message's arrival: a re-armed ask past them is not sent, and the
+placeholder says it cannot be recovered.
 
 Forgetting a copy keeps its roster, and the Welcome that brings the device
 back is drawn against it
@@ -1170,41 +1576,29 @@ KeyPackages, add the blocker to a group and send to the blocker's devices.
 - A device MUST NOT show a message, reaction, edit or typing indicator from a
   blocked account, and MUST NOT draw a notification for one.
 - **A blocked account does not put the blocker in a group.** A device MUST
-  answer an unanswered invitation from a blocked account `no` at once,
-  whether or not the account is otherwise known, and MUST NOT draw it or
-  notify about it. A device seated directly in an ordinary group (no link,
-  not a DM, room, community group or event chat) by a blocked account's
-  signed Welcome MUST leave it as soon as it reads the tree
-  ([Leaving](#leaving), with no leave record, since each of the person's
-  devices leaves on its own Welcome), and MUST NOT draw it or notify about
-  it, unless this device already drew that group before: a later block, or a
-  rejoin's Welcome, never makes it leave.
-- **A device MUST NOT send a blocked account anything in answer to it:**
-  - no delivered mark for its messages, reactions, edits or deletes, and no
-    read mark naming its messages;
-  - no typing frame: its devices are left out of every typing frame's
-    recipients, and a conversation with no other account left, such as a
-    1:1 with it, gets none
-    ([Typing inside the group](#typing-inside-the-group));
-  - no reply to its call, in any conversation, a request included: the
-    device does not ring and sends nothing back, not the `Direct` a ringing
-    device sends a caller before anyone answers
-    ([Direct 1:1 calls](calls.md#direct-11-calls)), not `busy` and not
-    `need_permission`;
-  - no answer to its resend ask
-    ([Asking for a message again](#asking-for-a-message-again)).
-- **Everything else goes as before.** The device's own messages, its
-  reactions and its keys (`ak`, `pk`) go into a conversation that seats a
-  blocked account exactly as into any other, to every leaf. A block mints a
-  new profile key and access key ([Rotation](profiles.md#rotation)), which a
-  blocked person who shares a conversation with the blocker still receives
-  there, so they can still reach the blocker's devices without a session;
-  the devices discard what arrives.
-  A mark the device owes somebody else in a group goes to every leaf, the
-  blocked account's included.
-- Blocking across Peachy, which the person chooses separately, is told to
-  the server, which keeps it while it lasts, and is outside this rule
-  ([The floor](metadata.md#the-floor)).
+  answer an unanswered invitation from a blocked account `no` at once, and
+  MUST NOT draw it or notify about it. A device seated directly in an
+  ordinary group (no link, not a DM, room, community group or event chat) by
+  a blocked account's signed Welcome MUST leave it as soon as it reads the
+  tree ([Leaving](#leaving), with no leave record), and MUST NOT draw it or
+  notify about it, unless this device already drew that group before.
+- **A device MUST NOT send a blocked account anything in answer to it:** no
+  delivered mark for its messages, reactions, edits or deletes, and no read
+  mark naming its messages; no typing frame
+  ([Typing inside the group](#typing-inside-the-group)); no reply to its
+  call, in any conversation, a request included (no ring, no `Direct`
+  ([Direct 1:1 calls](calls.md#direct-11-calls)), no `busy`, no
+  `need_permission`); and no answer to its resend ask
+  ([Asking for a message again](#asking-for-a-message-again)).
+- **Everything else goes as before.** The device's own messages, reactions
+  and keys (`ak`, `pk`) go to every leaf of a conversation that seats a
+  blocked account, as do marks owed to somebody else. A block mints a new
+  profile key and access key ([Rotation](profiles.md#rotation)), which a
+  blocked person who shares a conversation still receives there, so they
+  can still reach the blocker's devices without a session; the devices
+  discard what arrives.
+- Blocking across Peachy, which the person chooses separately, is held by
+  the server ([The floor](metadata.md#the-floor)).
 
 ## Self-notes
 
@@ -1216,7 +1610,7 @@ carries):
 
 ```text
 payload = id (16 random bytes) ‖ note
-k2(id)  = HKDF-SHA256(ikm = account_key, salt = empty,
+k2(id)  = HKDF-SHA256(ikm = store_key, salt = empty,
                       info = "peachy self note v2" ‖ 0x00 ‖ id, L = 32)
 body    = u8(len(sender)) ‖ sender ‖ BE64(issued_at_ms) ‖ json
 sig     = Ed25519(sender's device key, "peachy-self-note-v2" ‖ 0x00 ‖ id ‖ body)
@@ -1224,11 +1618,12 @@ note    = 0x02 ‖ nonce (12) ‖ AES-256-GCM(k2(id), nonce, pad(body ‖ sig), 
 pad(p)  = p ‖ 0x80 ‖ 0x00 …   (to a multiple of 256 bytes, always at least one byte added)
 ```
 
+`store_key` is the held account key's first 32 bytes
+([The held account key](account-store.md#the-held-account-key)).
 `sender` is the sending device's device id (1 to 255 bytes). The JSON is at
 most 65,463 bytes, less the sender id's length. The signature is inside the
-seal, so the server gains no signed statement. The key domain differs from
-the account store's, so a note can never be read as a store record or the
-reverse. This is `note_seal_signed`, `note_sender` and `note_open_signed` in
+seal, and the key domain differs from the account store's. This is
+`note_seal_signed`, `note_sender` and `note_open_signed` in
 `mls/core/src/account_store.rs`; fixture: `mls/fixtures/account-store.json`.
 A note of any other version, the unsigned `0x01` included, is refused.
 
@@ -1246,16 +1641,13 @@ A receiver:
 4. Acts on a `transfer` note only while it is waiting for its own hand-off,
    and on a `history` note only when the asking device `d` is the sender.
 
-`mls/fixtures/formats/self-note-trust.json` pins these rules. They trust the
-device list; the account's history goes only to a device on the approval
-chain
+`mls/fixtures/formats/self-note-trust.json` pins these rules. The account's
+history goes only to a device on the approval chain
 ([Handing history to your own new device](#handing-history-to-your-own-new-device)).
 
 A device MUST NOT send a `read` note while its account has no other live
-device that could open it: a person's device that is approved, not revoked
-and holding the account key, as `ListDevices` last told it. When it cannot
-tell, it sends none. A device that arrives later loses nothing, because the
-hand-off sets its read position.
+device that could open it (approved, not revoked and holding the account
+key, as `ListDevices` last told it), nor when it cannot tell.
 
 | `peachy` | Body | Meaning |
 |---|---|---|
@@ -1267,8 +1659,8 @@ hand-off sets its read position.
 
 ### Signed notes
 
-Every note is signed (above): anyone who holds the account key could seal an
-unsigned note, and nothing in it would say which device sent it or when.
+Every note is signed (above), since anyone who holds the account key could
+seal an unsigned one.
 
 ### Handing history to your own new device
 
@@ -1285,7 +1677,7 @@ only. The document is JSON:
 ```
 
 - Messages are oldest first. `text` is omitted for a message with
-  attachments and no words. A message with neither is dropped.
+  attachments and no words; a message with neither is dropped.
 - `p` lists the members as the approver holds them; `q` is written only when
   the conversation is an unanswered message request. `rc` is always written.
 - A **reaction** is `{"by":actor,"e":emoji,"s":mailbox position,"at":ms}`; in
@@ -1293,33 +1685,30 @@ only. The document is JSON:
   reactor, or not exactly one emoji and no clear, is dropped, and a reactor
   repeated on one message keeps the first.
 - An attachment whose object the approver could not re-upload goes without
-  `o` and `k`, and the new device shows it as not available.
+  `o` and `k`.
 - For a conversation the device did not hold, the importer puts its read
-  position at the newest message carried, so everything handed over counts
-  as read. `read` is the approver's own position. For a conversation the
-  device holds, the importer adds what it lacks and never moves its read
-  position.
+  position at the newest message carried; `read` is the approver's own
+  position. For a conversation the device holds, the importer adds what it
+  lacks and never moves its read position.
 - Format `f` is 3: 1 is words only, 2 adds attachments and receipts, 3 adds
-  reactions. A device that holds an older format MAY ask a sibling
-  with a `history` note.
+  reactions. A device that holds an older format MAY ask a sibling with a
+  `history` note.
 
-A device hands its history to a sibling that asked, or that its own record
-says is due one, only when it can vouch for that sibling.
+A device hands its history to a sibling only when it can vouch for it:
 `check_own_device_key`, run on the sibling's id, signing key,
 `approved_by_device_id` and `approval_signature` from the device list, MUST
-answer `known` or `approved`: the sibling is on this device's approval chain,
-or its approval verifies under a key that is, the evidence the adder checks
-([What the adder checks](identity.md#what-the-adder-checks)). The check
-records nothing. Any other answer gets the `none` note. Neither the list's
-`account_certified` flag (any holder of the account key can certify a row)
-nor a leaf in a group's tree is that evidence. The hand-off the approver
-sends as it approves skips the check: it has just signed that approval.
-`answers` in `mls/fixtures/formats/self-note-trust.json` pins it.
+answer `known` or `approved` (the sibling is on this device's approval
+chain, or its approval verifies under a key that is;
+[What the adder checks](identity.md#what-the-adder-checks)). Any other
+answer gets the `none` note. Neither the list's `account_certified` flag nor
+a leaf in a group's tree is that evidence. The hand-off the approver sends
+as it approves skips the check: it has just signed that approval. `answers`
+in `mls/fixtures/formats/self-note-trust.json` pins it.
 
 **The document's key, sealed to the device it goes to.** A `transfer` note's
 pointer carries `kb` in place of `k`: the document's 32-byte key sealed to
 the recipient device's own Ed25519 signing key, as its X25519 point, and
-bound to that device's id, so the account key alone does not open it:
+bound to that device's id:
 
 ```text
 R    = the recipient's signing key, as listed for the device id it is sent to
@@ -1329,22 +1718,16 @@ k    = HKDF-SHA256(ikm = X25519(e, Montgomery(R)), salt = empty,
 kb   = base64(0x01 ‖ E (32) ‖ nonce (12) ‖ AES-256-GCM(k, nonce, key (32), aad = 0x01 ‖ E))
 ```
 
-The box is 93 bytes. This is `transfer_key_seal` and `transfer_key_open` in
+The box is 93 bytes (`transfer_key_seal` and `transfer_key_open` in
 `mls/core/src/account_store.rs`; `mls/fixtures/account-store.json` pins the
-opening (`transferKeyOpen`), refusals included. Its key domain is its own, so
-an account-key box never opens as a transfer-key box, nor the reverse. The
-sender's own key is not in the box: the signed note says who sent it.
+opening, `transferKeyOpen`, refusals included). Its key domain is its own.
 
 - A sender seals to the signing key it has just vouched for: the key the
   approval it signs names, or the listed key on which `check_own_device_key`
   answered `known` or `approved`. It writes no `k` in the note's pointer.
-- A reader opens `kb` with its own signing seed and its own device id and
-  reads the result as `k`, ignoring any `k` beside it. A `kb` that does not
-  open, or a pointer with no `kb`, is nothing to import.
-
-The box is sealed to the signing key, not to the one-pairing link key
-([Fetching and opening the account key](identity.md#fetching-and-opening-the-account-key)),
-because a sibling answering a later `history` ask never saw that pairing.
+- A reader opens `kb` with its own signing seed and device id and reads the
+  result as `k`, ignoring any `k` beside it. A `kb` that does not open, or a
+  pointer with no `kb`, is nothing to import.
 
 Fixture: `mls/fixtures/formats/transfer.json`.
 
@@ -1379,8 +1762,10 @@ kind 5 envelope found in a mailbox. Group links are otherwise out of scope.
 
 ## Out of scope
 
-Group links and join inboxes, the call rpcs, and the keys and kinds marked
-above as outside this specification are not specified here. They are named only so
+Group links and join inboxes (beyond the community link's and a listed
+group's keys above), the delivery service's calls that open, send to, read and
+close those inboxes, the call rpcs, and the keys and kinds marked above as outside
+this specification are not specified here. They are named only so
 a reader can skip them safely. Call signaling is in [Calls](calls.md).
 
 ## Golden fixtures
@@ -1406,6 +1791,10 @@ above is the specification ([What is not here](formats.md#what-is-not-here)).
 - **Blocking is enforced on the blocker's devices**
   ([Blocked accounts](#blocked-accounts)). Blocking across Peachy, a
   separate step, is held by the server.
+- **A device's first pin of a community's group takes the server's word**
+  ([Pins](#pins)): until it has pinned one, it pins the group whose handle
+  the server names for the community, so whoever the server lets set that
+  handle chooses whose admins the device takes as the community's.
 - **Receipts and typing tell co-members when a person reads and types.** That
   is their purpose. The server relays them sealed, so it sees when they are
   sent, not what they say.

@@ -11,10 +11,8 @@
 //! send key when the epoch is one it still keeps a verifier for, is not on a
 //! branch of its own: the server rolled its head back, and the device keeps
 //! its copy, however far back the head went, once the copy has kept a whole
-//! window of epochs past its seat, in a group whose stamps, at least one
-//! opened since the seat, never named a steward. A commit that was only
-//! placed for the device, under some other handle, vouches for nothing. A
-//! steward's veto below the kept epochs is pinned in insider_stall.rs.
+//! window of epochs past its seat. A commit that was only placed for the
+//! device, under some other handle, vouches for nothing.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
@@ -22,9 +20,7 @@ mod support;
 #[allow(unused_imports)]
 use support::RemoveLeaf;
 
-use peachy_mls_core::steward::{self, Stamp};
-use peachy_mls_core::{Client, Incoming, SEND_KEY_LABEL};
-use sha2::{Digest, Sha256};
+use peachy_mls_core::Client;
 use support::{client, head_of, issuer};
 
 const G: &[u8] = b"5c0ffee0-2b4d-4e6f-8a7b-0c1d2e3f4a5b";
@@ -52,30 +48,6 @@ fn step(ada: &mut Client, bo: &mut Client) {
     let bundle = ada.self_update(G).unwrap();
     ada.merge_pending_commit(G).unwrap();
     bo.process_commit(G, &bundle.commit).unwrap();
-}
-
-/// [`step`], with the sealed stamp the server attaches to every commit,
-/// naming no steward key, handed to Bo before the commit: the evidence a
-/// copy needs before a head below every epoch it keeps can read as a
-/// rollback.
-fn stamped_step(ada: &mut Client, bo: &mut Client) {
-    let epoch = ada.epoch(G).unwrap();
-    let key = ada.export_secret(G, SEND_KEY_LABEL, G, 32).unwrap();
-    let bundle = ada.self_update(G).unwrap();
-    ada.merge_pending_commit(G).unwrap();
-    let next: [u8; 32] =
-        Sha256::digest(ada.export_secret(G, SEND_KEY_LABEL, G, 32).unwrap()).into();
-    let stamp = Stamp {
-        next_verifier: next,
-        steward_pub: None,
-        mac: None,
-    };
-    let sealed = steward::seal_stamp_with_nonce(&key, epoch, &stamp, &[0x0c; 12]).unwrap();
-    bo.note_commit_stamp(G, &sealed);
-    assert!(matches!(
-        bo.process_commit(G, &bundle.commit).unwrap(),
-        Incoming::Commit(_)
-    ));
 }
 
 /// Bo reads the group's own head where his copy is.
@@ -186,7 +158,7 @@ fn a_head_at_or_above_the_copy_is_not_a_rollback() {
 fn a_head_moved_back_past_the_kept_epochs_is_a_rollback() {
     let (mut ada, mut bo) = pair();
     let mut seen = vec![head_of(&bo, G)];
-    stamped_step(&mut ada, &mut bo);
+    step(&mut ada, &mut bo);
     seen.push(head_of(&bo, G));
     for _ in 0..64 {
         step(&mut ada, &mut bo);
@@ -219,8 +191,7 @@ fn a_head_moved_back_past_the_kept_epochs_is_a_rollback() {
 
 /// A head below the epoch a copy was seated at, while the copy still keeps
 /// its seat among its epochs, is a fork: no leaf of this copy is in the
-/// group at that head, and a steward's veto of the commit before the seat
-/// would read just the same (insider_stall.rs).
+/// group at that head.
 #[test]
 fn a_head_moved_back_below_a_seat_still_kept_is_a_fork() {
     let (mut ada, mut bo) = pair();
@@ -239,7 +210,7 @@ fn a_head_moved_back_below_a_seat_still_kept_is_a_fork() {
 fn a_seat_at_the_edge_of_the_kept_epochs_still_reads_a_head_below_it_forked() {
     let (mut ada, mut bo) = pair();
     let seat = head_of(&bo, G);
-    stamped_step(&mut ada, &mut bo);
+    step(&mut ada, &mut bo);
     for _ in 0..62 {
         step(&mut ada, &mut bo);
     }
@@ -261,7 +232,7 @@ fn a_head_below_the_kept_epochs_still_needs_the_vouching() {
     let seat = head_of(&bo, G);
     let mut seen = vec![seat];
     // Placed commits only: G's own head never reads Bo past the seat.
-    stamped_step(&mut ada, &mut bo);
+    step(&mut ada, &mut bo);
     seen.push(head_of(&bo, G));
     for _ in 0..69 {
         step(&mut ada, &mut bo);
@@ -274,31 +245,6 @@ fn a_head_below_the_kept_epochs_still_needs_the_vouching() {
     assert!(bo.head_rolled_back(G, seat.0 - 1, &[7u8; 32]).unwrap());
 }
 
-/// Below every epoch the copy keeps, the vouching says the head moved back
-/// only on POSITIVE evidence that no steward could have vetoed there: at
-/// least one stamp opened since the seat, every one naming no steward key.
-/// Bo has opened none (a stamp comes with every commit the server places,
-/// but these came with none), so the same heads that read rolled back in
-/// `a_head_moved_back_past_the_kept_epochs_is_a_rollback` read forked.
-#[test]
-fn a_copy_that_opened_no_stamp_reads_a_head_below_its_window_forked() {
-    let (mut ada, mut bo) = pair();
-    let seat = head_of(&bo, G);
-    for _ in 0..65 {
-        step(&mut ada, &mut bo);
-    }
-    read_head(&mut bo);
-    let now = bo.epoch(G).unwrap();
-    assert!(!bo.head_rolled_back(G, now - 64, &[7u8; 32]).unwrap());
-    assert!(!bo.head_rolled_back(G, seat.0, &seat.1).unwrap());
-    // Within the kept epochs a head is held against the copy's own
-    // verifiers, stamps or none.
-    let kept = head_of(&bo, G);
-    step(&mut ada, &mut bo);
-    read_head(&mut bo);
-    assert!(bo.head_rolled_back(G, kept.0, &kept.1).unwrap());
-}
-
 #[test]
 fn a_forgotten_copy_has_nothing_to_roll_back() {
     let (mut ada, mut bo) = pair();
@@ -307,42 +253,4 @@ fn a_forgotten_copy_has_nothing_to_roll_back() {
     read_head(&mut bo);
     bo.forget_group(G).unwrap();
     assert!(!bo.head_rolled_back(G, old.0, &old.1).unwrap());
-}
-
-/// A stamp that names a steward key is evidence a steward exists whatever
-/// the commit it came with was, so one on a commit the door refuses counts
-/// too. Bo's copy is the one of
-/// `a_head_moved_back_past_the_kept_epochs_is_a_rollback`, but before the
-/// head moves back he is handed a commit he already merged once more, under
-/// a stamp of his own epoch naming a key nobody counts: refused, and from
-/// then on the same head below his window reads forked.
-#[test]
-fn a_refused_commits_stamp_naming_a_key_keeps_a_head_below_the_window_forked() {
-    let (mut ada, mut bo) = pair();
-    let seat = head_of(&bo, G);
-    stamped_step(&mut ada, &mut bo);
-    let mut last = Vec::new();
-    for _ in 0..64 {
-        let bundle = ada.self_update(G).unwrap();
-        ada.merge_pending_commit(G).unwrap();
-        bo.process_commit(G, &bundle.commit).unwrap();
-        last = bundle.commit;
-    }
-    read_head(&mut bo);
-    assert!(
-        bo.head_rolled_back(G, seat.0, &seat.1).unwrap(),
-        "the control: every stamp named none"
-    );
-    let epoch = bo.epoch(G).unwrap();
-    let key = bo.export_secret(G, SEND_KEY_LABEL, G, 32).unwrap();
-    let stamp = Stamp {
-        next_verifier: [3u8; 32],
-        steward_pub: Some([9u8; 32]),
-        mac: None,
-    };
-    let sealed = steward::seal_stamp_with_nonce(&key, epoch, &stamp, &[0x0d; 12]).unwrap();
-    bo.note_commit_stamp(G, &sealed);
-    assert!(bo.process_commit(G, &last).is_err(), "a commit merged once");
-    assert_eq!(bo.epoch(G).unwrap(), epoch);
-    assert!(!bo.head_rolled_back(G, seat.0, &seat.1).unwrap());
 }

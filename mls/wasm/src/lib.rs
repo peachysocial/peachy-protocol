@@ -176,9 +176,9 @@ const TS_SURFACE: &'static str = r#"
 /** What the recovery driver says to do with a copy of a group
  *  (`recoveryBegin`, `recoveryJudge`; docs/mls-core.md §Group recovery). */
 export type MlsRecoveryStep =
-    | "in_step" | "behind" | "rolled_back" | "held" | "hold_entered"
+    | "in_step" | "behind" | "rolled_back"
     | "rejoin_forked" | "rejoin_stuck" | "rejoin_lost" | "backoff"
-    | "no_copy" | "read_again" | "read_head" | "settle_first";
+    | "no_copy" | "read_again" | "read_head" | "settle_first" | "hold";
 
 /** Why a head was read (`recoveryJudge`): the fork check, the fork check
  *  with a message sealed past the copy known, or a lost mailbox. */
@@ -353,6 +353,37 @@ export interface MlsCommitBundle {
     epoch: number;
 }
 
+/** One leaf for `groupRemoveWithMeta`: its index and the `leafKey` of the
+ *  roster entry the index came from, as `removeMember` takes them. */
+export interface MlsLeafToRemove {
+    leafIndex: number;
+    expectedLeafKey: Uint8Array;
+}
+
+/**
+ * What `groupMemberKind` read off one roster entry (docs/mls-core.md
+ * §Bot doors). `kind`: 0 a person, 1 a bot (its credential a verified pdc3).
+ * `ownerKind` is always 0 and `owner` "": a pdc3 names no owner, and a device
+ * takes a bot's owner from GetBot. A caller MUST read a kind it does not know
+ * as a person's, which seats nothing as a bot.
+ */
+export interface MlsMemberKind {
+    kind: number;
+    ownerKind: number;
+    owner: string;
+}
+
+/**
+ * Who committed the commit `processCommit` just refused (`refusedCommitter`;
+ * docs/bots.md §Stopping a bot): its committer's `leafIndex` in this
+ * device's tree, and `bot`, the bot's actor id when that leaf is a bot's (its
+ * credential a pdc3), else null.
+ */
+export interface MlsRefusedCommitter {
+    leafIndex: number;
+    bot: string | null;
+}
+
 /** The group a Welcome is for and the epoch it seals, as it claims them. */
 export interface MlsWelcomeGroup {
     groupId: Uint8Array;
@@ -446,6 +477,15 @@ extern "C" {
     #[wasm_bindgen(typescript_type = "MlsOwnDeviceVerdict")]
     pub type MlsOwnDeviceVerdictJs;
 
+    #[wasm_bindgen(typescript_type = "MlsLeafToRemove[]")]
+    pub type MlsLeavesToRemoveJs;
+
+    #[wasm_bindgen(typescript_type = "MlsMemberKind")]
+    pub type MlsMemberKindJs;
+
+    #[wasm_bindgen(typescript_type = "MlsRefusedCommitter | undefined")]
+    pub type MlsRefusedCommitterJs;
+
     #[wasm_bindgen(typescript_type = "MlsRejoinReport | undefined")]
     pub type MlsRejoinReportJs;
 
@@ -482,7 +522,25 @@ extern "C" {
     #[wasm_bindgen(typescript_type = "Uint8Array[]")]
     pub type ProposalsJs;
     #[wasm_bindgen(typescript_type = "{ actorId: string; deviceId: string }[]")]
-    pub type LeaveRecipientsJs;
+    pub type IdentitiesJs;
+}
+
+/// Each (actor, device) pair as `{ actorId, deviceId }`.
+fn identities_to_js(pairs: Vec<(String, String)>) -> Result<IdentitiesJs, JsError> {
+    let out = Array::new();
+    for (actor, device) in pairs {
+        let entry = js_sys::Object::new();
+        js_sys::Reflect::set(&entry, &JsValue::from_str("actorId"), &JsValue::from(actor))
+            .map_err(|_| JsError::new("could not build an identity"))?;
+        js_sys::Reflect::set(
+            &entry,
+            &JsValue::from_str("deviceId"),
+            &JsValue::from(device),
+        )
+        .map_err(|_| JsError::new("could not build an identity"))?;
+        out.push(&entry);
+    }
+    Ok(JsValue::from(out).unchecked_into())
 }
 
 /// Each proposal a leave sends, as its own `Uint8Array`.
@@ -877,6 +935,57 @@ fn unix_seconds(value: Option<f64>) -> i64 {
 /// text the core's own tests cannot hold.
 fn throw(err: peachy_mls_core::Error) -> JsError {
     JsError::new(&err.to_string())
+}
+
+/// `refusedCommitter`'s answer (`MlsRefusedCommitter`).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RefusedCommitterDto {
+    leaf_index: u32,
+    bot: Option<String>,
+}
+
+/// `groupMemberKind`'s answer (`MlsMemberKind`).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MemberKindDto {
+    kind: u32,
+    owner_kind: u32,
+    owner: String,
+}
+
+impl MemberKindDto {
+    fn person() -> Self {
+        Self {
+            kind: 0,
+            owner_kind: 0,
+            owner: String::new(),
+        }
+    }
+}
+
+/// `groupRemoveWithMeta`'s `leaves`: an array of `{leafIndex,
+/// expectedLeafKey}`, each index a whole number in u32 and each key a
+/// `Uint8Array`.
+fn leaves_to_remove(value: &JsValue) -> Result<Vec<(u32, Vec<u8>)>, JsError> {
+    let bad = || {
+        JsError::new("invalid argument: `leaves` is not an array of { leafIndex, expectedLeafKey }")
+    };
+    if !Array::is_array(value) {
+        return Err(bad());
+    }
+    let mut out = Vec::new();
+    for item in Array::from(value).iter() {
+        let index = Reflect::get(&item, &JsValue::from_str("leafIndex"))
+            .ok()
+            .and_then(|v| v.as_f64())
+            .filter(|n| n.is_finite() && n.fract() == 0.0 && *n >= 0.0 && *n <= u32::MAX as f64)
+            .ok_or_else(bad)?;
+        let key = Reflect::get(&item, &JsValue::from_str("expectedLeafKey")).map_err(|_| bad())?;
+        let key = key.dyn_into::<Uint8Array>().map_err(|_| bad())?;
+        out.push((index as u32, key.to_vec()));
+    }
+    Ok(out)
 }
 
 /// Every structured result goes through this one serializer.
@@ -1613,6 +1722,79 @@ impl MlsClient {
         Ok(())
     }
 
+    /// Hand this client the app's evaluated remote flags: the `values` of
+    /// `evaluateRemoteFlags`, as JSON, after every open and after every
+    /// refresh. Two-way flags take the new value; a capability floor switched
+    /// on stays on for the life of this client. In memory. Separate from
+    /// `adoptClientRefusals`.
+    #[wasm_bindgen(js_name = adoptRemoteFlags)]
+    pub fn adopt_remote_flags(&mut self, values_json: &str) -> Result<(), JsError> {
+        live()?;
+        let values = peachy_mls_core::remote_flags::parse_values(values_json).map_err(throw)?;
+        self.inner.adopt_remote_flags(values).map_err(throw)
+    }
+
+    /// Declare the app capabilities this build's app reads, at open and
+    /// before anything else: every key package and leaf this client makes
+    /// from then on lists them beside the core's. Declare a code point only
+    /// if this build reads its form in every path that receives it. Throws,
+    /// with nothing changed, for a code point outside the private range,
+    /// missing from this build's table, of the core layer, or not listed by
+    /// current builds. Replaces what was declared before. In memory.
+    #[wasm_bindgen(js_name = declareAppCapabilities)]
+    pub fn declare_app_capabilities(&mut self, codes: Vec<u16>) -> Result<(), JsError> {
+        live()?;
+        self.inner.declare_app_capabilities(&codes).map_err(throw)
+    }
+
+    /// Every private code point this client's leaves and key packages list,
+    /// ascending: the core's own and the app's declared.
+    #[wasm_bindgen(js_name = advertisedCapabilities)]
+    pub fn advertised_capabilities(&self) -> Result<Vec<u16>, JsError> {
+        live()?;
+        self.inner.advertised_capabilities().map_err(throw)
+    }
+
+    /// Whether a sender may write the form `cap` names into the group: every
+    /// leaf of the current tree lists it, this device's own and its other
+    /// devices included, or its floor holds (a `floor` table status, or its
+    /// floor flag adopted through `adoptRemoteFlags`). A reserved or retired
+    /// code point answers false; one this build's table lacks throws. Ask at
+    /// seal time: a commit that seats a capable or incapable leaf changes the
+    /// answer.
+    #[wasm_bindgen(js_name = groupSupports)]
+    pub fn group_supports(&self, group_id: &[u8], cap: u16) -> Result<bool, JsError> {
+        live()?;
+        self.inner.group_supports(group_id, cap).map_err(throw)
+    }
+
+    /// How this device's own leaf in the group differs from what this build
+    /// advertises, as JSON:
+    /// `{"missing":[n],"unknown":[n],"requiredMissing":[n],"renewalDueAt":n|null,"renewalDue":bool}`.
+    /// Code points this build lists that the leaf lacks, private ones the
+    /// leaf lists that this build does not, the subset of `missing` every
+    /// leaf must list, and when (Unix seconds; 0 for at once) the renewal
+    /// that carries today's capabilities is due. No drift for a group this
+    /// device is not active in.
+    #[wasm_bindgen(js_name = ownLeafCapabilityDrift)]
+    pub fn own_leaf_capability_drift(&self, group_id: &[u8]) -> Result<String, JsError> {
+        live()?;
+        let drift = self
+            .inner
+            .own_leaf_capability_drift(group_id)
+            .map_err(throw)?;
+        let due_at = drift
+            .renewal_due_at
+            .map_or_else(|| "null".to_owned(), |at| at.to_string());
+        Ok(format!(
+            "{{\"missing\":{},\"unknown\":{},\"requiredMissing\":{},\"renewalDueAt\":{due_at},\"renewalDue\":{}}}",
+            code_list_json(&drift.missing),
+            code_list_json(&drift.unknown),
+            code_list_json(&drift.required_missing),
+            drift.renewal_due,
+        ))
+    }
+
     /// What this client makes of a leaf `(actorId, deviceId, deviceKey)` in
     /// one of its groups, as a code: 0 another person's device, 1 this very
     /// device, 2 a device of this account on this client's approval chain, 3
@@ -1623,6 +1805,310 @@ impl MlsClient {
         self.inner
             .own_device_standing(actor_id, device_id, device_key)
             .code()
+    }
+
+    // ---- Key transparency (the key transparency design) -------------
+    //
+    // The core verifies and never fetches: each request door returns the
+    // bytes the client posts to the log's sessionless rpcs, and each apply
+    // door takes that request back beside the log's answer and returns what
+    // it found as JSON. While the mode is off (the default, and what every
+    // door runs as when the build carries no log for its server) the request
+    // and apply doors throw `key transparency …`; `ktOwnProof` answers an
+    // empty array and `ktStatus` answers `not_ready` instead. An apply door
+    // changes the store's cache: `flush()` after it, as after any write.
+
+    /// The mode key transparency runs in, as a code: 0 off, 1 compare, 2
+    /// require. Off while the build carries no log for the server named at
+    /// `setKtMode`, whatever was asked. Never throws.
+    #[wasm_bindgen(js_name = ktMode)]
+    pub fn kt_mode(&self) -> u32 {
+        refuse_if_poisoned();
+        self.inner.kt_mode().code()
+    }
+
+    /// Set the mode from the build (0 off, 1 compare, 2 require) and the log
+    /// by the server this client talks to: `"production"` for the
+    /// production API, `"development"` for any other. Never from anything a
+    /// server says. Throws, with nothing changed, for a code that names no
+    /// mode. In memory: set it after every open.
+    #[wasm_bindgen(js_name = setKtMode)]
+    pub fn set_kt_mode(&mut self, mode: u32, server: &str) -> Result<(), JsError> {
+        live()?;
+        let mode = peachy_mls_core::keytrans::KtMode::from_code(mode)
+            .ok_or_else(|| JsError::new(&format!("{mode} is not a key transparency mode")))?;
+        self.inner.set_kt_mode(mode, server).map_err(throw)
+    }
+
+    /// Stop key transparency and forget everything it kept for this account:
+    /// the view of the log, the self-check's state, contacts' verified
+    /// values, this device's own proof, a pending auditor key and any fault's
+    /// evidence, under every log. The mode goes back to 0 (off) until
+    /// `setKtMode`; groups and pins don't change. Call it at sign-out and when
+    /// this device was removed, then `flush()`. Works in every mode; a second
+    /// call changes nothing.
+    #[wasm_bindgen(js_name = ktWipe)]
+    pub fn kt_wipe(&mut self) -> Result<(), JsError> {
+        live()?;
+        self.inner.kt_wipe().map_err(throw)
+    }
+
+    /// The request that refreshes this client's view of the log
+    /// (the key transparency design): the bytes to post. Keep them for
+    /// `ktApplyHead`.
+    #[wasm_bindgen(js_name = ktHeadRequest)]
+    pub fn kt_head_request(&self) -> Result<Vec<u8>, JsError> {
+        live()?;
+        self.inner.kt_head_request().map_err(throw)
+    }
+
+    /// Verify the log's answer to `ktHeadRequest`'s `request` and keep it.
+    /// Returns the outcome as JSON (`{"outcome": …}`); a log that answered
+    /// wrong is an outcome, not a throw. Under `Require`, a device whose
+    /// every head answer for 7 days ended not ready or waiting for the
+    /// auditor's key answers `not_ready_too_long` (no verified head or ready
+    /// self-check needed), with its finding (`{"kind":
+    /// "not_ready_too_long"}`) once: show that once with `log_fault`'s copy
+    /// (the key transparency design). It stands in for
+    /// `need_auditor_key` too, so a client writes its finding first, then
+    /// reads the auditor's key once and, when the core took it, asks again.
+    #[wasm_bindgen(js_name = ktApplyHead)]
+    pub fn kt_apply_head(&mut self, request: &[u8], response: &[u8]) -> Result<String, JsError> {
+        live()?;
+        self.inner.kt_apply_head(request, response).map_err(throw)
+    }
+
+    /// Hold the attested auditor's key (the key transparency design):
+    /// the 32 bytes the client read from the attested host's `/healthz/config`
+    /// after verifying its attestation, and from nowhere else. It is PENDING:
+    /// no head is verified with it until `ktApplyAuditorCheck` answers `ok`.
+    #[wasm_bindgen(js_name = ktAcceptAuditorKey)]
+    pub fn kt_accept_auditor_key(&mut self, public_key: &[u8]) -> Result<(), JsError> {
+        live()?;
+        self.inner.kt_accept_auditor_key(public_key).map_err(throw)
+    }
+
+    /// The request that checks the pending auditor key is logged under the
+    /// `k` label (the key transparency design): bytes to post to the
+    /// `KtSearch` rpc. Empty when no key is pending. Keep them for
+    /// `ktApplyAuditorCheck`.
+    #[wasm_bindgen(js_name = ktAuditorCheckRequest)]
+    pub fn kt_auditor_check_request(&self) -> Result<Vec<u8>, JsError> {
+        live()?;
+        self.inner.kt_auditor_check_request().map_err(throw)
+    }
+
+    /// Verify the log's answer to `ktAuditorCheckRequest`'s `request`.
+    /// Returns `{"outcome": "ok" | "not_in_log" | "retry" | "log_fault" |
+    /// "not_ready" | "unsupported_config"}`; on `ok`, ask for the head again.
+    #[wasm_bindgen(js_name = ktApplyAuditorCheck)]
+    pub fn kt_apply_auditor_check(
+        &mut self,
+        request: &[u8],
+        response: &[u8],
+    ) -> Result<String, JsError> {
+        live()?;
+        self.inner
+            .kt_apply_auditor_check(request, response)
+            .map_err(throw)
+    }
+
+    /// The next requests of this account's self-check
+    /// (the key transparency design) for the facts in `inputJson`, as
+    /// JSON. An empty list: nothing to ask.
+    #[wasm_bindgen(js_name = ktSelfCheckRequest)]
+    pub fn kt_self_check_request(&self, input_json: &str) -> Result<String, JsError> {
+        live()?;
+        self.inner.kt_self_check_request(input_json).map_err(throw)
+    }
+
+    /// Verify the log's answers to `ktSelfCheckRequest`'s requests
+    /// (`exchangeJson`) for the same `inputJson`; the self-check's outcome as
+    /// JSON (the key transparency design's table).
+    #[wasm_bindgen(js_name = ktApplySelfCheck)]
+    pub fn kt_apply_self_check(
+        &mut self,
+        input_json: &str,
+        exchange_json: &str,
+    ) -> Result<String, JsError> {
+        live()?;
+        self.inner
+            .kt_apply_self_check(input_json, exchange_json)
+            .map_err(throw)
+    }
+
+    /// The request for this device's own transparency proof
+    /// (the key transparency design). Keep it for `ktApplyProof`.
+    #[wasm_bindgen(js_name = ktProofRequest)]
+    pub fn kt_proof_request(&self) -> Result<Vec<u8>, JsError> {
+        live()?;
+        self.inner.kt_proof_request().map_err(throw)
+    }
+
+    /// Verify the log's answer to `ktProofRequest`'s `request` and keep it as
+    /// this device's own proof. Returns the outcome as JSON.
+    #[wasm_bindgen(js_name = ktApplyProof)]
+    pub fn kt_apply_proof(&mut self, request: &[u8], response: &[u8]) -> Result<String, JsError> {
+        live()?;
+        self.inner.kt_apply_proof(request, response).map_err(throw)
+    }
+
+    /// This device's own verified transparency proof, for publishing beside
+    /// its key packages and in its frames: empty, and no throw, when it
+    /// holds none.
+    #[wasm_bindgen(js_name = ktOwnProof)]
+    pub fn kt_own_proof(&self) -> Result<Vec<u8>, JsError> {
+        live()?;
+        self.inner.kt_own_proof().map_err(throw)
+    }
+
+    /// Verify a contact's transparency proof from any channel (beside a key
+    /// package, in a transcript frame, in a Welcome frame) and keep it.
+    /// Returns what it found as JSON.
+    #[wasm_bindgen(js_name = ktReceiveProof)]
+    pub fn kt_receive_proof(&mut self, proof: &[u8]) -> Result<String, JsError> {
+        live()?;
+        self.inner.kt_receive_proof(proof).map_err(throw)
+    }
+
+    /// Verify every bundle of a proof set (a transcript frame's `kt` key,
+    /// base64-decoded; the key transparency design) as `ktReceiveProof`
+    /// verifies one. A JSON array of the results in the set's order: empty for
+    /// bytes that are no set this build reads. A set never decides whether a
+    /// message is shown.
+    #[wasm_bindgen(js_name = ktReceiveProofSet)]
+    pub fn kt_receive_proof_set(&mut self, set: &[u8]) -> Result<String, JsError> {
+        live()?;
+        self.inner.kt_receive_proof_set(set).map_err(throw)
+    }
+
+    /// A sessionless search for the label `labelJson` names: an account, a
+    /// handle or a phone lookup. The bytes to post; keep them for
+    /// `ktApplySearch`. An account label may carry `"version": n`, a
+    /// fixed-version search under the same gate: the asked-for check sends
+    /// one for the version before, when the account search answered another
+    /// key or a closed account (the key transparency design).
+    #[wasm_bindgen(js_name = ktSearchRequest)]
+    pub fn kt_search_request(&self, label_json: &str) -> Result<Vec<u8>, JsError> {
+        live()?;
+        self.inner.kt_search_request(label_json).map_err(throw)
+    }
+
+    /// Verify the log's answer to `ktSearchRequest`'s `request`. Returns what
+    /// it found as JSON.
+    #[wasm_bindgen(js_name = ktApplySearch)]
+    pub fn kt_apply_search(&mut self, request: &[u8], response: &[u8]) -> Result<String, JsError> {
+        live()?;
+        self.inner.kt_apply_search(request, response).map_err(throw)
+    }
+
+    /// What the log is known to say about `deviceId` under `deviceKey`, of
+    /// `actorId` under `accountKey` (the key transparency design), as
+    /// JSON: `{"state": "verified" | "unverified" | "not_in_log" | "not_ready",
+    /// "checkedAtMs"?: n, "asOfMs"?: n, "unpublished"?:
+    /// true}`. `not_ready` while key transparency is off.
+    /// `checkedAtMs` is when this device verified, `asOfMs` the time the proof
+    /// speaks for; a `verified` result reads `unverified` from 7 days after
+    /// its `asOfMs`. `not_in_log` is the proven mismatch only (the account
+    /// closed, or this key replaced after this device verified it;
+    /// the key transparency design). `unpublished` rides on
+    /// `unverified`: the log left this device out of the account's set, or
+    /// its logged certificate does not verify. Never throws.
+    #[wasm_bindgen(js_name = ktStatus)]
+    pub fn kt_status(
+        &self,
+        actor_id: &str,
+        account_key: &[u8],
+        device_id: &str,
+        device_key: &[u8],
+    ) -> String {
+        refuse_if_poisoned();
+        self.inner
+            .kt_status(actor_id, account_key, device_id, device_key)
+    }
+
+    /// What the client should fetch, and what it should say, as JSON:
+    /// `{"fetch": [actorId], "notices": [{"groupId", "actorId", "deviceId",
+    /// "kind": "unpublished_device"}, {"groupId", "actorId", "accountKey",
+    /// "kind": "unverified_stale"}]}`. `unverified_stale`, under `Require`: a
+    /// leaf unverified for 7 days that has sent a transcript frame since, from
+    /// a healthy view with the in-band floor held (`accountKey` standard
+    /// base64; write "Couldn't verify {name}'s keys" once per conversation,
+    /// person and account key). Both empty while key transparency is off or
+    /// not ready. Sends nothing; keeps the seat rows and their tallies.
+    #[wasm_bindgen(js_name = ktPendingChecks)]
+    pub fn kt_pending_checks(&mut self) -> Result<String, JsError> {
+        live()?;
+        self.inner.kt_pending_checks().map_err(throw)
+    }
+
+    /// Take the door tallies (the key transparency design, "What is
+    /// measured") and zero them in the same write, as JSON: `{"counts":
+    /// [{"name", "props", "n"}]}`, one entry per tally that is not zero, each
+    /// an event name, its fixed words and its count. No actor, group, device,
+    /// key, version or time is in it. `{"counts": []}` while key transparency
+    /// is off. Take it at most once a day, never at a door, and send one
+    /// event per entry.
+    #[wasm_bindgen(js_name = ktCountsTake)]
+    pub fn kt_counts_take(&mut self) -> Result<String, JsError> {
+        live()?;
+        self.inner.kt_counts_take().map_err(throw)
+    }
+
+    /// The conflicting heads log faults left, newest last, for a support
+    /// export the person starts, as JSON: `[{"atMs", "rpc", "error", "view",
+    /// "response"}]`, the last two base64. `[]` while key transparency is
+    /// off. Nothing is sent anywhere.
+    #[wasm_bindgen(js_name = ktEvidence)]
+    pub fn kt_evidence(&self) -> Result<String, JsError> {
+        live()?;
+        self.inner.kt_evidence().map_err(throw)
+    }
+
+    /// The `kt` value for the transcript frame about to be sealed into the
+    /// group (the key transparency design), as JSON: `{"kt": "<standard
+    /// base64 of a proof set>"}`, or `{}` to write no `kt` key. Write the
+    /// string unchanged as the frame's `kt`, and once the server has taken the
+    /// send hand the same string to `ktFrameProofsSent`. Reads only, and never
+    /// throws for a key transparency reason; throws for a group this client
+    /// does not hold.
+    #[wasm_bindgen(js_name = ktFrameProofs)]
+    pub fn kt_frame_proofs(&self, group_id: &[u8]) -> Result<String, JsError> {
+        live()?;
+        self.inner.kt_frame_proofs(group_id).map_err(throw)
+    }
+
+    /// Record that the server took a send into the group whose frame carried
+    /// `kt`: exactly the string inside `ktFrameProofs`'s `"kt"`. Call it once,
+    /// where the message is marked sent. `recipients`: the device ids the
+    /// send named and the server took (as a send lists its recipients), or
+    /// omitted or null for every leaf of the group; what the set carried
+    /// stays owed to the leaves it did not reach, at most four taken sends
+    /// (the key transparency design); an empty list marks nothing and
+    /// is not a taken send. A string that does not
+    /// decode, or a group this client does not hold, changes nothing and does
+    /// not throw.
+    #[wasm_bindgen(js_name = ktFrameProofsSent)]
+    pub fn kt_frame_proofs_sent(
+        &mut self,
+        group_id: &[u8],
+        kt: &str,
+        recipients: Option<Vec<String>>,
+    ) -> Result<(), JsError> {
+        live()?;
+        self.inner
+            .kt_frame_proofs_sent(group_id, kt, recipients.as_deref())
+            .map_err(throw)
+    }
+
+    /// Whether this device writes key transparency proofs into the group,
+    /// and why not, as JSON: `{"writes": bool, "why": "ok" | "off" | "flag" |
+    /// "capability", …}`. For tests and a support export. Throws for a group
+    /// this client does not hold.
+    #[wasm_bindgen(js_name = ktInBandState)]
+    pub fn kt_in_band_state(&self, group_id: &[u8]) -> Result<String, JsError> {
+        live()?;
+        self.inner.kt_in_band_state(group_id).map_err(throw)
     }
 
     /// Whether `(actorId, deviceId)`'s signed request to be seated in
@@ -1936,8 +2422,7 @@ impl MlsClient {
     /// once stood above `head_epoch`, and which held that epoch under the send
     /// key `head_verifier` names when it is one of the copy's last 64 epochs
     /// (below all of them, that the head stood above it is enough only on a
-    /// copy that has kept 64 epochs since its seat, in a group no steward was
-    /// ever named for on it). Such a head is no fork: keep the copy, neither
+    /// copy that has kept 64 epochs since its seat). Such a head is no fork: keep the copy, neither
     /// forget the group nor ask back in. False for a head at or above the
     /// copy, a group not held, a head the group's own head never stood above
     /// on this copy, a verifier of any length but 32, within the last 64
@@ -1992,8 +2477,7 @@ impl MlsClient {
 
     /// BEGIN A HEAD READ of the group, before the head is fetched
     /// (docs/mls-core.md §Group recovery): `"read_head"` (fetch it, then
-    /// `recoveryJudge`), `"held"` (held for its steward: read nothing) or
-    /// `"no_copy"`. Snapshots the copy's epoch, verifier and last complete
+    /// `recoveryJudge`) or `"no_copy"`. Snapshots the copy's epoch, verifier and last complete
     /// drain, in memory.
     #[wasm_bindgen(js_name = recoveryBegin)]
     pub fn recovery_begin(&mut self, group_id: &[u8]) -> Result<MlsRecoveryStepJs, JsError> {
@@ -2123,6 +2607,23 @@ impl MlsClient {
         to_js(&CommitBundleDto::from(bundle))
     }
 
+    /// Add a batch of devices in ONE commit
+    /// (`peachy_mls_core::Client::add_members`): at least one package and
+    /// fewer than `foundingSeats()`. The commit goes to every existing
+    /// member, the Welcome to every device added. A package refused refuses
+    /// the whole batch and stages nothing.
+    #[wasm_bindgen(js_name = addMembers)]
+    pub fn add_members(
+        &mut self,
+        group_id: &[u8],
+        key_packages: Vec<js_sys::Uint8Array>,
+    ) -> Result<MlsCommitBundleJs, JsError> {
+        live()?;
+        let packages: Vec<Vec<u8>> = key_packages.iter().map(|p| p.to_vec()).collect();
+        let bundle = self.inner.add_members(group_id, &packages).map_err(throw)?;
+        to_js(&CommitBundleDto::from(bundle))
+    }
+
     /// Seat every device at a founding in ONE commit that names nobody, its
     /// Welcome carrying a seat for `ownKeyPackage`, a package of this device
     /// the founding fetched like everyone else's. Send the Welcome to every
@@ -2142,6 +2643,28 @@ impl MlsClient {
         let bundle = self
             .inner
             .seat_founding(group_id, &packages, own_key_package)
+            .map_err(throw)?;
+        to_js(&CommitBundleDto::from(bundle))
+    }
+
+    /// A bot founds its own person-to-bot chat: `seatFounding`'s one commit,
+    /// also setting the chat's state to `newMeta` and requiring `0xF1AB`
+    /// (`peachy_mls_core` `found_bot_dm`; docs/bots.md §Bot
+    /// accounts). `keyPackages` are the person's devices. Send the Welcome to
+    /// each and to this device, and the commit to nobody.
+    #[wasm_bindgen(js_name = foundBotDm)]
+    pub fn found_bot_dm(
+        &mut self,
+        group_id: &[u8],
+        key_packages: Vec<js_sys::Uint8Array>,
+        own_key_package: &[u8],
+        new_meta: &[u8],
+    ) -> Result<MlsCommitBundleJs, JsError> {
+        live()?;
+        let packages: Vec<Vec<u8>> = key_packages.iter().map(|p| p.to_vec()).collect();
+        let bundle = self
+            .inner
+            .found_bot_dm(group_id, &packages, own_key_package, new_meta)
             .map_err(throw)?;
         to_js(&CommitBundleDto::from(bundle))
     }
@@ -2187,11 +2710,138 @@ impl MlsClient {
         to_js(&CommitBundleDto::from(bundle))
     }
 
+    /// Remove a person: every leaf of `actorId`, in ONE commit, read off the
+    /// tree the store holds now. A removed device then reads a tree with none
+    /// of its person's leaves left, so it ends rather than asking back in.
+    /// Refused for this device's own person and for a bot, with nothing
+    /// staged; `no such member` when no leaf is theirs. Stages the commit as
+    /// `removeMember` does.
+    #[wasm_bindgen(js_name = removePerson)]
+    pub fn remove_person(
+        &mut self,
+        group_id: &[u8],
+        actor_id: &str,
+    ) -> Result<MlsCommitBundleJs, JsError> {
+        live()?;
+        let bundle = self
+            .inner
+            .remove_person(group_id, actor_id)
+            .map_err(throw)?;
+        to_js(&CommitBundleDto::from(bundle))
+    }
+
+    /// Seat a bot that reads everything: ONE commit carrying the group's
+    /// state set to `newMeta` (the bot's `bots` entry appended, `by` this
+    /// person; on the group's first bot also `bot: "member"`), with
+    /// `peachy_bot_aware` (0xF1AB) required, and the Add of the bot's key
+    /// package, whose credential must be a pdc3. Stages the commit as
+    /// `addMember` does; a refusal names its deny code
+    /// (docs/bots.md §The core's bot rules) and stages nothing.
+    #[wasm_bindgen(js_name = groupAddBotWithMeta)]
+    pub fn group_add_bot_with_meta(
+        &mut self,
+        group_id: &[u8],
+        key_package: &[u8],
+        new_meta: &[u8],
+    ) -> Result<MlsCommitBundleJs, JsError> {
+        live()?;
+        let bundle = self
+            .inner
+            .add_bot_with_meta(group_id, key_package, new_meta)
+            .map_err(throw)?;
+        to_js(&CommitBundleDto::from(bundle))
+    }
+
+    /// Remove bot leaves: ONE commit carrying the group's state set to
+    /// `newMeta` (each removed bot's `bots` entry deleted) and the Removes of
+    /// `leaves`, each `{leafIndex, expectedLeafKey}` as `removeMember` takes
+    /// them. Every leaf must be a bot's; a key that no longer matches is
+    /// `no such member` with nothing staged.
+    #[wasm_bindgen(js_name = groupRemoveWithMeta)]
+    pub fn group_remove_with_meta(
+        &mut self,
+        group_id: &[u8],
+        leaves: MlsLeavesToRemoveJs,
+        new_meta: &[u8],
+    ) -> Result<MlsCommitBundleJs, JsError> {
+        live()?;
+        let leaves = leaves_to_remove(&leaves)?;
+        let bundle = self
+            .inner
+            .remove_with_meta(group_id, &leaves, new_meta)
+            .map_err(throw)?;
+        to_js(&CommitBundleDto::from(bundle))
+    }
+
+    /// The kind of the roster entry at `position` in `roster(groupId)`: a
+    /// person's (`kind` 0) or a bot's (`kind` 1, its verified credential a
+    /// pdc3), owner kind 0 and owner "" either way. A position past the end
+    /// throws; a leaf that does not verify reads as a person's.
+    #[wasm_bindgen(js_name = groupMemberKind)]
+    pub fn group_member_kind(
+        &self,
+        group_id: &[u8],
+        position: u32,
+    ) -> Result<MlsMemberKindJs, JsError> {
+        live()?;
+        let roster = self.inner.roster(group_id).map_err(throw)?;
+        let entry = roster
+            .get(position as usize)
+            .ok_or_else(|| JsError::new("invalid argument: no roster entry at that position"))?;
+        let answer = match &entry.identity {
+            Ok(identity) if identity.is_bot() => MemberKindDto {
+                kind: 1,
+                ..MemberKindDto::person()
+            },
+            _ => MemberKindDto::person(),
+        };
+        to_js(&answer)
+    }
+
+    /// The credential token of the roster entry at `position` in `roster()`,
+    /// byte for byte as the leaf presented it (a person's `pdc1`, a bot's
+    /// `pdc3`), and only when it verifies; one that does not throws.
+    #[wasm_bindgen(js_name = groupMemberCredential)]
+    pub fn group_member_credential(
+        &self,
+        group_id: &[u8],
+        position: u32,
+    ) -> Result<Vec<u8>, JsError> {
+        live()?;
+        let roster = self.inner.roster(group_id).map_err(throw)?;
+        let entry = roster
+            .get(position as usize)
+            .ok_or_else(|| JsError::new("invalid argument: no roster entry at that position"))?;
+        self.inner
+            .member_credential(group_id, entry.leaf_index)
+            .map_err(throw)
+    }
+
+    /// Whether the roster entry at `position` in `roster(groupId)` advertises
+    /// `peachy_bot_aware` (0xF1AB), which a group seating a bot requires of
+    /// every leaf: false for a device whose build predates bots, which must
+    /// update before a bot can be added beside it.
+    #[wasm_bindgen(js_name = groupMemberSupportsBot)]
+    pub fn group_member_supports_bot(
+        &self,
+        group_id: &[u8],
+        position: u32,
+    ) -> Result<bool, JsError> {
+        live()?;
+        let roster = self.inner.roster(group_id).map_err(throw)?;
+        let entry = roster
+            .get(position as usize)
+            .ok_or_else(|| JsError::new("invalid argument: no roster entry at that position"))?;
+        self.inner
+            .member_supports_bot(group_id, entry.leaf_index)
+            .map_err(throw)
+    }
+
     /// LEAVE: propose the removal of the leaf at `leafIndex`, one of this
     /// device's own person's leaves (its own included). A member cannot commit
     /// its own removal, so a person leaving proposes each of their leaves and
     /// sends each proposal to the group as an ordinary message (envelope
-    /// kind 1); another member's device commits them (`commitProposedLeaves`).
+    /// kind 1); another member's device commits them (`commitProposals`).
     /// `beginLeave` does all of it and keeps proposing until the leave takes.
     /// Not a commit: nothing is staged. Refused when `leafIndex` is another
     /// person's. It writes; `await flush()` after it.
@@ -2231,22 +2881,9 @@ impl MlsClient {
     /// identified leaf of a group this device is LEAVING, its own included.
     /// Throws for a group it is not leaving, whose `roster` says this.
     #[wasm_bindgen(js_name = leaveRecipients)]
-    pub fn leave_recipients(&self, group_id: &[u8]) -> Result<LeaveRecipientsJs, JsError> {
+    pub fn leave_recipients(&self, group_id: &[u8]) -> Result<IdentitiesJs, JsError> {
         live()?;
-        let out = Array::new();
-        for (actor, device) in self.inner.leave_recipients(group_id).map_err(throw)? {
-            let entry = js_sys::Object::new();
-            js_sys::Reflect::set(&entry, &JsValue::from_str("actorId"), &JsValue::from(actor))
-                .map_err(|_| JsError::new("could not build a recipient"))?;
-            js_sys::Reflect::set(
-                &entry,
-                &JsValue::from_str("deviceId"),
-                &JsValue::from(device),
-            )
-            .map_err(|_| JsError::new("could not build a recipient"))?;
-            out.push(&entry);
-        }
-        Ok(JsValue::from(out).unchecked_into())
+        identities_to_js(self.inner.leave_recipients(group_id).map_err(throw)?)
     }
 
     /// Follow a group this device is LEAVING through one commit entry (raw
@@ -2267,22 +2904,256 @@ impl MlsClient {
         ))
     }
 
-    /// Commit the LEAVES this device holds: one commit naming every leave
-    /// queued through `processMessage` that is not this device's own
-    /// person's. `undefined` when there is none (nothing is staged);
-    /// otherwise the commit is staged like any other: submit it, then merge
-    /// or clear. Once carried commits are sent, the commit carries the
-    /// proposals it names (`mls/core/src/carried_commit.rs`).
-    #[wasm_bindgen(js_name = commitProposedLeaves)]
-    pub fn commit_proposed_leaves(
-        &mut self,
-        group_id: &[u8],
-    ) -> Result<MlsMaybeCommitBundleJs, JsError> {
+    /// A KEY UPDATE BY PROPOSAL: a standalone Update of this device's own
+    /// leaf, for a group where it may not commit (a governed group whose
+    /// admins it is not among). It carries the freshest credential this
+    /// device holds when that is newer than its leaf's (a renewal), else the
+    /// same one under new keys. Send it to the group as a message (envelope
+    /// kind 1); an admin's device commits it (`commitProposals`). Sealed at
+    /// this epoch: a commit that takes the epoch first drops it, and the
+    /// device proposes again. Not a commit: nothing is staged. It writes;
+    /// `await flush()` after it.
+    #[wasm_bindgen(js_name = proposeUpdate)]
+    pub fn propose_update(&mut self, group_id: &[u8]) -> Result<Vec<u8>, JsError> {
         live()?;
-        match self.inner.commit_proposed_leaves(group_id).map_err(throw)? {
+        self.inner.propose_update(group_id).map_err(throw)
+    }
+
+    /// AN ADD BY PROPOSAL: a standalone Add of `keyPackage`'s device, for a
+    /// group where this device may not commit but whose policy lets it add
+    /// that person (its own new device, or anybody where the policy lets any
+    /// member add). Validated as `addMember` validates it. Send it to the
+    /// group as a message (envelope kind 1); an admin's device commits it
+    /// (`commitProposals`), whose commit carries the Welcome. Not a commit:
+    /// nothing is staged. It writes; `await flush()` after it.
+    #[wasm_bindgen(js_name = proposeAdd)]
+    pub fn propose_add(&mut self, group_id: &[u8], key_package: &[u8]) -> Result<Vec<u8>, JsError> {
+        live()?;
+        self.inner.propose_add(group_id, key_package).map_err(throw)
+    }
+
+    /// Commit the PROPOSALS this device holds: one commit naming by
+    /// reference every queued leave of another person, every queued Update
+    /// of another member's own leaf, and every queued Add its proposer may
+    /// make on their own (`peachy_mls_core::Client::commit_proposals`). In a
+    /// governed group only an admin's device commits them. `undefined` when
+    /// there is none (nothing is staged); otherwise the commit is staged like
+    /// any other: submit it, then merge or clear. `welcome` is set when it
+    /// adds anybody: send it to the devices `stagedJoiners` names. The commit
+    /// carries the proposals it names (`mls/core/src/carried_commit.rs`).
+    #[wasm_bindgen(js_name = commitProposals)]
+    pub fn commit_proposals(&mut self, group_id: &[u8]) -> Result<MlsMaybeCommitBundleJs, JsError> {
+        live()?;
+        match self.inner.commit_proposals(group_id).map_err(throw)? {
             None => Ok(JsValue::UNDEFINED.unchecked_into()),
             Some(bundle) => to_js(&CommitBundleDto::from(bundle)),
         }
+    }
+
+    /// `commitProposals`, leaving out every queued Add of a device in
+    /// `deviceIds` (`peachy_mls_core::Client::commit_proposals_without`): a
+    /// device the caller knows not to seat. Its proposal is not committed
+    /// and lapses with the epoch; the rest are committed as
+    /// `commitProposals` commits them. With nothing else queued, the commit
+    /// is this device's own update alone, so the epoch moves and the
+    /// left-out proposals lapse at once.
+    #[wasm_bindgen(js_name = commitProposalsWithout)]
+    pub fn commit_proposals_without(
+        &mut self,
+        group_id: &[u8],
+        device_ids: Vec<String>,
+    ) -> Result<MlsMaybeCommitBundleJs, JsError> {
+        live()?;
+        match self
+            .inner
+            .commit_proposals_without(group_id, &device_ids)
+            .map_err(throw)?
+        {
+            None => Ok(JsValue::UNDEFINED.unchecked_into()),
+            Some(bundle) => to_js(&CommitBundleDto::from(bundle)),
+        }
+    }
+
+    /// ANSWER A SEAT ASK WITH A RESYNC: the envelope this device
+    /// sends the asking device alone, so it joins `groupId` by itself with no
+    /// admin's device online. Only in a governed group, for a person's new
+    /// device certified by the account key a leaf of that person carries; any
+    /// member's device answers. Check the ask with `verifyJoinRequest` on the
+    /// same `keyPackage` first. Throws `group policy refused: external_join`
+    /// for any other device.
+    #[wasm_bindgen(js_name = resyncAnswer)]
+    pub fn resync_answer(&self, group_id: &[u8], key_package: &[u8]) -> Result<Vec<u8>, JsError> {
+        live()?;
+        self.inner
+            .resync_answer(group_id, key_package)
+            .map_err(throw)
+    }
+
+    /// `resyncAnswer`, for a seat ask that carries a restore proof
+    /// (`restoreProof` on the asking device; empty: none). A device restored
+    /// from the PIN, certified under a new account key no leaf of its person
+    /// carries, belongs when the proof verifies under the stamp key a leaf of
+    /// that person carries; its person keeps their seat and role.
+    #[wasm_bindgen(js_name = resyncAnswerRestored)]
+    pub fn resync_answer_restored(
+        &self,
+        group_id: &[u8],
+        key_package: &[u8],
+        restore_proof: &[u8],
+    ) -> Result<Vec<u8>, JsError> {
+        live()?;
+        self.inner
+            .resync_answer_restored(group_id, key_package, restore_proof)
+            .map_err(throw)
+    }
+
+    /// This device's RESTORE PROOF for `groupId`: its leaf key signed by its
+    /// account's stamp key for the group, 64 bytes. A device restored from
+    /// the PIN sends it with its seat ask in a governed group; its resync
+    /// commit carries it itself. Throws while the device holds no account
+    /// key.
+    #[wasm_bindgen(js_name = restoreProof)]
+    pub fn restore_proof(&self, group_id: &[u8]) -> Result<Vec<u8>, JsError> {
+        live()?;
+        self.inner.restore_proof(group_id).map_err(throw)
+    }
+
+    /// THIS DEVICE SHOULD BE IN `groupId`: write the resync record that
+    /// `resyncAsksDue` schedules seat asks from. `people`: the other people
+    /// the account's own records name for the group; empty for the roster
+    /// this device kept when it forgot the group. False, and nothing
+    /// written, when this device holds a settled copy it can follow, nobody
+    /// is known, or the group is not governed. Idempotent. `await flush()`
+    /// after it.
+    #[wasm_bindgen(js_name = resyncWant)]
+    pub fn resync_want(&mut self, group_id: &[u8], people: Vec<String>) -> Result<bool, JsError> {
+        live()?;
+        self.inner.resync_want(group_id, &people).map_err(throw)
+    }
+
+    /// THE SEAT ASKS DUE NOW: JSON, `{"asks":[{"g","confirm","to","t"}],"nextMs"}`
+    /// (`g` the group id as text; `confirm` whether the ask carries `"c":1`;
+    /// `to` the people to address it to; `t` whether `to` goes into the
+    /// ask's `"t"` key; `nextMs` the soonest next due time, or null). After
+    /// each ask is sent, `resyncAsked`. `await flush()` after it.
+    #[wasm_bindgen(js_name = resyncAsksDue)]
+    pub fn resync_asks_due(&mut self, now_ms: f64) -> Result<String, JsError> {
+        live()?;
+        let now = unix_millis_arg(now_ms, "nowMs")?;
+        self.inner.resync_asks_due(now).map_err(throw)
+    }
+
+    /// A SEAT ASK FOR `groupId` WENT: call only after the send succeeded. A
+    /// no-op with no record. `await flush()` after it.
+    #[wasm_bindgen(js_name = resyncAsked)]
+    pub fn resync_asked(&mut self, group_id: &[u8], now_ms: f64) -> Result<(), JsError> {
+        live()?;
+        let now = unix_millis_arg(now_ms, "nowMs")?;
+        self.inner.resync_asked(group_id, now).map_err(throw)
+    }
+
+    /// A RESYNC ANSWER for `groupId` reached this device: JSON,
+    /// `{"step":"confirmed"|"kept"|"ignored","join","settled"}`. On `join`,
+    /// read the head and call `resyncJoin`. Throws for an answer that does
+    /// not verify: drop it. `await flush()` after it.
+    #[wasm_bindgen(js_name = resyncOffer)]
+    pub fn resync_offer(
+        &mut self,
+        group_id: &[u8],
+        answer: &[u8],
+        now_ms: f64,
+    ) -> Result<String, JsError> {
+        live()?;
+        let now = unix_millis_arg(now_ms, "nowMs")?;
+        self.inner
+            .resync_offer(group_id, answer, now)
+            .map_err(throw)
+    }
+
+    /// JOIN `groupId` BY RESYNC from the answers kept for it, told the head
+    /// (`headEpoch` and its verifier, read fresh). JSON: `null` when no join
+    /// is possible yet, else
+    /// `{"commit","epoch","sendKey","nextVerifier","stamp","rewind","replaced","settled"}`:
+    /// what `SubmitCommit` takes, `rewind` set when it is an admin's rewind.
+    /// A refused submit is `resyncRefused`. `await flush()` after it.
+    #[wasm_bindgen(js_name = resyncJoin)]
+    pub fn resync_join(
+        &mut self,
+        group_id: &[u8],
+        head_epoch: f64,
+        head_verifier: &[u8],
+        now_ms: f64,
+    ) -> Result<String, JsError> {
+        live()?;
+        if !(head_epoch.is_finite() && head_epoch >= 0.0 && head_epoch.fract() == 0.0) {
+            return Err(JsError::new(
+                "invalid argument: the head epoch is not a whole number",
+            ));
+        }
+        let now = unix_millis_arg(now_ms, "nowMs")?;
+        Ok(
+            match self
+                .inner
+                .resync_join(group_id, head_epoch as u64, head_verifier, now)
+                .map_err(throw)?
+            {
+                Some(join) => join.to_json().to_string(),
+                None => "null".to_owned(),
+            },
+        )
+    }
+
+    /// THE SERVER REFUSED the resync join's commit for `groupId`: the copy
+    /// it built is forgotten and an ask is due on the retry ladder. In place
+    /// of `forgetGroup` on this path. `await flush()` after it.
+    #[wasm_bindgen(js_name = resyncRefused)]
+    pub fn resync_refused(&mut self, group_id: &[u8], now_ms: f64) -> Result<(), JsError> {
+        live()?;
+        let now = unix_millis_arg(now_ms, "nowMs")?;
+        self.inner.resync_refused(group_id, now).map_err(throw)
+    }
+
+    /// THE CONFIRM FRAME for the device `askerDevice` in `groupId`: its wire,
+    /// or undefined when this device does not confirm it (no settled copy, a
+    /// bot's device, or no leaf holds that device). Send it as a lane frame
+    /// only to the asker's account.
+    #[wasm_bindgen(js_name = resyncConfirm)]
+    pub fn resync_confirm(
+        &self,
+        group_id: &[u8],
+        asker_device: &str,
+    ) -> Result<Option<String>, JsError> {
+        live()?;
+        self.inner
+            .resync_confirm(group_id, asker_device)
+            .map_err(throw)
+    }
+
+    /// WHERE THIS DEVICE STANDS on getting back into `groupId`: `"none"`,
+    /// `"asking"`, `"holding"` or `"unconfirmed"`.
+    #[wasm_bindgen(js_name = resyncStatus)]
+    pub fn resync_status(&self, group_id: &[u8]) -> Result<String, JsError> {
+        live()?;
+        self.inner.resync_status(group_id).map_err(throw)
+    }
+
+    /// WHETHER THIS DEVICE'S COPY OF `groupId` MAY DECIDE ANYTHING OUTSIDE
+    /// ITSELF: it holds the group (active or not) and no resync record holds
+    /// it unconfirmed. `false` for a group it holds no state for, a store
+    /// that cannot answer, or a closed client. Every writer that derives an
+    /// account-store record, a pin, an order or a key link from a copy gates
+    /// on it (web: `settledCopy`); it is not `resyncStatus`.
+    pub fn settled(&self, group_id: &[u8]) -> bool {
+        live().is_ok() && self.inner.settled(group_id)
+    }
+
+    /// Who the Welcome of the commit staged in `groupId` goes to: each
+    /// person and device it adds, once each, in the order it adds them.
+    /// Empty when nothing is staged or it adds nobody.
+    #[wasm_bindgen(js_name = stagedJoiners)]
+    pub fn staged_joiners(&self, group_id: &[u8]) -> Result<IdentitiesJs, JsError> {
+        live()?;
+        identities_to_js(self.inner.staged_joiners(group_id).map_err(throw)?)
     }
 
     /// Replace the leaf at `leafIndex` with a fresh key package, in ONE commit.
@@ -2756,98 +3627,164 @@ impl MlsClient {
         self.inner.commit_strands(group_id, message).map_err(throw)
     }
 
-    /// Hand in the SEALED STAMP the delivery service attached to the commit
-    /// about to go through `processCommit` (`MailboxEnvelope.commitStamp`;
-    /// docs/delivery.md §The sealed stamp). Kept in memory for that
-    /// one commit; an empty stamp hands in nothing.
-    #[wasm_bindgen(js_name = noteCommitStamp)]
-    pub fn note_commit_stamp(&mut self, group_id: &[u8], stamp: &[u8]) {
-        self.inner.note_commit_stamp(group_id, stamp);
-    }
-
-    /// What `processCommit` found checking the last commit it merged against
-    /// its sealed stamp, TAKEN, as JSON: `{epoch, stamp, mac, steward}` and
-    /// `blame` (an actor id) when the committer is blamed; `stamp` is one of
-    /// `absent`, `unopened`, `match`, `blame`, `repair`, `unjudged`.
-    /// `undefined` when no commit merged since the last take. This build only
-    /// alerts on it.
-    #[wasm_bindgen(js_name = takeCommitCheck)]
-    pub fn take_commit_check(&mut self, group_id: &[u8]) -> Option<String> {
-        self.inner
-            .take_commit_check(group_id)
-            .map(|check| check.to_json())
-    }
-
-    /// The GROUP HOLD, when it holds now, as JSON: `{epoch, since, until,
-    /// reason}`; `undefined` for none. Only a group whose meta names a
-    /// steward key is ever held, and no build writes one.
-    #[wasm_bindgen(js_name = groupHold)]
-    pub fn group_hold(&self, group_id: &[u8]) -> Result<Option<String>, JsError> {
-        Ok(self
-            .inner
-            .group_hold(group_id)
-            .map_err(throw)?
-            .map(|hold| hold.to_json()))
-    }
-
-    /// Hold the group for its steward's repair or veto: `reason` 1 a refused
-    /// commit, 2 an unopenable or lost one, 3 a false repair notice. False,
-    /// and nothing changes, for a group this device does not count as
-    /// enrolled, and for one whose hold already lapsed or was released at
-    /// its current epoch (at most one hold an epoch: the caller rejoins).
-    /// `await flush()` after it.
-    #[wasm_bindgen(js_name = enterHold)]
-    pub fn enter_hold(&mut self, group_id: &[u8], reason: u32) -> Result<bool, JsError> {
-        let reason = peachy_mls_core::steward::HoldReason::from_u32(reason)
-            .ok_or_else(|| JsError::new("a hold reason is 1, 2 or 3"))?;
-        self.inner.enter_hold(group_id, reason).map_err(throw)
-    }
-
-    /// Release the group's hold, if any: it lapses now and stays on record,
-    /// so the group is not held again at this epoch. `await flush()` after it.
-    #[wasm_bindgen(js_name = releaseHold)]
-    pub fn release_hold(&mut self, group_id: &[u8]) -> Result<(), JsError> {
-        self.inner.release_hold(group_id).map_err(throw)
-    }
-
-    /// What a commit entry's VETO FRAME means here: 0 nothing, 1 a valid veto
-    /// of the commit at this device's epoch (skip the vetoed commit, take
-    /// this one), 2 a valid veto of a commit this device already merged
-    /// (rejoin now), 3 a valid veto too far back for this copy to tell (read
-    /// the group's head now, through the fork check).
-    #[wasm_bindgen(js_name = judgeVeto)]
-    pub fn judge_veto(&self, group_id: &[u8], entry: &[u8]) -> Result<u32, JsError> {
-        Ok(self.inner.judge_veto(group_id, entry).map_err(throw)? as u32)
-    }
-
-    /// Judge a REPAIR NOTICE lane frame (its UTF-8 JSON) from `sender`, the
-    /// MLS sender's actor id: 0 consistent, 1 inconsistent (alert; an
-    /// enrolled group is held, at most once an epoch), 2 nothing to judge
-    /// (including a sender the group does not name as an admin).
-    /// `await flush()` after it.
-    #[wasm_bindgen(js_name = checkRepairNotice)]
-    pub fn check_repair_notice(
-        &mut self,
+    /// WHO COMMITTED the commit `processCommit` just refused
+    /// (docs/bots.md §Stopping a bot), asked after it threw, as
+    /// `commitStrands` is: `{leafIndex, bot}` exactly when `message` is the
+    /// commit it refused last in the group and that commit opened and
+    /// verified first, `bot` the bot's actor id when the committer's leaf is
+    /// a bot's, else null. `undefined` for anything else: a commit that did
+    /// not open names nobody, since its framing is anyone's to write. A
+    /// refusal names the rule; this names who broke it, so a client stops a
+    /// bot only for the bot's own refused commit.
+    #[wasm_bindgen(js_name = refusedCommitter)]
+    pub fn refused_committer(
+        &self,
         group_id: &[u8],
-        sender: &str,
-        wire: &[u8],
-    ) -> Result<u32, JsError> {
-        Ok(self
-            .inner
-            .check_repair_notice(group_id, sender, wire)
-            .map_err(throw)? as u32)
+        message: &[u8],
+    ) -> Result<MlsRefusedCommitterJs, JsError> {
+        live()?;
+        match self.inner.refused_committer(group_id, message) {
+            None => Ok(JsValue::UNDEFINED.unchecked_into()),
+            Some(committer) => to_js(&RefusedCommitterDto {
+                leaf_index: committer.leaf_index,
+                bot: committer.bot,
+            }),
+        }
     }
 
-    /// Open FetchCommitAt's `sealedCommit` for the commit built at this
-    /// device's epoch, with that epoch's send key: the commit envelope as it
-    /// was placed, to open and take through `processCommit` like any other
-    /// (FetchCommitAt, not part of this specification). Throws for a copy that
-    /// does not open.
-    #[wasm_bindgen(js_name = openFetchedCommit)]
-    pub fn open_fetched_commit(&self, group_id: &[u8], sealed: &[u8]) -> Result<Vec<u8>, JsError> {
+    /// Hand this device its ACCOUNT KEY, as held (32 or 64 bytes), which its
+    /// stamp keys derive from: after every open, and whenever the account key
+    /// it holds changes (an approval, a PIN restore). Held in memory only.
+    /// Throws for a key that is neither 32 nor 64 bytes or is not the one this
+    /// device's credential is certified under.
+    #[wasm_bindgen(js_name = setAccountKey)]
+    pub fn set_account_key(&mut self, account_key: &[u8]) -> Result<(), JsError> {
+        live()?;
+        self.inner.set_account_key(account_key).map_err(throw)
+    }
+
+    /// WHETHER THIS DEVICE COMMITS in `groupId`: the
+    /// group's state names no stamp key, or names this device's account's.
+    /// Otherwise it proposes, and leaves join asks to a device that commits.
+    #[wasm_bindgen(js_name = commitsHere)]
+    pub fn commits_here(&self, group_id: &[u8]) -> Result<bool, JsError> {
+        live()?;
+        self.inner.commits_here(group_id).map_err(throw)
+    }
+
+    /// THIS DEVICE'S GOVERNANCE FACTS for `groupId`: the JSON
+    /// `{"commitsHere","keyOnLeaf","committers"}`, which the caller spreads
+    /// into the roots door's `governanceStep` request.
+    #[wasm_bindgen(js_name = governanceFacts)]
+    pub fn governance_facts(&self, group_id: &[u8]) -> Result<String, JsError> {
+        live()?;
         self.inner
-            .open_fetched_commit(group_id, sealed)
+            .governance_facts(group_id)
+            .map(|v| v.to_string())
             .map_err(throw)
+    }
+
+    /// THE FACTS A RE-FOUNDING IS HONORED BY, for `newGroupId`,
+    /// which names `oldGroupId` as `prev`: the JSON `{"founder",
+    /// "founderBot","founderKeys","oldFounderKeys","oldHeld","seatedBy",
+    /// "foundedBy"}`, which the caller spreads into the roots door's
+    /// `honorRefounding` request, or a pins `held` successor. `foundedBy` is
+    /// who made the founding commit, as this device can prove it, or null: the
+    /// only name a re-founded group's closing line takes.
+    #[wasm_bindgen(js_name = refoundingFacts)]
+    pub fn refounding_facts(
+        &self,
+        old_group_id: &[u8],
+        new_group_id: &[u8],
+    ) -> Result<String, JsError> {
+        live()?;
+        self.inner
+            .refounding_facts(old_group_id, new_group_id)
+            .map(|v| v.to_string())
+            .map_err(throw)
+    }
+
+    /// THE STAMP FOR A GROUP LINK CHANGE in `groupId`: 64 bytes,
+    /// this device's account's stamp over the `SetGroupLink` fields at the
+    /// group's current epoch, or empty when the group's state names no stamp
+    /// key. Throws `group policy refused: commit_needs_admin` when it names
+    /// some and not this account's.
+    #[wasm_bindgen(js_name = linkStamp)]
+    pub fn link_stamp(
+        &self,
+        group_id: &[u8],
+        join_key_hash: &[u8],
+        closed: bool,
+        preview: &[u8],
+        reader_key_hash: &[u8],
+    ) -> Result<Vec<u8>, JsError> {
+        live()?;
+        Ok(self
+            .inner
+            .link_stamp(group_id, join_key_hash, closed, preview, reader_key_hash)
+            .map_err(throw)?
+            .map(|s| s.to_vec())
+            .unwrap_or_default())
+    }
+
+    /// A GUEST COMMUNITY'S ORDER OR LINK, signed by this device's account
+    /// (docs/sealed-messages.md §Guest orders): `request` is
+    /// `{"call":"order","guestGroup","body","links"?}` (answers the
+    /// `guest-order` wire), `{"call":"link","guestGroup","from","to"?}`
+    /// (answers `{f, s}`), `{"call":"signer","guestGroup"}` (answers `ok`,
+    /// `not-admin`, `not-settled` or `not-held`: whether `order` would
+    /// sign) or `{"call":"signers","wires":[wire]}` (answers
+    /// `{"signerKeys":{actor:[ik]},"search":[label]}`: the signers this
+    /// device proves from its own account key, its pins or, for a signer
+    /// it holds no pin or retired key for, the key transparency log, to
+    /// pass unchanged to `guestHost`, and a `KtSearch` label per unproven
+    /// pair the log could prove, none while key transparency is off,
+    /// passed to `guestHost` as `signerSearch`: only the `search` that
+    /// `take` or `judge` answers is ever sent). Every
+    /// order carries `ac`, its signer certificate from the held account
+    /// key. `order` and `link` throw when the guest group's stamp keys (or
+    /// `from`) don't name this account's key.
+    #[wasm_bindgen(js_name = guestSign)]
+    pub fn guest_sign(&self, request: &str) -> Result<String, JsError> {
+        live()?;
+        self.inner.guest_sign(request).map_err(throw)
+    }
+
+    /// THIS PERSON'S STAMP KEY ENTRY for `groupId` (docs/delivery.md
+    /// §Commit stamps), as JSON `{"a","k"}`: this device's person and their
+    /// account's public stamp key for that group (base64url), the key this
+    /// device's leaves carry there. Derived, never stored: every device of
+    /// the account answers the same entry. Throws
+    /// before `setAccountKey`.
+    #[wasm_bindgen(js_name = stampKeyEntry)]
+    pub fn stamp_key_entry(&self, group_id: &[u8]) -> Result<String, JsError> {
+        live()?;
+        Ok(self
+            .inner
+            .stamp_key_entry(group_id)
+            .map_err(throw)?
+            .to_json()
+            .to_string())
+    }
+
+    /// THE STAMP for the commit staged in `groupId`, as it is submitted
+    /// (`submitted`: the bytes `SubmitCommit` carries, a carried commit's
+    /// whole entry included), as JSON `{"stamp","set","own"}`: `stamp` the stamp
+    /// (base64url), or null when the handle takes none; `set` the handle's
+    /// new stamp set (base64url keys) when the commit changes it, else null;
+    /// `own` true for an unstamped own-scope commit.
+    /// Throws `group policy refused: commit_needs_admin` when this device's
+    /// stamp key is not in the set that signs, and an invalid argument when
+    /// nothing is staged.
+    #[wasm_bindgen(js_name = commitStamp)]
+    pub fn commit_stamp(&self, group_id: &[u8], submitted: &[u8]) -> Result<String, JsError> {
+        live()?;
+        Ok(self
+            .inner
+            .commit_stamp(group_id, submitted)
+            .map_err(throw)?
+            .to_json()
+            .to_string())
     }
 
     /// Drop every trace of a group from this device.
@@ -3126,8 +4063,9 @@ impl MlsClient {
     }
 
     /// Process one incoming message through the MESSAGE door: an application
-    /// message, or a LEAVE (`kind: "proposal"`, queued for
-    /// `commitProposedLeaves`). A commit, or any other proposal, throws
+    /// message, or a proposal a member may send (a leave, a key update, an
+    /// add; `kind: "proposal"`, queued for `commitProposals`). A commit, or
+    /// any other proposal, throws
     /// `wrong door: …` and nothing moves
     /// (`peachy_mls_core::Client::process_message`). Returns the `IncomingDto`
     /// shape — switch on `kind`. There is no doorless form: the drain's
@@ -3404,10 +4342,12 @@ impl MlsClient {
 
     /// A v2 call's participant media keys through one JSON door
     /// (docs/calls.md §Participant media keys): `op` is `start`
-    /// (with `participantId`, the server's answer to JoinCall),
+    /// (with `participantId`, the media server's join answer),
     /// `share`, `remove`, `epoch`, `apply`, `end` or `keys`; the answer is
-    /// JSON text. `remove` with a `participantId` (an admin's honored
-    /// `Remove`) unbinds that id for the rest of the call. `keys` throws "call state lost" when this core holds no
+    /// JSON text. `remove` with a `participantId` (an honored `Remove`;
+    /// add `botActor` when it names a bot) unbinds that id for the rest of the
+    /// call. `grantBots` (`callId`, `actors`) names the bots this device
+    /// grants its media keys to. `keys` throws "call state lost" when this core holds no
     /// participation in the call: join again (`start`, a signed `Joined`,
     /// `share`).
     #[wasm_bindgen(js_name = callMedia)]
@@ -3494,6 +4434,92 @@ pub fn call_ring_step(state_json: Option<String>, event_json: &str) -> Result<St
     live()?;
     peachy_mls_core::call::ring_step_json(state_json.as_deref().unwrap_or("null"), event_json)
         .map_err(throw)
+}
+
+// ---- Remote flags and leaf capabilities, no client ---------------------------
+
+/// Evaluate the served flag document (`peachy_mls_core::remote_flags`):
+/// `registryJson` the app's compiled registry, a JSON array of
+/// `{name, kind, platforms, legacyRatchet?}` (`kind` as
+/// `peachy_mls_core::remote_flags::FlagKind` names it); `config` the `RemoteConfig` bytes exactly as
+/// `GetRemoteConfig` returned them, empty when none was ever fetched;
+/// `contextJson` `{platform, build, channel, userId?, serverNow}` (`channel`
+/// one of `debug`, `testflight`, `app_store`, `play`, `web`; `serverNow`
+/// RFC 3339); `heldJson` a JSON array of the one-way names the app holds.
+/// Returns `{"values":{name:bool},"held":[name]}`: hand `values` to
+/// `MlsClient.adoptRemoteFlags` and keep `held` for good. Throws on a
+/// document that does not decode; keep evaluating the last one that did.
+#[wasm_bindgen(js_name = evaluateRemoteFlags)]
+pub fn evaluate_remote_flags(
+    registry_json: &str,
+    config: &[u8],
+    context_json: &str,
+    held_json: &str,
+) -> Result<String, JsError> {
+    live()?;
+    peachy_mls_core::evaluate_remote_flags(registry_json, config, context_json, held_json)
+        .map_err(throw)
+}
+
+/// THE ROOTS DOOR (`peachy_mls_core::evaluate_roots`): admin orders, bot
+/// approval and the `own` and `lr` reader rules, decided by the core for
+/// every client. `requestJson` is an object with `call` (`parse`,
+/// `parseDone`, `encode`, `encodeDone`, `accept`, `carry`, `approvedHere`,
+/// `botsAddressed`, `sendPath`, `authority`, `pins`) and that
+/// call's fields, named as in the core's golden tables. Returns the answer as
+/// JSON text. Throws on a request that does not read.
+#[wasm_bindgen(js_name = evaluateRoots)]
+pub fn evaluate_roots(request_json: &str) -> Result<String, JsError> {
+    live()?;
+    peachy_mls_core::evaluate_roots(request_json).map_err(throw)
+}
+
+/// THE HOST BOOK DOOR (`peachy_mls_guest_host`): every guest order copy a
+/// device holds for its shared groups, what it closed and what it drew, as
+/// one pure reducer. `{call: "take" | "due" | "judge" | "carried" | "seen" |
+/// "pool", book, now, …}`; every call but `seen` and `pool` answers the next
+/// `book` (opaque: null for a new one) with its effects: `evict` (delete
+/// each key's wire) and `rows`. The shapes are the C header's. Throws on a
+/// request that does not read.
+#[wasm_bindgen(js_name = guestHost)]
+pub fn guest_host(request_json: &str) -> Result<String, JsError> {
+    live()?;
+    peachy_mls_core::evaluate_guest_host(request_json).map_err(throw)
+}
+
+/// THE SENT BOOK DOOR (`peachy_mls_guest_sent`): the guest orders a guest
+/// admin's device owes, and what it observed of each, as one pure reducer.
+/// `{call: "intend" | "note" | "tick" | "attempted" | "status" | "reading",
+/// sent, now, …}`; `tick` answers what is `due` to sign and send, `status`
+/// the log's lines. The shapes are the C header's. Throws on a request that
+/// does not read.
+#[wasm_bindgen(js_name = guestSent)]
+pub fn guest_sent(request_json: &str) -> Result<String, JsError> {
+    live()?;
+    peachy_mls_core::evaluate_guest_sent(request_json).map_err(throw)
+}
+
+/// Whether every one of `keyPackages` (serialized KeyPackage messages, as
+/// `generateKeyPackage` returns them) lists the capability `cap`: the
+/// recipients' published packages, the last-resort one included, when no
+/// shared group answers yet. A package that does not verify is no evidence
+/// and answers false, as does an empty list; bytes that are not a KeyPackage
+/// throw. A floor answers true, a reserved or retired code point false; one
+/// this build's table lacks throws.
+#[wasm_bindgen(js_name = keyPackagesSupport)]
+pub fn key_packages_support(
+    key_packages: Vec<js_sys::Uint8Array>,
+    cap: u16,
+) -> Result<bool, JsError> {
+    live()?;
+    let packages: Vec<Vec<u8>> = key_packages.iter().map(|p| p.to_vec()).collect();
+    peachy_mls_core::key_packages_support(&packages, cap).map_err(throw)
+}
+
+/// Code points as a JSON array of numbers.
+fn code_list_json(codes: &[u16]) -> String {
+    let items: Vec<String> = codes.iter().map(u16::to_string).collect();
+    format!("[{}]", items.join(","))
 }
 
 // ---- Content hints (docs/sealed-messages.md §Content hints) ---------------------
@@ -3611,6 +4637,18 @@ pub fn group_handle(group_id: &[u8]) -> Result<Vec<u8>, JsError> {
     peachy_mls_core::envelope::group_handle(group_id)
         .map(|handle| handle.to_vec())
         .map_err(throw)
+}
+
+/// A listed group's inbox (docs/sealed-messages.md §A listed
+/// group's inbox): from the listing's join key `k` and, for a member, the
+/// group's reader key `lr`, each 22 unpadded base64url characters. JSON:
+/// `{listingId, handle, joinKeyHash, approvalKey, approvalKeyHash}`, plus
+/// `sendKey`, `verifier` and `readerKeyHash` with `lr`, every byte value
+/// unpadded base64url. `readerKey` null, undefined or empty is an asker's call.
+#[wasm_bindgen(js_name = listingInbox)]
+pub fn listing_inbox(join_key: &str, reader_key: Option<String>) -> Result<String, JsError> {
+    live()?;
+    peachy_mls_core::listing_inbox_json(join_key, reader_key.as_deref()).map_err(throw)
 }
 
 /// Wrap `inner`, a seat ask (`kind` 3) or a link preview (`kind` 5), in the
@@ -4026,7 +5064,8 @@ pub fn device_link_approver_step(
 // A device holding the account key certifies itself; a peer refuses any leaf
 // without a certificate (docs/identity.md §The account identity key).
 
-/// The account's public identity key, derived from its 32-byte account key —
+/// The account's public identity key, derived from its account key (32 bytes,
+/// or 64 in the two-key form, where it comes from the identity root) —
 /// what `RegisterDevice` publishes as `accountIdentityKey`.
 #[wasm_bindgen(js_name = accountIdentityPublicKey)]
 pub fn account_identity_public_key(account_key: Vec<u8>) -> Result<Vec<u8>, JsError> {
@@ -4113,10 +5152,11 @@ pub fn generate_account_key() -> Result<Vec<u8>, JsError> {
 
 /// Seal `accountKey` as a version-1 (X25519-only) box: `approverSeed` is
 /// THIS device's Ed25519 seed, `recipientSigningKey` the new device's public
-/// key, `deviceId` its `devices.id`. Returns the 93-byte box. Only a device
-/// with its own server-approval switch on opens one: a device a person
-/// approves takes only the version-3 box (`accountKeySealHybrid`). For a
-/// server-run approver (a test server, or the store-review login's anchor).
+/// key, `deviceId` its `devices.id`. Returns the 93-byte box (125 for a
+/// 64-byte key). Only a device with its own server-approval switch on opens
+/// one: a device a person approves takes only the version-3 box
+/// (`accountKeySealHybrid`). For a server-run approver (a test server, or the
+/// store-review login's anchor).
 #[wasm_bindgen(js_name = accountKeySeal)]
 pub fn account_key_seal(
     approver_seed: Vec<u8>,
@@ -4137,7 +5177,7 @@ pub fn account_key_seal(
 /// Seal `accountKey` for a new device that posted a link key: the
 /// post-quantum version-3 box. `recipientLinkKey` is the 1216-byte key the
 /// waiting device posted, which the caller MUST have checked with
-/// `verifyDeviceLinkKem`. Returns the 1213-byte box.
+/// `verifyDeviceLinkKem`. Returns the 1213-byte box (1245 for a 64-byte key).
 #[wasm_bindgen(js_name = accountKeySealHybrid)]
 pub fn account_key_seal_hybrid(
     approver_seed: Vec<u8>,
@@ -4166,7 +5206,8 @@ pub fn account_key_seal_hybrid(
 /// `serverApprovalAllowed`. `linkKeySeed` is the seed of the link key this
 /// device posted (empty for none), `confirmedApproverKey` the approver whose
 /// number the person picked here (empty for none), `serverApprovalAllowed`
-/// this device's own switch. Returns the 32-byte account key.
+/// this device's own switch. Returns the account key: 32 bytes, or 64 in the
+/// two-key form (store key, then identity root).
 #[wasm_bindgen(js_name = accountKeyAcceptHybrid)]
 #[allow(clippy::too_many_arguments)]
 pub fn account_key_accept_hybrid(
@@ -4208,7 +5249,7 @@ pub fn envelope_door(mailbox_kind: u32, envelope_kind: u8) -> u32 {
 }
 
 /// Open a version-1 account-key box with no check of who sealed it. Returns
-/// the 32-byte account key. A new device takes its key through
+/// the account key (32 or 64 bytes). A new device takes its key through
 /// `accountKeyAcceptHybrid`, under the person's confirmation of the
 /// approver's number; this is for tests and tools, and is exported only by a
 /// bundle built with the `fixture` feature (`pkg-node/`), never the shipped
@@ -4293,6 +5334,12 @@ pub fn store_open(account_key: Vec<u8>, id: &[u8], value: &[u8]) -> Result<Vec<u
 }
 
 /// Unix milliseconds from JS: a whole, finite number, or a refusal.
+/// [`millis_arg`] for a unix time, which is never negative.
+fn unix_millis_arg(ms: f64, name: &str) -> Result<u64, JsError> {
+    u64::try_from(millis_arg(ms, name)?)
+        .map_err(|_| JsError::new(&format!("{name} must not be negative")))
+}
+
 fn millis_arg(ms: f64, name: &str) -> Result<i64, JsError> {
     if !ms.is_finite() || ms.fract() != 0.0 || ms.abs() > 9_007_199_254_740_991.0 {
         return Err(JsError::new(&format!(
@@ -4470,6 +5517,33 @@ impl TestIssuer {
         let token = self
             .inner
             .issue(
+                actor_id,
+                device_id,
+                &device_key,
+                issued_at as i64,
+                expires_at as i64,
+            )
+            .map_err(throw)?;
+        String::from_utf8(token)
+            .map_err(|_| JsError::new("the issued credential was not valid UTF-8"))
+    }
+
+    /// Mint a bot's credential, a `pdc3`, its account certificate signed as
+    /// `issue` signs one. Times are unix seconds.
+    #[wasm_bindgen(js_name = issueBot)]
+    pub fn issue_bot(
+        &self,
+        actor_id: &str,
+        device_id: &str,
+        device_key: &[u8],
+        issued_at: f64,
+        expires_at: f64,
+    ) -> Result<String, JsError> {
+        live()?;
+        let device_key = fixed32("a device public key", device_key)?;
+        let token = self
+            .inner
+            .issue_bot(
                 actor_id,
                 device_id,
                 &device_key,

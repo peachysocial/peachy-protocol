@@ -4,7 +4,7 @@
 //! A member cannot commit its own removal (RFC 9420 §12.2), so a person who
 //! leaves proposes the removal of each of their leaves (`Client::propose_leave`)
 //! and another member's device commits the proposals
-//! (`Client::commit_proposed_leaves`). Every member's device reads who left
+//! (`Client::commit_proposals`). Every member's device reads who left
 //! from `CommitOutcome::left`.
 //!
 //! - **A leave is committed by another person's device, and the leaver is
@@ -105,12 +105,12 @@ fn a_leave_is_committed_by_another_member_and_the_leaver_is_gone() {
         queue(&mut bo_laptop, proposal);
     }
     // …and never commits them: a member cannot commit its own person out.
-    assert!(bo_laptop.commit_proposed_leaves(G).unwrap().is_none());
+    assert!(bo_laptop.commit_proposals(G).unwrap().is_none());
     // Nor can the leaver (whose device forgets the group instead).
-    assert!(bo_phone.commit_proposed_leaves(G).unwrap().is_none());
+    assert!(bo_phone.commit_proposals(G).unwrap().is_none());
 
     let bundle = cy
-        .commit_proposed_leaves(G)
+        .commit_proposals(G)
         .unwrap()
         .expect("Cy has a leave to commit");
     assert!(bundle.welcome.is_none());
@@ -166,8 +166,8 @@ fn a_remove_of_somebody_else_by_proposal_is_still_refused() {
         Err(Error::InvalidArgument(_))
     ));
     // …and a leave never reaches the store of a device that is not shown one.
-    assert!(ada.commit_proposed_leaves(G).unwrap().is_none());
-    assert!(cy.commit_proposed_leaves(G).unwrap().is_none());
+    assert!(ada.commit_proposals(G).unwrap().is_none());
+    assert!(cy.commit_proposals(G).unwrap().is_none());
 }
 
 #[test]
@@ -182,8 +182,8 @@ fn a_commit_that_takes_the_epoch_first_drops_the_leave() {
     ada.merge_pending_commit(G).unwrap();
     follow(&mut cy, &update.commit);
     // The proposals were sealed at the old epoch: nobody holds them now.
-    assert!(cy.commit_proposed_leaves(G).unwrap().is_none());
-    assert!(ada.commit_proposed_leaves(G).unwrap().is_none());
+    assert!(cy.commit_proposals(G).unwrap().is_none());
+    assert!(ada.commit_proposals(G).unwrap().is_none());
     assert_eq!(cy.roster(G).unwrap().len(), 4);
 }
 
@@ -194,8 +194,8 @@ fn two_members_racing_to_commit_one_leave_settle_on_one() {
         queue(&mut ada, &proposal);
         queue(&mut cy, &proposal);
     }
-    let from_ada = ada.commit_proposed_leaves(G).unwrap().expect("ada's");
-    let _from_cy = cy.commit_proposed_leaves(G).unwrap().expect("cy's");
+    let from_ada = ada.commit_proposals(G).unwrap().expect("ada's");
+    let _from_cy = cy.commit_proposals(G).unwrap().expect("cy's");
     // The delivery service takes Ada's; Cy clears its own and applies hers.
     ada.merge_pending_commit(G).unwrap();
     cy.clear_pending_commit(G).unwrap();

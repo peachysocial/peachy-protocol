@@ -103,6 +103,14 @@ public final class MLSClient: @unchecked Sendable {
         ownAccountIdentity: Data? = nil,
         storeMustExist: Bool = false
     ) throws {
+        // THE ABI (peachy_mls.h `PEACHY_MLS_ABI_VERSION`), before any other
+        // call into the library: one of another ABI lays out structs and
+        // constants differently, so it is refused here rather than misread.
+        guard MLSClient.abiMatches else {
+            throw MLSError(
+                code: .unsupported,
+                message: "the linked peachy-mls library speaks ABI \(MLSClient.abiVersion), this binding \(MLSClient.headerABIVersion)")
+        }
         #if os(iOS) && DEBUG
             // A store-backed client opened before the app installed its hold
             // is a client whose every call can be frozen mid-read (§Suspension).
@@ -396,6 +404,109 @@ public final class MLSClient: @unchecked Sendable {
             }
         }
         return takeString(&buffer)
+    }
+
+    // MARK: - Remote flags and leaf capabilities, no client
+
+    /// Evaluate the served flag document against this app's compiled
+    /// registry (`peachy_mls_remote_flags_evaluate`). `registryJSON` is a
+    /// JSON array of `{"name","kind","platforms","legacyRatchet"?}` (`kind`
+    /// as the core's `FlagKind` names it); `config` the `RemoteConfig`
+    /// bytes exactly as `GetRemoteConfig` returned them, empty when none was
+    /// ever fetched; `contextJSON`
+    /// `{"platform","build","channel","userId"?,"serverNow"}` (`channel` one
+    /// of `debug`, `testflight`, `app_store`, `play`, `web`; `serverNow`
+    /// RFC 3339); `heldJSON` a JSON array of the one-way names the app holds.
+    ///
+    /// Returns `{"values":{name:bool},"held":[name]}`: hand `values` to
+    /// ``adoptRemoteFlags(_:)`` and keep `held` for good. Throws on a
+    /// document that does not decode; keep evaluating the last one that did.
+    public static func evaluateRemoteFlags(
+        registryJSON: String, config: Data, contextJSON: String, heldJSON: String
+    ) throws -> String {
+        var buffer = PeachyMlsBuffer()
+        try registryJSON.withCString { registry in
+            try withBytes(config) { document, documentLength in
+                try contextJSON.withCString { context in
+                    try heldJSON.withCString { held in
+                        try checkStatus(
+                            peachy_mls_remote_flags_evaluate(
+                                registry, document, documentLength, context, held, &buffer
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        return takeString(&buffer)
+    }
+
+    // MARK: - The roots door, no client
+
+    /// THE ROOTS DOOR (`peachy_mls_roots_evaluate`): admin orders, bot
+    /// approval and the `own` and `lr` reader rules, decided by the core for
+    /// every client. `requestJSON` is an object with `call` (`parse`,
+    /// `parseDone`, `encode`, `encodeDone`, `accept`, `carry`,
+    /// `approvedHere`, `botsAddressed`, `sendPath`, `authority`,
+    /// `pins`) and that call's fields, named as in the core's
+    /// golden tables.
+    /// Returns the answer as JSON text (an object, a bool, a string or
+    /// `null`). Throws on a request that does not read.
+    public static func evaluateRoots(_ requestJSON: String) throws -> String {
+        var buffer = PeachyMlsBuffer()
+        try requestJSON.withCString { request in
+            try checkStatus(peachy_mls_roots_evaluate(request, &buffer))
+        }
+        return takeString(&buffer)
+    }
+
+    /// THE HOST BOOK DOOR (`peachy_mls_guest_host`): every guest order copy
+    /// a device holds for its shared groups, what it closed and what it
+    /// drew, as one pure reducer. `{"call": "take" | "due" | "judge" |
+    /// "carried" | "seen" | "pool", "book", "now", …}`; every call but
+    /// `seen` and `pool` answers the next `book` (opaque: null for a new
+    /// one) with its effects: `evict` (delete each key's wire) and `rows`.
+    /// The shapes are the C header's. Throws on a request that does not
+    /// read.
+    public static func guestHost(_ requestJSON: String) throws -> String {
+        var buffer = PeachyMlsBuffer()
+        try requestJSON.withCString { request in
+            try checkStatus(peachy_mls_guest_host(request, &buffer))
+        }
+        return takeString(&buffer)
+    }
+
+    /// THE SENT BOOK DOOR (`peachy_mls_guest_sent`): the guest orders a guest
+    /// admin's device owes, and what it observed of each, as one pure
+    /// reducer. `{"call": "intend" | "note" | "tick" | "attempted" |
+    /// "status" | "reading", "sent", "now", …}`; `tick` answers what is
+    /// `due` to sign and send, `status` the log's lines. The shapes are the
+    /// C header's. Throws on a request that does not read.
+    public static func guestSent(_ requestJSON: String) throws -> String {
+        var buffer = PeachyMlsBuffer()
+        try requestJSON.withCString { request in
+            try checkStatus(peachy_mls_guest_sent(request, &buffer))
+        }
+        return takeString(&buffer)
+    }
+
+    /// Whether every one of `keyPackages` (serialized KeyPackage messages, as
+    /// ``generateKeyPackage()`` returns them) lists `capability`
+    /// (`peachy_mls_key_packages_support`): the recipients' published
+    /// packages, the last-resort one included, when no shared group answers
+    /// yet. A package that does not verify is no evidence and answers false,
+    /// as does an empty list; bytes that are not a KeyPackage throw. A floor
+    /// answers true, a reserved or retired code point false; one this
+    /// build's table lacks throws.
+    public static func keyPackagesSupport(_ keyPackages: [Data], capability: UInt16) throws -> Bool {
+        var supports = false
+        let list = encodeByteList(keyPackages)
+        try withBytes(list) { packages, packagesLength in
+            try checkStatus(
+                peachy_mls_key_packages_support(packages, packagesLength, capability, &supports)
+            )
+        }
+        return supports
     }
 
     // MARK: - Enrollment
@@ -878,8 +989,9 @@ public final class MLSClient: @unchecked Sendable {
     // signs for each of the account's devices. Every peer refuses a leaf
     // without its certificate (docs/identity.md §The account identity key).
 
-    /// The account's 32-byte public identity key, derived from its 32-byte
-    /// account key: what `RegisterDevice` publishes as the account identity.
+    /// The account's 32-byte public identity key, derived from the account key
+    /// this device holds (32 bytes, or 64: then from its last 32, the identity
+    /// root): what `RegisterDevice` publishes as the account identity.
     public static func accountIdentityPublicKey(accountKey: Data) throws -> Data {
         var buffer = PeachyMlsBuffer()
         try withBytes(accountKey) { key, length in
@@ -889,6 +1001,7 @@ public final class MLSClient: @unchecked Sendable {
     }
 
     /// The account identity key's 64-byte signature over `deviceKey`.
+    /// `accountKey` is the held key, 32 or 64 bytes.
     public static func signAccountDevice(accountKey: Data, deviceKey: Data) throws -> Data {
         var buffer = PeachyMlsBuffer()
         try withBytes(accountKey) { account, accountLength in
@@ -957,7 +1070,8 @@ public final class MLSClient: @unchecked Sendable {
     // that only means something if the approver key is one a person vouched
     // for. `mls/core/src/account_store.rs`'s header has the whole argument.
 
-    /// A fresh 32-byte account key from the platform CSPRNG.
+    /// A fresh 32-byte account key from the platform CSPRNG. Two of them,
+    /// joined, make the 64-byte form (store key, then identity root).
     public static func generateAccountKey() throws -> Data {
         var buffer = PeachyMlsBuffer()
         try checkStatus(peachy_mls_generate_account_key(&buffer))
@@ -966,8 +1080,9 @@ public final class MLSClient: @unchecked Sendable {
 
     /// Seal `accountKey` as a version-1 (X25519-only) box. `approverSeed` is
     /// THIS device's Ed25519 seed; `recipientSigningKey` the new device's
-    /// 32-byte public key; `deviceId` its `devices.id`. Returns the 93-byte
-    /// box. Only a device with its own server-approval switch on opens one: a
+    /// 32-byte public key; `deviceId` its `devices.id`; `accountKey` the held
+    /// key, 32 or 64 bytes. Returns the 93-byte box (125 for a 64-byte key).
+    /// Only a device with its own server-approval switch on opens one: a
     /// device a person approves takes only the version-3 box
     /// (`accountKeySealHybrid`). For a server-run approver (a test server, or
     /// the store-review login's anchor).
@@ -999,7 +1114,8 @@ public final class MLSClient: @unchecked Sendable {
     /// post-quantum version-3 box. `recipientLinkKey` is the 1216-byte key the
     /// waiting device posted, which the caller MUST have checked with
     /// ``verifyDeviceLinkKem(pendingKey:pendingDeviceId:commitment:deviceNonce:linkKey:signature:)``.
-    /// Returns the 1213-byte box.
+    /// `accountKey` is the held key, sealed whole: 32 bytes give the
+    /// 1213-byte box, 64 the 1245-byte one.
     public static func accountKeySealHybrid(
         approverSeed: Data,
         recipientSigningKey: Data,
@@ -1032,8 +1148,8 @@ public final class MLSClient: @unchecked Sendable {
     /// seed of the link key this device posted (empty for none);
     /// `confirmedApproverKey` the approver whose number the person picked on
     /// this device (empty for none); `serverApprovalAllowed` this device's own
-    /// switch, never set from anything the server says. Returns the 32-byte
-    /// account key.
+    /// switch, never set from anything the server says. Returns the account
+    /// key the approver held: 32 bytes, or 64 (store key, then identity root).
     public static func accountKeyAcceptHybrid(
         recipientSeed: Data,
         approverSigningKey: Data,
@@ -1069,7 +1185,7 @@ public final class MLSClient: @unchecked Sendable {
 
     /// Open a version-1 account-key box with no check of who sealed it.
     /// `recipientSeed` is THIS device's seed; `deviceId` this device's own
-    /// `devices.id`. Returns the 32-byte account key. For tests and tools:
+    /// `devices.id`. Returns the account key, 32 or 64 bytes. For tests and tools:
     /// only an archive built with the `fixture` feature opens anything here,
     /// and every other build throws `unsupported`. A new device takes its
     /// key through
@@ -1284,6 +1400,27 @@ public final class MLSClient: @unchecked Sendable {
             try checkStatus(peachy_mls_group_handle(bytes, length, &buffer))
         }
         return takeData(&buffer)
+    }
+
+    /// A listed group's inbox (docs/sealed-messages.md §A listed
+    /// group's inbox), from the listing's join key (`jk` or `lst.k`) and, for
+    /// a member, the group's reader key (`lr`), each 22 unpadded base64url
+    /// characters. JSON: `listingId`, `handle`, `joinKeyHash`, `approvalKey`,
+    /// `approvalKeyHash`, and with `readerKey` also `sendKey`, `verifier` and
+    /// `readerKeyHash`, every byte value unpadded base64url. A nil
+    /// `readerKey` is an asker's call.
+    public static func listingInbox(joinKey: String, readerKey: String?) throws -> String {
+        var buffer = PeachyMlsBuffer()
+        try joinKey.withCString { k in
+            if let readerKey {
+                try readerKey.withCString { lr in
+                    try checkStatus(peachy_mls_listing_inbox(k, lr, &buffer))
+                }
+            } else {
+                try checkStatus(peachy_mls_listing_inbox(k, nil, &buffer))
+            }
+        }
+        return takeString(&buffer)
     }
 
     /// A group message's epoch and content hint, read with no key
@@ -1876,8 +2013,7 @@ public final class MLSClient: @unchecked Sendable {
     /// once stood above `headEpoch`, and which held that epoch under the send
     /// key `headVerifier` names when it is one of the copy's last 64 epochs
     /// (below all of them, that the head stood above it is enough only on a
-    /// copy that has kept 64 epochs since its seat, in a group no steward was
-    /// ever named for on it). Such a head is no fork: keep the copy, neither
+    /// copy that has kept 64 epochs since its seat). Such a head is no fork: keep the copy, neither
     /// forget the group nor ask back in. False for a head at or above the
     /// copy, a group not held, a head the group's own head never stood above
     /// on this copy, a verifier of any length but 32, within the last 64
@@ -1936,10 +2072,7 @@ public final class MLSClient: @unchecked Sendable {
         case behind = 1
         /// The server moved its head back below the copy: keep it.
         case rolledBack = 2
-        /// Held for its steward: every rejoin waits.
-        case held = 3
-        /// Just held: fetch the missing commit, read the head at the cap.
-        case holdEntered = 4
+        // 3 and 4 are retired steps; the numbers stay as they were.
         /// Forked: forget the group and ask back in.
         case rejoinForked = 5
         /// Behind with nothing to carry it up: forget and ask back in.
@@ -1957,6 +2090,10 @@ public final class MLSClient: @unchecked Sendable {
         /// A rejoin is due over a saved commit: settle it by the verifier
         /// logged at the copy's epoch plus one, then read the head again.
         case settleFirst = 12
+        /// Behind with nothing to carry it up, in a governed group, and the
+        /// copy is settled: hold it, answer from it, and ask
+        /// (``MLSClient/resyncAsksDue(nowMs:)``).
+        case hold = 13
 
         /// Whether to forget the group and ask back in.
         public var rejoins: Bool {
@@ -1984,8 +2121,8 @@ public final class MLSClient: @unchecked Sendable {
 
     /// Begin a head read of the group, before the head is fetched:
     /// ``RecoveryStep/readHead`` (fetch it, then
-    /// ``recoveryJudge(groupID:kind:headEpoch:headVerifier:fresh:nowMs:)``),
-    /// ``RecoveryStep/held`` or ``RecoveryStep/noCopy``.
+    /// ``recoveryJudge(groupID:kind:headEpoch:headVerifier:fresh:nowMs:)``)
+    /// or ``RecoveryStep/noCopy``.
     public func recoveryBegin(groupID: Data) throws -> RecoveryStep {
         try locked { handle in
             var step: UInt32 = 0
@@ -2070,6 +2207,36 @@ public final class MLSClient: @unchecked Sendable {
                             packageLength,
                             &commit,
                             &welcome
+                        )
+                    )
+                }
+            }
+            let welcomeData = takeData(&welcome)
+            return CommitBundle(
+                commit: takeData(&commit),
+                welcome: welcomeData.isEmpty ? nil : welcomeData,
+                epoch: try stagedEpoch(handle, groupID)
+            )
+        }
+    }
+
+    /// Add a batch of devices in ONE commit: at least one package and fewer
+    /// than ``foundingSeats``. The commit goes to every existing member, the
+    /// Welcome to every device in `keyPackages`. A package refused refuses
+    /// the whole batch and stages nothing.
+    ///
+    /// **Staged, not adopted** — see ``mergePendingCommit(groupID:)``.
+    public func addMembers(groupID: Data, keyPackages: [KeyPackage]) throws -> CommitBundle {
+        try locked { handle in
+            var commit = PeachyMlsBuffer()
+            var welcome = PeachyMlsBuffer()
+            let list = encodeByteList(keyPackages.map(\.data))
+            try withBytes(groupID) { group, groupLength in
+                try withBytes(list) { packages, packagesLength in
+                    try check(
+                        peachy_mls_group_add_members(
+                            handle, group, groupLength, packages, packagesLength,
+                            &commit, &welcome
                         )
                     )
                 }
@@ -2221,13 +2388,159 @@ public final class MLSClient: @unchecked Sendable {
         }
     }
 
+    /// Remove a person: every leaf of `actorID`, in ONE commit, read off the
+    /// tree the store holds now. A removed device then reads a tree with none
+    /// of its person's leaves left, so it ends rather than asking back in.
+    /// Throws, with nothing staged, for this device's own person and for a
+    /// bot, and `noSuchMember` when no leaf is theirs.
+    ///
+    /// **Staged, not adopted** — see ``mergePendingCommit(groupID:)``.
+    public func removePerson(groupID: Data, actorID: String) throws -> CommitBundle {
+        try locked { handle in
+            var commit = PeachyMlsBuffer()
+            try withBytes(groupID) { group, groupLength in
+                try actorID.withCString { actor in
+                    try check(
+                        peachy_mls_group_remove_person(handle, group, groupLength, actor, &commit)
+                    )
+                }
+            }
+            return CommitBundle(
+                commit: takeData(&commit),
+                welcome: nil,
+                epoch: try stagedEpoch(handle, groupID)
+            )
+        }
+    }
+
+    /// Seat a bot that reads everything: ONE commit carrying the group's
+    /// state set to `newMeta` (the bot's `bots` entry appended, `by` this
+    /// person; on the group's first bot also `bot: "member"`), with
+    /// `peachy_bot_aware` (0xF1AB) required, and the Add of the bot's key
+    /// package, whose credential must be a `pdc3`. A refusal names its deny
+    /// code (docs/bots.md §The core's bot rules) and stages nothing.
+    ///
+    /// **Staged, not adopted** — see ``mergePendingCommit(groupID:)``.
+    public func groupAddBotWithMeta(groupID: Data, keyPackage: KeyPackage, newMeta: Data) throws -> CommitBundle {
+        try locked { handle in
+            var commit = PeachyMlsBuffer()
+            var welcome = PeachyMlsBuffer()
+            try withBytes(groupID) { group, groupLength in
+                try withBytes(keyPackage.data) { package, packageLength in
+                    try withBytes(newMeta) { meta, metaLength in
+                        try check(
+                            peachy_mls_group_add_bot_with_meta(
+                                handle, group, groupLength, package, packageLength,
+                                meta, metaLength, &commit, &welcome)
+                        )
+                    }
+                }
+            }
+            let welcomeData = takeData(&welcome)
+            return CommitBundle(
+                commit: takeData(&commit),
+                welcome: welcomeData.isEmpty ? nil : welcomeData,
+                epoch: try stagedEpoch(handle, groupID)
+            )
+        }
+    }
+
+    /// Remove bot leaves: ONE commit carrying the group's state set to
+    /// `newMeta` (each removed bot's `bots` entry deleted) and the Removes of
+    /// `leaves`. Every leaf must be a bot's; a key that no longer matches
+    /// throws `noSuchMember` with nothing staged.
+    ///
+    /// **Staged, not adopted** — see ``mergePendingCommit(groupID:)``.
+    public func groupRemoveWithMeta(groupID: Data, leaves: [LeafToRemove], newMeta: Data) throws -> CommitBundle {
+        var list = Data()
+        func put(_ value: UInt32) {
+            withUnsafeBytes(of: value.bigEndian) { list.append(contentsOf: $0) }
+        }
+        put(UInt32(leaves.count))
+        for leaf in leaves {
+            put(leaf.leafIndex)
+            put(UInt32(leaf.expectedLeafKey.count))
+            list.append(leaf.expectedLeafKey)
+        }
+        return try locked { handle in
+            var commit = PeachyMlsBuffer()
+            try withBytes(groupID) { group, groupLength in
+                try withBytes(list) { bytes, bytesLength in
+                    try withBytes(newMeta) { meta, metaLength in
+                        try check(
+                            peachy_mls_group_remove_with_meta(
+                                handle, group, groupLength, bytes, bytesLength,
+                                meta, metaLength, &commit)
+                        )
+                    }
+                }
+            }
+            return CommitBundle(
+                commit: takeData(&commit),
+                welcome: nil,
+                epoch: try stagedEpoch(handle, groupID)
+            )
+        }
+    }
+
+    /// The kind of the roster entry at `position` in ``roster(groupID:)``: a
+    /// person's, or a bot's. A leaf that does not verify reads as a person's.
+    public func groupMemberKind(groupID: Data, position: Int) throws -> MemberKind {
+        try locked { handle in
+            var kind: UInt32 = 0
+            var ownerKind: UInt32 = 0
+            var owner = PeachyMlsBuffer()
+            try withBytes(groupID) { group, groupLength in
+                try check(
+                    peachy_mls_group_member_kind(
+                        handle, group, groupLength, UInt(position), &kind, &ownerKind, &owner)
+                )
+            }
+            return MemberKind(kindCode: kind, ownerKindCode: ownerKind, owner: takeString(&owner))
+        }
+    }
+
+    /// The credential token of the roster entry at `position` in
+    /// ``roster(groupID:)``, byte for byte as the leaf presented it (a
+    /// person's `pdc1`, a bot's `pdc3`), and only when it verifies; one that
+    /// does not throws.
+    public func groupMemberCredential(groupID: Data, position: Int) throws -> Data {
+        try locked { handle in
+            var token = PeachyMlsBuffer()
+            try withBytes(groupID) { group, groupLength in
+                try check(
+                    peachy_mls_group_member_credential(
+                        handle, group, groupLength, UInt(position), &token)
+                )
+            }
+            return takeData(&token)
+        }
+    }
+
+    /// Whether the roster entry at `position` in ``roster(groupID:)``
+    /// advertises `peachy_bot_aware` (0xF1AB), which a group seating a bot
+    /// requires of every leaf: false for a device whose build predates bots,
+    /// which must update before a bot can be added beside it.
+    public func groupMemberSupportsBot(groupID: Data, position: Int) throws -> Bool {
+        try locked { handle in
+            var supports = false
+            try withBytes(groupID) { group, groupLength in
+                try check(
+                    peachy_mls_group_member_supports_bot(
+                        handle, group, groupLength, UInt(position), &supports)
+                )
+            }
+            return supports
+        }
+    }
+
     /// LEAVE: propose the removal of the leaf at `leafIndex`, one of this
     /// device's own person's leaves (its own included).
     ///
     /// A member cannot commit its own removal, so a person leaving proposes
     /// each of their leaves, sends each proposal to the group as an ordinary
     /// message (envelope kind 1), and another member's device commits them
-    /// (``commitProposedLeaves(groupID:)``). Not a commit: nothing is staged,
+    /// (``commitProposals(groupID:)``). Not a commit: nothing is staged,
     /// and the bytes returned are the message to send. Refused when
     /// `leafIndex` is another person's.
     ///
@@ -2329,26 +2642,345 @@ public final class MLSClient: @unchecked Sendable {
         }
     }
 
-    /// Commit the LEAVES this device holds: one commit naming every leave
-    /// queued through the message door that is not this device's own
-    /// person's. `nil` when there is none, and then nothing is staged.
+    /// A KEY UPDATE BY PROPOSAL: a standalone Update of this device's own
+    /// leaf, for a group where it may not commit (a governed group whose
+    /// admins it is not among). It carries the freshest credential this
+    /// device holds when that is newer than its leaf's (a renewal), else the
+    /// same one under new keys. Send it to the group as an ordinary message
+    /// (envelope kind 1); an admin's device commits it
+    /// (``commitProposals(groupID:)``). Sealed at this epoch: a commit that
+    /// takes the epoch first drops it, and the device proposes again. Not a
+    /// commit: nothing is staged.
+    public func proposeUpdate(groupID: Data) throws -> Data {
+        try locked { handle in
+            var proposal = PeachyMlsBuffer()
+            try withBytes(groupID) { group, groupLength in
+                try check(peachy_mls_group_propose_update(handle, group, groupLength, &proposal))
+            }
+            return takeData(&proposal)
+        }
+    }
+
+    /// AN ADD BY PROPOSAL: a standalone Add of `keyPackage`'s device, for a
+    /// group where this device may not commit but whose policy lets it add
+    /// that person (its own new device, or anybody where the policy lets any
+    /// member add). Validated as ``addMember(groupID:keyPackage:)`` validates
+    /// it. Send it to the group as an ordinary message (envelope kind 1); an
+    /// admin's device commits it (``commitProposals(groupID:)``), whose commit
+    /// carries the Welcome. Not a commit: nothing is staged.
+    public func proposeAdd(groupID: Data, keyPackage: KeyPackage) throws -> Data {
+        try locked { handle in
+            var proposal = PeachyMlsBuffer()
+            try withBytes(groupID) { group, groupLength in
+                try withBytes(keyPackage.data) { package, packageLength in
+                    try check(
+                        peachy_mls_group_propose_add(
+                            handle, group, groupLength, package, packageLength, &proposal)
+                    )
+                }
+            }
+            return takeData(&proposal)
+        }
+    }
+
+    /// Commit the PROPOSALS this device holds: one commit naming by reference
+    /// every queued leave of another person, every queued Update of another
+    /// member's own leaf, and every queued Add its proposer may make on their
+    /// own. In a governed group only an admin's device commits them. `nil`
+    /// when there is none, and then nothing is staged. The Welcome is set
+    /// when the commit adds anybody: send it to the devices
+    /// ``stagedJoiners(groupID:)`` names. The commit carries the proposals it
+    /// names; submit it as it is.
     ///
     /// **Staged, not adopted** — see ``mergePendingCommit(groupID:)``.
-    public func commitProposedLeaves(groupID: Data) throws -> CommitBundle? {
+    public func commitProposals(groupID: Data) throws -> CommitBundle? {
         try locked { handle in
             var commit = PeachyMlsBuffer()
+            var welcome = PeachyMlsBuffer()
             try withBytes(groupID) { group, groupLength in
                 try check(
-                    peachy_mls_group_commit_proposed_leaves(handle, group, groupLength, &commit)
+                    peachy_mls_group_commit_proposals(handle, group, groupLength, &commit, &welcome)
                 )
             }
-            let bytes = takeData(&commit)
-            if bytes.isEmpty { return nil }
-            return CommitBundle(
-                commit: bytes,
-                welcome: nil,
-                epoch: try stagedEpoch(handle, groupID)
-            )
+            return try proposalsCommit(handle, groupID, &commit, &welcome)
+        }
+    }
+
+    /// ``commitProposals(groupID:)``, leaving out every queued Add of a
+    /// device in `deviceIDs`: a device the caller knows not to seat. Its
+    /// proposal is not committed and lapses with the epoch; the rest are
+    /// committed as ``commitProposals(groupID:)`` commits them. With
+    /// nothing else queued, the commit is this device's own update alone,
+    /// so the epoch moves.
+    ///
+    /// **Staged, not adopted** — see ``mergePendingCommit(groupID:)``.
+    public func commitProposalsWithout(groupID: Data, deviceIDs: [String]) throws -> CommitBundle? {
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: deviceIDs), as: UTF8.self)
+        return try locked { handle in
+            var commit = PeachyMlsBuffer()
+            var welcome = PeachyMlsBuffer()
+            try withBytes(groupID) { group, groupLength in
+                try json.withCString { deviceIDs in
+                    try check(
+                        peachy_mls_group_commit_proposals_without(
+                            handle, group, groupLength, deviceIDs, &commit, &welcome
+                        )
+                    )
+                }
+            }
+            return try proposalsCommit(handle, groupID, &commit, &welcome)
+        }
+    }
+
+    /// ANSWER A SEAT ASK WITH A RESYNC: the envelope this device
+    /// sends the asking device alone, so it joins `groupID` by itself with no
+    /// admin's device online. Only in a governed group, for a person's new
+    /// device certified by the account key a leaf of that person carries; any
+    /// member's device answers. Check the ask with the join request check on
+    /// the same `keyPackage` first. Throws ``MLSError/Code/policyRefused``
+    /// (`external_join`) for any other device.
+    public func resyncAnswer(groupID: Data, keyPackage: KeyPackage) throws -> Data {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try withBytes(groupID) { group, groupLength in
+                try withBytes(keyPackage.data) { package, packageLength in
+                    try check(
+                        peachy_mls_group_resync_answer(
+                            handle, group, groupLength, package, packageLength, &buffer)
+                    )
+                }
+            }
+            return takeData(&buffer)
+        }
+    }
+
+    /// ``resyncAnswer(groupID:keyPackage:)``, for a seat ask that carries a
+    /// restore proof (``restoreProof(groupID:)`` on the asking device; empty:
+    /// none). A device restored from the PIN, certified under a new account
+    /// key no leaf of its person carries, belongs when the proof verifies
+    /// under the stamp key a leaf of that person carries; its person keeps
+    /// their seat and role.
+    public func resyncAnswerRestored(
+        groupID: Data, keyPackage: KeyPackage, restoreProof: Data
+    ) throws -> Data {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try withBytes(groupID) { group, groupLength in
+                try withBytes(keyPackage.data) { package, packageLength in
+                    try withBytes(restoreProof) { proof, proofLength in
+                        try check(
+                            peachy_mls_group_resync_answer_restored(
+                                handle, group, groupLength, package, packageLength, proof,
+                                proofLength, &buffer)
+                        )
+                    }
+                }
+            }
+            return takeData(&buffer)
+        }
+    }
+
+    /// This device's RESTORE PROOF for `groupID`: its leaf key signed by its
+    /// account's stamp key for the group, 64 bytes. A device restored from
+    /// the PIN sends it with its seat ask in a governed group; its resync
+    /// commit carries it itself. Throws while the device holds no account
+    /// key.
+    public func restoreProof(groupID: Data) throws -> Data {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try withBytes(groupID) { group, groupLength in
+                try check(peachy_mls_group_restore_proof(handle, group, groupLength, &buffer))
+            }
+            return takeData(&buffer)
+        }
+    }
+
+    /// THIS DEVICE SHOULD BE IN `groupID`: write the resync record that
+    /// ``resyncAsksDue(nowMs:)`` schedules seat asks from. `people`: the
+    /// other people the account's own records name for the group; empty for
+    /// the roster this device kept when it forgot the group. False, and
+    /// nothing written, when this device holds a settled copy it can follow,
+    /// nobody is known, or the group is not governed. Idempotent.
+    public func resyncWant(groupID: Data, people: [String]) throws -> Bool {
+        try locked { handle in
+            var wanted = false
+            let list = encodeStringList(people)
+            try withBytes(groupID) { group, groupLength in
+                try withBytes(list) { bytes, bytesLength in
+                    try check(
+                        peachy_mls_group_resync_want(
+                            handle, group, groupLength, bytes, bytesLength, &wanted)
+                    )
+                }
+            }
+            return wanted
+        }
+    }
+
+    /// THE SEAT ASKS DUE NOW: the core's JSON,
+    /// `{"asks":[{"g","confirm","to","t"}],"nextMs"}` (`g` the group id as
+    /// text; `confirm` whether the ask carries `"c":1`; `to` the people to
+    /// address it to; `t` whether `to` goes into the ask's `"t"` key;
+    /// `nextMs` the soonest next due time, or null). After each ask is sent,
+    /// ``resyncAsked(groupID:nowMs:)``.
+    public func resyncAsksDue(nowMs: UInt64) throws -> String {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try check(peachy_mls_resync_asks_due(handle, nowMs, &buffer))
+            return String(decoding: takeData(&buffer), as: UTF8.self)
+        }
+    }
+
+    /// A SEAT ASK FOR `groupID` WENT: call only after the send succeeded. A
+    /// no-op with no record.
+    public func resyncAsked(groupID: Data, nowMs: UInt64) throws {
+        try locked { handle in
+            try withBytes(groupID) { group, groupLength in
+                try check(peachy_mls_group_resync_asked(handle, group, groupLength, nowMs))
+            }
+        }
+    }
+
+    /// A RESYNC ANSWER for `groupID` reached this device: the core's JSON,
+    /// `{"step":"confirmed"|"kept"|"ignored","join","settled"}`. On `join`,
+    /// read the head and call ``resyncJoin(groupID:headEpoch:headVerifier:nowMs:)``.
+    /// Throws for an answer that does not verify: drop it.
+    public func resyncOffer(groupID: Data, answer: Data, nowMs: UInt64) throws -> String {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try withBytes(groupID) { group, groupLength in
+                try withBytes(answer) { bytes, bytesLength in
+                    try check(
+                        peachy_mls_group_resync_offer(
+                            handle, group, groupLength, bytes, bytesLength, nowMs, &buffer)
+                    )
+                }
+            }
+            return String(decoding: takeData(&buffer), as: UTF8.self)
+        }
+    }
+
+    /// JOIN `groupID` BY RESYNC from the answers kept for it, told the head
+    /// (`headEpoch` and its verifier, read fresh). `nil` when no join is
+    /// possible yet; else the core's JSON,
+    /// `{"commit","epoch","sendKey","nextVerifier","stamp","rewind","replaced","settled"}`:
+    /// what `SubmitCommit` takes, `rewind` set when it is an admin's rewind.
+    /// A refused submit is ``resyncRefused(groupID:nowMs:)``.
+    public func resyncJoin(
+        groupID: Data, headEpoch: UInt64, headVerifier: Data, nowMs: UInt64
+    ) throws -> String? {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try withBytes(groupID) { group, groupLength in
+                try withBytes(headVerifier) { verifier, verifierLength in
+                    try check(
+                        peachy_mls_group_resync_join(
+                            handle, group, groupLength, headEpoch, verifier, verifierLength,
+                            nowMs, &buffer)
+                    )
+                }
+            }
+            let json = String(decoding: takeData(&buffer), as: UTF8.self)
+            return json == "null" ? nil : json
+        }
+    }
+
+    /// THE SERVER REFUSED the resync join's commit for `groupID`: the copy
+    /// it built is forgotten and an ask is due on the retry ladder. In place
+    /// of ``forgetGroup(groupID:)`` on this path.
+    public func resyncRefused(groupID: Data, nowMs: UInt64) throws {
+        try locked { handle in
+            try withBytes(groupID) { group, groupLength in
+                try check(peachy_mls_group_resync_refused(handle, group, groupLength, nowMs))
+            }
+        }
+    }
+
+    /// THE CONFIRM FRAME for the device `askerDevice` in `groupID`: its
+    /// wire, or `nil` when this device does not confirm it (no settled copy,
+    /// a bot's device, or no leaf holds that device). Send it as a lane
+    /// frame only to the asker's account.
+    public func resyncConfirm(groupID: Data, askerDevice: String) throws -> String? {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try withBytes(groupID) { group, groupLength in
+                try askerDevice.withCString { device in
+                    try check(
+                        peachy_mls_group_resync_confirm(handle, group, groupLength, device, &buffer)
+                    )
+                }
+            }
+            let frame = takeData(&buffer)
+            return frame.isEmpty ? nil : String(decoding: frame, as: UTF8.self)
+        }
+    }
+
+    /// WHERE THIS DEVICE STANDS on getting back into `groupID`: `"none"`,
+    /// `"asking"`, `"holding"` or `"unconfirmed"`.
+    public func resyncStatus(groupID: Data) throws -> String {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try withBytes(groupID) { group, groupLength in
+                try check(peachy_mls_group_resync_status(handle, group, groupLength, &buffer))
+            }
+            return String(decoding: takeData(&buffer), as: UTF8.self)
+        }
+    }
+
+    /// WHETHER THIS DEVICE'S COPY OF `groupID` MAY DECIDE ANYTHING OUTSIDE
+    /// ITSELF: it holds the group (active or not) and no resync record holds
+    /// it unconfirmed. `false` for a group it holds no state for, a store
+    /// that cannot answer, or any failure. Every writer that derives an
+    /// account-store record, a pin, an order or a key link from a copy gates
+    /// on it (`SettledCopy.holds`); it is not ``resyncStatus(groupID:)``,
+    /// which answers `asking` for a copy removed while unconfirmed.
+    public func settled(groupID: Data) -> Bool {
+        let answer = try? locked { handle -> Bool in
+            var settled = false
+            try withBytes(groupID) { bytes, length in
+                try check(peachy_mls_settled(handle, bytes, length, &settled))
+            }
+            return settled
+        }
+        return answer ?? false
+    }
+
+    /// The bundle a commit of proposals wrote, or `nil` when it was empty.
+    private func proposalsCommit(
+        _ handle: OpaquePointer,
+        _ groupID: Data,
+        _ commit: inout PeachyMlsBuffer,
+        _ welcome: inout PeachyMlsBuffer
+    ) throws -> CommitBundle? {
+        let bytes = takeData(&commit)
+        let welcomeData = takeData(&welcome)
+        if bytes.isEmpty { return nil }
+        return CommitBundle(
+            commit: bytes,
+            welcome: welcomeData.isEmpty ? nil : welcomeData,
+            epoch: try stagedEpoch(handle, groupID)
+        )
+    }
+
+    /// Who the Welcome of the commit staged in `groupID` goes to: each person
+    /// and device it adds, once each, in the order it adds them. Empty when
+    /// nothing is staged or it adds nobody.
+    public func stagedJoiners(groupID: Data) throws -> [Identity] {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try withBytes(groupID) { group, groupLength in
+                try check(peachy_mls_group_staged_joiners(handle, group, groupLength, &buffer))
+            }
+            let raw = takeData(&buffer)
+            guard let joiners = try? JSONSerialization.jsonObject(with: raw) as? [[String: Any]] else {
+                throw MLSError(code: .codec, message: "malformed staged joiners")
+            }
+            return try joiners.map { joiner in
+                guard let actor = joiner["a"] as? String, let device = joiner["d"] as? String else {
+                    throw MLSError(code: .codec, message: "malformed staged joiner")
+                }
+                return Identity(actorId: actor, deviceId: device)
+            }
         }
     }
 
@@ -3181,6 +3813,92 @@ public final class MLSClient: @unchecked Sendable {
         }
     }
 
+    /// Hand this client the app's evaluated remote flags: the `values` object
+    /// of ``evaluateRemoteFlags(registryJSON:config:contextJSON:heldJSON:)``,
+    /// as JSON, after every open and after every refresh. Two-way flags take
+    /// the new value; a capability floor switched on stays on for the life of
+    /// this client. In memory. Separate from ``adoptClientRefusals(_:)``.
+    public func adoptRemoteFlags(_ valuesJSON: String) throws {
+        try locked { handle in
+            try valuesJSON.withCString { text in
+                try check(peachy_mls_client_adopt_remote_flags(handle, text))
+            }
+        }
+    }
+
+    /// Declare the app capabilities this build's app reads, at open and
+    /// before anything else: every key package and leaf this client makes
+    /// from then on lists them beside the core's. Declare a code point only
+    /// if this build reads its form in every path that receives it, the
+    /// notification extension included. Throws, with nothing changed, for a
+    /// code point outside the private range, missing from this build's
+    /// table, of the core layer, or not listed by current builds. Replaces
+    /// what was declared before. In memory.
+    public func declareAppCapabilities(_ codes: [UInt16]) throws {
+        try locked { handle in
+            try codes.withUnsafeBufferPointer { buffer in
+                try check(
+                    peachy_mls_client_declare_app_capabilities(
+                        handle, buffer.baseAddress, UInt(buffer.count)
+                    )
+                )
+            }
+        }
+    }
+
+    /// Every private code point this client's leaves and key packages list,
+    /// ascending: the core's own and the app's declared.
+    public func advertisedCapabilities() throws -> [UInt16] {
+        let json: String = try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try check(peachy_mls_client_advertised_capabilities(handle, &buffer))
+            return takeString(&buffer)
+        }
+        guard let numbers = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [NSNumber] else {
+            throw MLSError(code: .codec, message: "advertised capabilities are not a list of numbers")
+        }
+        return numbers.map(\.uint16Value)
+    }
+
+    /// Whether a sender may write the form `capability` names into the
+    /// group: every leaf of the current tree lists it, this device's own and
+    /// its other devices included, or its floor holds (a `floor` table
+    /// status, or its floor flag adopted through ``adoptRemoteFlags(_:)``). A
+    /// reserved or retired code point answers false; one this build's table
+    /// lacks throws. Ask at seal time: a commit that seats a capable or
+    /// incapable leaf changes the answer.
+    public func groupSupports(groupID: Data, capability: UInt16) throws -> Bool {
+        try locked { handle in
+            var supports = false
+            try withBytes(groupID) { group, groupLength in
+                try check(
+                    peachy_mls_group_supports(handle, group, groupLength, capability, &supports)
+                )
+            }
+            return supports
+        }
+    }
+
+    /// How this device's own leaf in the group differs from what this build
+    /// advertises, as JSON:
+    /// `{"missing":[n],"unknown":[n],"requiredMissing":[n],"renewalDueAt":n|null,"renewalDue":bool}`.
+    /// Code points this build lists that the leaf lacks, private ones the
+    /// leaf lists that this build does not, the subset of `missing` every
+    /// leaf must list, and when (Unix seconds; 0 for at once) the renewal
+    /// that carries today's capabilities is due. No drift for a group this
+    /// device is not active in.
+    public func ownLeafCapabilityDrift(groupID: Data) throws -> String {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try withBytes(groupID) { group, groupLength in
+                try check(
+                    peachy_mls_own_leaf_capability_drift(handle, group, groupLength, &buffer)
+                )
+            }
+            return takeString(&buffer)
+        }
+    }
+
     /// What this client makes of a leaf `(actorId, deviceId, deviceKey)` in
     /// one of its groups. Only ``OwnDeviceStanding/thisDevice`` and
     /// ``OwnDeviceStanding/onChain`` count as the person's own device; a
@@ -3200,6 +3918,379 @@ public final class MLSClient: @unchecked Sendable {
         }
         // A code this build does not know is not the person's.
         return code.flatMap(OwnDeviceStanding.init(rawValue:)) ?? .offChain
+    }
+
+    // MARK: - Key transparency (the key transparency design)
+    //
+    // The core verifies and never fetches: each request door returns the
+    // bytes the app posts to the log's sessionless rpcs, and each apply door
+    // takes that request back beside the log's answer and returns what it
+    // found as JSON. While the mode is off (the default, and what every door
+    // runs as when the build carries no log for its server) the request and
+    // apply doors throw `.unsupported`; ``ktOwnProof()`` answers empty data
+    // and ``ktStatus(actorId:accountKey:deviceId:deviceKey:)`` `not_ready`.
+
+    /// The mode key transparency runs in: ``KtMode/off`` while the build
+    /// carries no log for the server named at ``setKtMode(_:server:)``,
+    /// whatever was asked.
+    public func ktMode() throws -> KtMode {
+        let code: UInt32 = try locked { handle in
+            var mode = KtMode.off.rawValue
+            try check(peachy_mls_kt_mode(handle, &mode))
+            return mode
+        }
+        // A code this build does not know verifies nothing it can name.
+        return KtMode(rawValue: code) ?? .off
+    }
+
+    /// Set the mode from the build, and the log by the server this client
+    /// talks to: `"production"` for the production API, `"development"` for
+    /// any other. Never from anything a server says. In memory: set it after
+    /// every open.
+    public func setKtMode(_ mode: KtMode, server: String) throws {
+        try locked { handle in
+            try server.withCString { text in
+                try check(peachy_mls_kt_set_mode(handle, mode.rawValue, text))
+            }
+        }
+    }
+
+    /// Stop key transparency and forget everything it kept for this account:
+    /// the view of the log, the self-check's state, contacts' verified
+    /// values, this device's own proof, a pending auditor key and any fault's
+    /// evidence, under every log. The mode goes back to ``KtMode/off`` until
+    /// ``setKtMode(_:server:)``; groups and pins don't change. Call it at
+    /// sign-out and when this device was removed. Works in every mode; a
+    /// second call changes nothing.
+    public func ktWipe() throws {
+        try locked { handle in
+            try check(peachy_mls_kt_wipe(handle))
+        }
+    }
+
+    /// The request that refreshes this client's view of the log
+    /// (the key transparency design): the bytes to post. Keep them for
+    /// ``ktApplyHead(request:response:)``.
+    public func ktHeadRequest() throws -> Data {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try check(peachy_mls_kt_head_request(handle, &buffer))
+            return takeData(&buffer)
+        }
+    }
+
+    /// Verify the log's answer to ``ktHeadRequest()``'s `request` and keep
+    /// it. The outcome as JSON (`{"outcome": …}`); a log that answered wrong
+    /// is an outcome, not a throw. Under ``KtMode/require``, a device whose
+    /// every head answer for 7 days ended not ready or waiting for the
+    /// auditor's key answers `not_ready_too_long` (no verified head or ready
+    /// self-check needed), with its finding
+    /// (`{"kind": "not_ready_too_long"}`) once: show that once with
+    /// `log_fault`'s copy (the key transparency design).
+    public func ktApplyHead(request: Data, response: Data) throws -> String {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try withBytes(request) { asked, askedLength in
+                try withBytes(response) { answer, answerLength in
+                    try check(peachy_mls_kt_apply_head(handle, asked, askedLength, answer, answerLength, &buffer))
+                }
+            }
+            return takeString(&buffer)
+        }
+    }
+
+    /// Hold the attested auditor's key (the key transparency design):
+    /// the 32 bytes the app read from the attested host's `/healthz/config`
+    /// after verifying its attestation, and from nowhere else. It is PENDING:
+    /// no head is verified with it until
+    /// ``ktApplyAuditorCheck(request:response:)`` answers `ok`.
+    public func ktAcceptAuditorKey(_ publicKey: Data) throws {
+        try locked { handle in
+            try withBytes(publicKey) { key, keyLength in
+                try check(peachy_mls_kt_accept_auditor_key(handle, key, keyLength))
+            }
+        }
+    }
+
+    /// The request that checks the pending auditor key is logged under the
+    /// `k` label (the key transparency design): the bytes to post to the
+    /// `KtSearch` rpc, empty when no key is pending. Keep them for
+    /// ``ktApplyAuditorCheck(request:response:)``.
+    public func ktAuditorCheckRequest() throws -> Data {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try check(peachy_mls_kt_auditor_check_request(handle, &buffer))
+            return takeData(&buffer)
+        }
+    }
+
+    /// Verify the log's answer to ``ktAuditorCheckRequest()``'s `request`.
+    /// `{"outcome": "ok" | "not_in_log" | "retry" | "log_fault" |
+    /// "not_ready" | "unsupported_config"}`; on `ok`, ask for the head again.
+    public func ktApplyAuditorCheck(request: Data, response: Data) throws -> String {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try withBytes(request) { asked, askedLength in
+                try withBytes(response) { answer, answerLength in
+                    try check(peachy_mls_kt_apply_auditor_check(handle, asked, askedLength, answer, answerLength, &buffer))
+                }
+            }
+            return takeString(&buffer)
+        }
+    }
+
+    /// The next requests of this account's self-check
+    /// (the key transparency design) for the facts in `inputJSON`, as
+    /// JSON. An empty list: nothing to ask.
+    public func ktSelfCheckRequest(inputJSON: String) throws -> String {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try inputJSON.withCString { input in
+                try check(peachy_mls_kt_self_check_request(handle, input, &buffer))
+            }
+            return takeString(&buffer)
+        }
+    }
+
+    /// Verify the log's answers to ``ktSelfCheckRequest(inputJSON:)``'s
+    /// requests (`exchangeJSON`) for the same `inputJSON`: the self-check's
+    /// outcome as JSON (the key transparency design's table).
+    public func ktApplySelfCheck(inputJSON: String, exchangeJSON: String) throws -> String {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try inputJSON.withCString { input in
+                try exchangeJSON.withCString { exchange in
+                    try check(peachy_mls_kt_apply_self_check(handle, input, exchange, &buffer))
+                }
+            }
+            return takeString(&buffer)
+        }
+    }
+
+    /// The request for this device's own transparency proof
+    /// (the key transparency design). Keep it for
+    /// ``ktApplyProof(request:response:)``.
+    public func ktProofRequest() throws -> Data {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try check(peachy_mls_kt_proof_request(handle, &buffer))
+            return takeData(&buffer)
+        }
+    }
+
+    /// Verify the log's answer to ``ktProofRequest()``'s `request` and keep
+    /// it as this device's own proof. The outcome as JSON.
+    public func ktApplyProof(request: Data, response: Data) throws -> String {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try withBytes(request) { asked, askedLength in
+                try withBytes(response) { answer, answerLength in
+                    try check(peachy_mls_kt_apply_proof(handle, asked, askedLength, answer, answerLength, &buffer))
+                }
+            }
+            return takeString(&buffer)
+        }
+    }
+
+    /// This device's own verified transparency proof, for publishing beside
+    /// its key packages and in its frames: empty, and no throw, when it
+    /// holds none.
+    public func ktOwnProof() throws -> Data {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try check(peachy_mls_kt_own_proof(handle, &buffer))
+            return takeData(&buffer)
+        }
+    }
+
+    /// Verify a contact's transparency proof from any channel (beside a key
+    /// package, in a transcript frame, in a Welcome frame) and keep it. What
+    /// it found, as JSON.
+    public func ktReceiveProof(_ proof: Data) throws -> String {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try withBytes(proof) { bytes, length in
+                try check(peachy_mls_kt_receive_proof(handle, bytes, length, &buffer))
+            }
+            return takeString(&buffer)
+        }
+    }
+
+    /// Verify every bundle of a proof set (a transcript frame's `kt` key,
+    /// base64-decoded; the key transparency design) as
+    /// ``ktReceiveProof(_:)`` verifies one. A JSON array of the results in the
+    /// set's order: empty for bytes that are no set this build reads. A set
+    /// never decides whether a message is shown.
+    public func ktReceiveProofSet(_ set: Data) throws -> String {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try withBytes(set) { bytes, length in
+                try check(peachy_mls_kt_receive_proof_set(handle, bytes, length, &buffer))
+            }
+            return takeString(&buffer)
+        }
+    }
+
+    /// A sessionless search for the label `labelJSON` names: an account, a
+    /// handle or a phone lookup. The bytes to post; keep them for
+    /// ``ktApplySearch(request:response:)``. An account label may carry
+    /// `"version": n`, a fixed-version search under the same gate: the
+    /// asked-for check sends one for the version before, when the account
+    /// search answered another key or a closed account
+    /// (the key transparency design).
+    public func ktSearchRequest(labelJSON: String) throws -> Data {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try labelJSON.withCString { label in
+                try check(peachy_mls_kt_search_request(handle, label, &buffer))
+            }
+            return takeData(&buffer)
+        }
+    }
+
+    /// Verify the log's answer to ``ktSearchRequest(labelJSON:)``'s
+    /// `request`. What it found, as JSON.
+    public func ktApplySearch(request: Data, response: Data) throws -> String {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try withBytes(request) { asked, askedLength in
+                try withBytes(response) { answer, answerLength in
+                    try check(peachy_mls_kt_apply_search(handle, asked, askedLength, answer, answerLength, &buffer))
+                }
+            }
+            return takeString(&buffer)
+        }
+    }
+
+    /// What the log is known to say about `deviceId` under `deviceKey`, of
+    /// `actorId` under `accountKey` (the key transparency design), as
+    /// JSON: `{"state": "verified" | "unverified" | "not_in_log" | "not_ready",
+    /// "checkedAtMs"?: n, "asOfMs"?: n, "unpublished"?:
+    /// true}`. `not_ready` while key transparency is off.
+    /// `checkedAtMs` is when this device verified, `asOfMs` the time the proof
+    /// speaks for; a `verified` result reads `unverified` from 7 days after
+    /// its `asOfMs`. `not_in_log` is the proven mismatch only (the account
+    /// closed, or this key replaced after this device verified it;
+    /// the key transparency design). `unpublished` rides on
+    /// `unverified`: the log left this device out of the account's set, or
+    /// its logged certificate does not verify. Throws only for a closed
+    /// client.
+    public func ktStatus(actorId: String, accountKey: Data, deviceId: String, deviceKey: Data) throws -> String {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try actorId.withCString { actor in
+                try deviceId.withCString { device in
+                    try withBytes(accountKey) { account, accountLength in
+                        try withBytes(deviceKey) { key, keyLength in
+                            try check(peachy_mls_kt_status(
+                                handle, actor, account, accountLength, device, key, keyLength, &buffer))
+                        }
+                    }
+                }
+            }
+            return takeString(&buffer)
+        }
+    }
+
+    /// What the app should fetch, and what it should say, as JSON:
+    /// `{"fetch": [actorId], "notices": [{"groupId", "actorId", "deviceId",
+    /// "kind": "unpublished_device"}, {"groupId", "actorId", "accountKey",
+    /// "kind": "unverified_stale"}]}`. `unverified_stale`, under `Require`: a
+    /// leaf unverified for 7 days that has sent a transcript frame since, from
+    /// a healthy view with the in-band floor held (`accountKey` standard
+    /// base64; write "Couldn't verify {name}'s keys" once per conversation,
+    /// person and account key). Both empty while key transparency is off or
+    /// not ready. Sends nothing; keeps the seat rows and their tallies.
+    public func ktPendingChecks() throws -> String {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try check(peachy_mls_kt_pending_checks(handle, &buffer))
+            return takeString(&buffer)
+        }
+    }
+
+    /// Take the door tallies (the key transparency design, "What is
+    /// measured") and zero them in the same write, as JSON: `{"counts":
+    /// [{"name", "props", "n"}]}`, one entry per tally that is not zero, each
+    /// an event name, its fixed words and its count. No actor, group, device,
+    /// key, version or time is in it. `{"counts": []}` while key transparency
+    /// is off. Take it at most once a day, never at a door, and send one
+    /// event per entry.
+    public func ktCountsTake() throws -> String {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try check(peachy_mls_kt_counts_take(handle, &buffer))
+            return takeString(&buffer)
+        }
+    }
+
+    /// The conflicting heads log faults left, newest last, for a support
+    /// export the person starts, as JSON: `[{"atMs", "rpc", "error", "view",
+    /// "response"}]`, the last two base64. `[]` while key transparency is
+    /// off. Nothing is sent anywhere.
+    public func ktEvidence() throws -> String {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try check(peachy_mls_kt_evidence(handle, &buffer))
+            return takeString(&buffer)
+        }
+    }
+
+    /// The `kt` value for the transcript frame about to be sealed into
+    /// `groupID` (the key transparency design), as JSON: `{"kt":
+    /// "<standard base64 of a proof set>"}`, or `{}` to write no `kt` key.
+    /// Write the string unchanged as the frame's `kt`, and once the server has
+    /// taken the send hand the same string to
+    /// ``ktFrameProofsSent(groupID:kt:recipients:)``. Reads only, and never throws for a
+    /// key transparency reason; throws for a group this client does not hold.
+    public func ktFrameProofs(groupID: Data) throws -> String {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try withBytes(groupID) { group, groupLength in
+                try check(peachy_mls_kt_frame_proofs(handle, group, groupLength, &buffer))
+            }
+            return takeString(&buffer)
+        }
+    }
+
+    /// Record that the server took a send into `groupID` whose frame carried
+    /// `kt`: exactly the string inside ``ktFrameProofs(groupID:)``'s `"kt"`.
+    /// Call it once, where the message is marked sent. `recipients`: the
+    /// device ids the send named and the server took (as a send lists its
+    /// recipients), or `nil` for every leaf of the group; what the set
+    /// carried stays owed to the leaves it did not reach, at most four taken
+    /// sends (the key transparency design). A string that does
+    /// not decode, or a group this client does not hold, changes nothing and
+    /// does not throw.
+    public func ktFrameProofsSent(groupID: Data, kt: String, recipients: [String]? = nil) throws {
+        let json = try recipients.map {
+            String(decoding: try JSONSerialization.data(withJSONObject: $0), as: UTF8.self)
+        }
+        try locked { handle in
+            try withBytes(groupID) { group, groupLength in
+                try kt.withCString { value in
+                    try withOptionalCString(json) { to in
+                        try check(
+                            peachy_mls_kt_frame_proofs_sent(handle, group, groupLength, value, to)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether this device writes key transparency proofs into `groupID`, and
+    /// why not, as JSON: `{"writes": bool, "why": "ok" | "off" | "flag" |
+    /// "capability", …}`. For tests and a support export. Throws for a group
+    /// this client does not hold.
+    public func ktInBandState(groupID: Data) throws -> String {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try withBytes(groupID) { group, groupLength in
+                try check(peachy_mls_kt_in_band_state(handle, group, groupLength, &buffer))
+            }
+            return takeString(&buffer)
+        }
     }
 
     /// Sign a request to be seated in `groupID` as this device, now: the
@@ -3424,141 +4515,187 @@ public final class MLSClient: @unchecked Sendable {
         }
     }
 
-    // MARK: The steward: stamps, the hold, vetoes, repair notices
-    //
-    // The steward key, not part of this specification. Bindings only: this build
-    // READS all of it and writes none of it. The stamp check only alerts, and
-    // the hold engages only in a group whose meta names a steward key, which
-    // no build writes.
-
-    /// Hand in the SEALED STAMP the delivery service attached to the commit
-    /// about to go through ``processCommit(groupID:message:)``
-    /// (`MailboxEnvelope.commit_stamp`; docs/delivery.md §The sealed
-    /// stamp). Kept in memory for that one commit; empty hands in nothing.
-    public func noteCommitStamp(groupID: Data, stamp: Data) throws {
+    /// WHO COMMITTED the commit `processCommit` just refused
+    /// (docs/bots.md §Stopping a bot), asked after it threw, as
+    /// ``commitStrands(groupID:message:)`` is. Non-nil exactly when `message`
+    /// is the commit it refused last in the group and that commit opened and
+    /// verified first; nil for anything else, since a commit that did not
+    /// open names nobody (its framing is anyone's to write). A refusal names
+    /// the rule; this names who broke it, so a client stops a bot only for
+    /// the bot's own refused commit.
+    public func refusedCommitter(groupID: Data, message: Data) throws -> RefusedCommitter? {
         try locked { handle in
+            var named = false
+            var leaf: UInt32 = 0
+            var bot = PeachyMlsBuffer()
             try withBytes(groupID) { group, groupLength in
-                try withBytes(stamp) { bytes, length in
+                try withBytes(message) { bytes, length in
                     try check(
-                        peachy_mls_group_note_commit_stamp(handle, group, groupLength, bytes, length)
-                    )
-                }
-            }
-        }
-    }
-
-    /// What the commit door found checking the last commit it merged against
-    /// its sealed stamp, TAKEN, as the core's JSON
-    /// (`{"epoch","stamp","mac","steward"}`, plus `"blame"` when the committer
-    /// is blamed); nil when no commit merged since the last take. A caller
-    /// only alerts on it in this build.
-    public func takeCommitCheck(groupID: Data) throws -> String? {
-        try locked { handle in
-            var buffer = PeachyMlsBuffer()
-            try withBytes(groupID) { bytes, length in
-                try check(peachy_mls_group_take_commit_check(handle, bytes, length, &buffer))
-            }
-            let raw = takeData(&buffer)
-            return raw.isEmpty ? nil : String(decoding: raw, as: UTF8.self)
-        }
-    }
-
-    /// The GROUP HOLD of the group when it holds now, as the core's JSON
-    /// (`{"epoch","since","until","reason"}`); nil for none.
-    public func groupHold(groupID: Data) throws -> String? {
-        try locked { handle in
-            var buffer = PeachyMlsBuffer()
-            try withBytes(groupID) { bytes, length in
-                try check(peachy_mls_group_hold(handle, bytes, length, &buffer))
-            }
-            let raw = takeData(&buffer)
-            return raw.isEmpty ? nil : String(decoding: raw, as: UTF8.self)
-        }
-    }
-
-    /// Hold the group for its steward's repair or veto, for `reason` (1 a
-    /// refused commit, 2 an unopenable or lost one, 3 a false repair notice).
-    /// False, and nothing changes, for a group this device does not count as
-    /// enrolled, and for one whose hold already lapsed or was released at its
-    /// current epoch (at most one hold an epoch: the caller rejoins).
-    public func enterHold(groupID: Data, reason: UInt32) throws -> Bool {
-        try locked { handle in
-            var held = false
-            try withBytes(groupID) { bytes, length in
-                try check(peachy_mls_group_enter_hold(handle, bytes, length, reason, &held))
-            }
-            return held
-        }
-    }
-
-    /// Release the group's hold, if any: it lapses now and stays on record,
-    /// so the group is not held again at this epoch.
-    public func releaseHold(groupID: Data) throws {
-        try locked { handle in
-            try withBytes(groupID) { bytes, length in
-                try check(peachy_mls_group_release_hold(handle, bytes, length))
-            }
-        }
-    }
-
-    /// What a commit entry's VETO FRAME means to this device: 0 nothing, 1 a
-    /// valid veto of the commit at this device's epoch (skip it and take this
-    /// one), 2 a valid veto of a commit this device already merged (rejoin),
-    /// 3 a valid veto too far back for this copy to tell (read the group's
-    /// head now, through the fork check).
-    public func judgeVeto(groupID: Data, entry: Data) throws -> UInt32 {
-        try locked { handle in
-            var verdict: UInt32 = 0
-            try withBytes(groupID) { group, groupLength in
-                try withBytes(entry) { bytes, length in
-                    try check(
-                        peachy_mls_group_judge_veto(handle, group, groupLength, bytes, length, &verdict)
-                    )
-                }
-            }
-            return verdict
-        }
-    }
-
-    /// Judge a REPAIR NOTICE lane frame from `sender` (the MLS sender's
-    /// actor id, as the message door reported it) against the verifier this
-    /// device's copy had at its epoch: 0 consistent, 1 inconsistent (an admin
-    /// repointing the head; holds an enrolled group at most once an epoch), 2
-    /// nothing to judge (including a sender the group does not name as an
-    /// admin).
-    public func checkRepairNotice(groupID: Data, sender: String, wire: Data) throws -> UInt32 {
-        try locked { handle in
-            var verdict: UInt32 = 0
-            try withBytes(groupID) { group, groupLength in
-                try withBytes(Data(sender.utf8)) { from, fromLength in
-                    try withBytes(wire) { bytes, length in
-                        try check(
-                            peachy_mls_group_check_repair_notice(
-                                handle, group, groupLength, from, fromLength, bytes, length, &verdict
-                            )
+                        peachy_mls_group_refused_committer(
+                            handle, group, groupLength, bytes, length, &named, &leaf, &bot
                         )
+                    )
+                }
+            }
+            let botActor = takeString(&bot)
+            guard named else { return nil }
+            return RefusedCommitter(leafIndex: leaf, bot: botActor.isEmpty ? nil : botActor)
+        }
+    }
+
+    // MARK: Commit stamps
+
+    /// Hand this device its ACCOUNT KEY (32 or 64 bytes), whose store key (the
+    /// first 32) its stamp keys derive from: after every open, and whenever
+    /// the account key it holds changes (an approval, a PIN restore). Held in
+    /// memory only. Throws ``MLSError/Code/invalidArgument`` for a key that is
+    /// neither 32 nor 64 bytes, or whose identity is not the one this
+    /// device's credential is certified under.
+    public func setAccountKey(_ accountKey: Data) throws {
+        try locked { handle in
+            try withBytes(accountKey) { bytes, length in
+                try check(peachy_mls_client_set_account_key(handle, bytes, length))
+            }
+        }
+    }
+
+    /// WHETHER THIS DEVICE COMMITS in `groupID`: the
+    /// group's state names no stamp key, or names this device's account's.
+    /// Otherwise it proposes, and leaves join asks to a device that commits.
+    public func commitsHere(groupID: Data) throws -> Bool {
+        try locked { handle in
+            var commits = false
+            try withBytes(groupID) { group, groupLength in
+                try check(peachy_mls_group_commits_here(handle, group, groupLength, &commits))
+            }
+            return commits
+        }
+    }
+
+    /// THIS DEVICE'S GOVERNANCE FACTS for `groupID`: the JSON
+    /// `{"commitsHere","keyOnLeaf","committers"}`, which the caller spreads
+    /// into the roots door's `governanceStep` request.
+    public func governanceFacts(groupID: Data) throws -> String {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try withBytes(groupID) { group, groupLength in
+                try check(peachy_mls_group_governance_facts(handle, group, groupLength, &buffer))
+            }
+            return takeString(&buffer)
+        }
+    }
+
+    /// THE FACTS A RE-FOUNDING IS HONORED BY, for `newGroupID`,
+    /// which names `oldGroupID` as `prev`: the JSON `{"founder",
+    /// "founderBot","founderKeys","oldFounderKeys","oldHeld","seatedBy",
+    /// "foundedBy"}`, which the caller spreads into the roots door's
+    /// `honorRefounding` request, or a pins `held` successor. `foundedBy` is
+    /// who made the founding commit, as this device can prove it, or null: the
+    /// only name a re-founded group's closing line takes.
+    public func refoundingFacts(oldGroupID: Data, newGroupID: Data) throws -> String {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try withBytes(oldGroupID) { old, oldLength in
+                try withBytes(newGroupID) { new, newLength in
+                    try check(
+                        peachy_mls_group_refounding_facts(
+                            handle, old, oldLength, new, newLength, &buffer))
+                }
+            }
+            return takeString(&buffer)
+        }
+    }
+
+    /// A GUEST COMMUNITY'S ORDER OR LINK, signed by this device's account
+    /// (docs/sealed-messages.md §Guest orders): `requestJSON` is
+    /// `{"call":"order","guestGroup","body","links"?}` (answers the
+    /// `guest-order` wire), `{"call":"link","guestGroup","from","to"?}`
+    /// (answers `{f, s}`), `{"call":"signer","guestGroup"}` (answers `ok`,
+    /// `not-admin`, `not-settled` or `not-held`: whether `order` would
+    /// sign) or `{"call":"signers","wires":[wire]}` (answers
+    /// `{"signerKeys":{actor:[ik]},"search":[label]}`: the signers this
+    /// device proves from its own account key, its pins or, for a signer
+    /// it holds no pin or retired key for, the key transparency log, to
+    /// pass unchanged to `guestHost`, and a `KtSearch` label per unproven
+    /// pair the log could prove, none while key transparency is off,
+    /// passed to `guestHost` as `signerSearch`: only the `search` that
+    /// `take` or `judge` answers is ever sent). Every
+    /// order carries `ac`, its signer certificate from the held account
+    /// key. `order` and `link` throw when the guest group's stamp keys (or
+    /// `from`) don't name this account's key.
+    public func guestSign(_ requestJSON: String) throws -> String {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try requestJSON.withCString { request in
+                try check(peachy_mls_guest_sign(handle, request, &buffer))
+            }
+            return takeString(&buffer)
+        }
+    }
+
+    /// THE STAMP FOR A GROUP LINK CHANGE in `groupID`: 64 bytes,
+    /// this device's account's stamp over the `SetGroupLink` fields at the
+    /// group's current epoch, or empty when the group's state names no stamp
+    /// key. Throws ``MLSError/Code/policyRefused`` (`commit_needs_admin`)
+    /// when it names some and not this account's.
+    public func linkStamp(
+        groupID: Data, joinKeyHash: Data, closed: Bool, preview: Data, readerKeyHash: Data
+    ) throws -> Data {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try withBytes(groupID) { group, groupLength in
+                try withBytes(joinKeyHash) { join, joinLength in
+                    try withBytes(preview) { shown, shownLength in
+                        try withBytes(readerKeyHash) { reader, readerLength in
+                            try check(
+                                peachy_mls_group_link_stamp(
+                                    handle, group, groupLength, join, joinLength, closed,
+                                    shown, shownLength, reader, readerLength, &buffer)
+                            )
+                        }
                     }
                 }
             }
-            return verdict
+            return takeData(&buffer)
         }
     }
 
-    /// Open FetchCommitAt's `sealed_commit` with this epoch's send key: the
-    /// commit envelope as it was placed (FetchCommitAt, not part of this specification).
-    public func openFetchedCommit(groupID: Data, sealed: Data) throws -> Data {
+    /// THIS PERSON'S STAMP KEY ENTRY for `groupID` (docs/delivery.md
+    /// §Commit stamps), as the core's JSON `{"a","k"}`: this device's person
+    /// and their account's public stamp key for that group (base64url), the
+    /// key this device's leaves carry there. Derived, never stored: every
+    /// device of the account answers the same entry. Throws before ``setAccountKey(_:)``.
+    public func stampKeyEntry(groupID: Data) throws -> String {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try withBytes(groupID) { bytes, length in
+                try check(peachy_mls_group_stamp_key_entry(handle, bytes, length, &buffer))
+            }
+            return String(decoding: takeData(&buffer), as: UTF8.self)
+        }
+    }
+
+    /// THE STAMP for the commit staged in `groupID`, as it is submitted
+    /// (`submitted`: the bytes `SubmitCommit` carries, a carried commit's
+    /// whole entry included), as the core's JSON `{"stamp","set","own"}`: `stamp`
+    /// the stamp (base64url), or null when the handle takes none; `set` the
+    /// handle's new stamp set when the commit changes it, else null; `own`
+    /// true for an unstamped own-scope commit. Throws
+    /// ``MLSError/Code/policyRefused`` (`commit_needs_admin`) when this
+    /// device's stamp key is not in the set that signs, and
+    /// ``MLSError/Code/invalidArgument`` when nothing is staged.
+    public func commitStamp(groupID: Data, submitted: Data) throws -> String {
         try locked { handle in
             var buffer = PeachyMlsBuffer()
             try withBytes(groupID) { group, groupLength in
-                try withBytes(sealed) { bytes, length in
+                try withBytes(submitted) { entry, entryLength in
                     try check(
-                        peachy_mls_group_open_fetched_commit(
-                            handle, group, groupLength, bytes, length, &buffer
-                        )
+                        peachy_mls_group_commit_stamp(
+                            handle, group, groupLength, entry, entryLength, &buffer)
                     )
                 }
             }
-            return takeData(&buffer)
+            return String(decoding: takeData(&buffer), as: UTF8.self)
         }
     }
 
@@ -3844,6 +4981,25 @@ public final class MLSClient: @unchecked Sendable {
             receivedAt: receivedAt)
     }
 
+    /// THE COMMIT DOOR FOR A SECOND PROCESS, one kind of commit only
+    /// (`peachy_mls_group_process_peer_rotation`): a member's plain rotation,
+    /// an update path and no proposal, from a COMMIT entry. Answers the
+    /// commit, merged, when it was one; nil when it was anything more, or the
+    /// group holds a staged commit, and then nothing moved and nothing
+    /// opening it spent is kept. Any other refusal throws, rolled back the
+    /// same way: the process that owns the store meets the commit untouched.
+    public func processPeerRotation(
+        groupID: Data, mailboxKind: UInt32, envelopeKind: UInt8, inner: Data
+    ) throws -> Incoming? {
+        var taken = false
+        let incoming = try withUnsafeMutablePointer(to: &taken) { out in
+            try process(
+                groupID: groupID, message: inner, door: 0, mailbox: (mailboxKind, envelopeKind),
+                receivedAt: 0, rotationTaken: out)
+        }
+        return taken ? incoming : nil
+    }
+
     /// Which path an opened mailbox entry takes
     /// (`peachy_mls_envelope_door`), from the kind the delivery service put
     /// on the entry and the kind sealed inside it. A commit only from a
@@ -3871,13 +5027,28 @@ public final class MLSClient: @unchecked Sendable {
 
     private func process(
         groupID: Data, message: Data, door: UInt32, keptAs envelopeID: String? = nil,
-        mailbox: (kind: UInt32, envelopeKind: UInt8)? = nil, receivedAt: Int64
+        mailbox: (kind: UInt32, envelopeKind: UInt8)? = nil, receivedAt: Int64,
+        rotationTaken: UnsafeMutablePointer<Bool>? = nil
     ) throws -> Incoming {
         try locked { handle in
             var incoming = PeachyMlsIncoming()
             try withBytes(groupID) { group, groupLength in
                 try withBytes(message) { bytes, length in
-                    if let mailbox {
+                    if let rotationTaken, let mailbox {
+                        try check(
+                            peachy_mls_group_process_peer_rotation(
+                                handle,
+                                group,
+                                groupLength,
+                                mailbox.kind,
+                                mailbox.envelopeKind,
+                                bytes,
+                                length,
+                                rotationTaken,
+                                &incoming
+                            )
+                        )
+                    } else if let mailbox {
                         try check(
                             peachy_mls_group_process_mailbox_entry(
                                 handle,

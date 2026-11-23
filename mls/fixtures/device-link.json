@@ -853,7 +853,48 @@
       "why": "31 bytes is not an account key.",
       "call": "accountIdentity",
       "accountSecretHex": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
-      "expectError": "an account_key must be exactly 32 bytes"
+      "expectError": "an account_key must be 32 or 64 bytes"
+    },
+    {
+      "id": "accountIdentity/two-key-form",
+      "kind": "device_link",
+      "why": "The two-key form, Ada's store key a1..a1 then an identity root b1..b1: the identity derives from the root alone (the same HKDF over the root), so it is not accountIdentity/adas-account's, and a holder of the store key alone (all the PIN vault keeps) does not derive it.",
+      "call": "accountIdentity",
+      "accountSecretHex": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+      "expect": {
+        "accountKeyHex": "c502b5ac3ece993136cd3ea0f879e48984574df79d405480d4d12da08e9db7a1"
+      }
+    },
+    {
+      "id": "accountIdentity/a-65-byte-account-key",
+      "kind": "device_link",
+      "why": "65 bytes is neither form.",
+      "call": "accountIdentity",
+      "accountSecretHex": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+      "expectError": "an account_key must be 32 or 64 bytes"
+    },
+    {
+      "id": "signAccountDevice/two-key-form",
+      "kind": "device_link",
+      "why": "The two-key form vouching for the same laptop: signed by the root's identity key, so it verifies under accountIdentity/two-key-form and not under Ada's one-key identity.",
+      "call": "signAccountDevice",
+      "accountSecretHex": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+      "signingKeyHex": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+      "expect": {
+        "signatureHex": "82fe714d70a5f5c11dd9a9feab015673fb458980856376941227928231dcf1da3bd881f8e22452c20035a62d435e6b0a3e5518d5b31561b460e243b19ec3aa05"
+      }
+    },
+    {
+      "id": "verifyAccountDevice/two-key-form",
+      "kind": "device_link",
+      "why": "The signature above, checked against the root's identity key.",
+      "call": "verifyAccountDevice",
+      "accountKeyHex": "c502b5ac3ece993136cd3ea0f879e48984574df79d405480d4d12da08e9db7a1",
+      "signingKeyHex": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+      "signatureHex": "82fe714d70a5f5c11dd9a9feab015673fb458980856376941227928231dcf1da3bd881f8e22452c20035a62d435e6b0a3e5518d5b31561b460e243b19ec3aa05",
+      "expect": {
+        "valid": true
+      }
     },
     {
       "id": "signAccountDevice/the-laptop",

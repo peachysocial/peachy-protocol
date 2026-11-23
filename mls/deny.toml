@@ -53,6 +53,11 @@ exceptions = [
     { allow = ["MPL-2.0"], crate = "hpke-rs-crypto" },
     { allow = ["MPL-2.0"], crate = "hpke-rs-rust-crypto" },
     { allow = ["MPL-2.0"], crate = "cbindgen" },
+    # Mozilla's root certificate list as Rust data, for the reference auditor's
+    # HTTPS client (keytrans-auditor/). CDLA-Permissive-2.0 is a permissive
+    # license for data; no crate that ships in an app reaches it (the bans
+    # below).
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" },
 ]
 
 [licenses.private]
@@ -64,6 +69,16 @@ multiple-versions = "warn"
 wildcards = "deny"
 # The members depend on each other by path and are never published.
 allow-wildcard-paths = true
+# The reference auditor's HTTPS stack, and only it: no crate that ships in an
+# app (the core, its bindings, the key transparency library) may reach a
+# network client, a TLS implementation or a root store. Each is allowed only
+# under the crate that needs it.
+deny = [
+    { crate = "ureq", wrappers = ["peachy-kt-auditor"], reason = "the auditor's HTTPS client only" },
+    { crate = "rustls", wrappers = ["ureq"], reason = "TLS for the auditor's client only" },
+    { crate = "webpki-roots", wrappers = ["ureq"], reason = "the auditor's root store only" },
+    { crate = "ring", wrappers = ["rustls", "rustls-webpki"], reason = "the auditor's TLS provider only" },
+]
 
 [sources]
 # crates.io only: no git dependencies, no other registry.

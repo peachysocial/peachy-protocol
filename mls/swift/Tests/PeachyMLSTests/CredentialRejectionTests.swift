@@ -36,9 +36,17 @@ final class CredentialRejectionTests: XCTestCase {
             XCTAssertEqual(decoded.rawValue, UInt32(code))
             reached.insert(UInt32(code))
         }
-        // The fixture reaches every code the core has (its own tests prove
-        // that); the enum must have exactly those and no stale extras.
-        XCTAssertEqual(Set(CredentialRejection.allCases.map(\.rawValue)), reached)
-        XCTAssertEqual(CredentialRejection.allCases.count, 12)
+        // The fixture reaches every `pdc1` code the core has (its own tests
+        // prove that); the enum must have exactly those, the two key
+        // transparency codes `mls/fixtures/keytrans.json` reaches instead,
+        // and no stale extras.
+        XCTAssertEqual(Set(CredentialRejection.allCases.map(\.rawValue)), reached.union([14, 15]))
+        XCTAssertEqual(CredentialRejection.allCases.count, 14)
+    }
+
+    func testTheKeyTransparencyCodesDecodeToTheirOwnCases() {
+        XCTAssertEqual(CredentialRejection(rawValue: 14), .notInLog)
+        XCTAssertEqual(CredentialRejection(rawValue: 15), .logFault)
+        XCTAssertNil(CredentialRejection(rawValue: 16))
     }
 }

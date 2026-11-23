@@ -1,0 +1,146 @@
+{
+  "version": 1,
+  "about": [
+    "A listed group's inbox (mls/core/src/listing_inbox.rs; docs/sealed-messages.md,",
+    "A listed group's inbox). From the listing's join key k (jk or lst.k) and the",
+    "group's reader key lr, each 22 unpadded base64url characters as the state carries them:",
+    "listing id = HMAC-SHA256(k, 'peachy listing id v1'), first 16 bytes, version-4 and variant",
+    "bits set, as a lowercase UUID; handle = SHA-256('peachy handle v1' || listing id);",
+    "approval key = HMAC-SHA256(k, 'peachy listing approval v1'), first 16 bytes;",
+    "send key = HMAC-SHA256(lr, 'peachy listing head v1'), all 32 bytes; verifier = SHA-256(send key);",
+    "each hash is SHA-256 of the key's 16 bytes. Every byte value is unpadded base64url.",
+    "Without readerKey (an asker's call) the answer has no sendKey, verifier or readerKeyHash.",
+    "Every case carries exactly one of expect and expectError (a substring of the refusal).",
+    "Replayed by mls/core/tests/listing_inbox_fixture.rs and mls/wasm/tests/node/listing-inbox.test.mjs;",
+    "Swift and Kotlin reach the same door across C."
+  ],
+  "cases": [
+    {
+      "id": "member/ordinary",
+      "why": "A member holds k and lr: the handle, both inbox keys and their hashes, and the head's send key, verifier and lr's hash.",
+      "joinKey": "AAECAwQFBgcICQoLDA0ODw",
+      "readerKey": "EBESExQVFhcYGRobHB0eHw",
+      "expect": {
+        "listingId": "e65eb28b-e9ab-4a01-96e3-cd051cff7523",
+        "handle": "CxPnIdEeJmLfN07XqTpbfj__pVHO7m_asNpwcIoRDtA",
+        "joinKeyHash": "vkXLJgW_Nr695oSEGijw_UPGmFCj3OX-26aZKO46iZE",
+        "approvalKey": "YRh-lf0wQtRJW1QtC0t6PA",
+        "approvalKeyHash": "kr-FPLtVqhJITsgKL711vwAIdqDApSF2yxiibDQPLNc",
+        "sendKey": "VV9gSgg-thscQzHML1qPeXcZ8U8X4_i4qvZBgpPP8Bg",
+        "verifier": "8j5ZSr0fW0PmG0ZpU6HJe79-lSJxpRKj5zvk0P3eZ_I",
+        "readerKeyHash": "_C4scwcr-ivaA_-TB0ct69PMgQUCioqeI141uo0uN_Q"
+      }
+    },
+    {
+      "id": "asker/ordinary",
+      "why": "An asker holds only k (the directory entry's): the same handle and inbox keys as the member's, and nothing that opens or reads the head.",
+      "joinKey": "AAECAwQFBgcICQoLDA0ODw",
+      "expect": {
+        "listingId": "e65eb28b-e9ab-4a01-96e3-cd051cff7523",
+        "handle": "CxPnIdEeJmLfN07XqTpbfj__pVHO7m_asNpwcIoRDtA",
+        "joinKeyHash": "vkXLJgW_Nr695oSEGijw_UPGmFCj3OX-26aZKO46iZE",
+        "approvalKey": "YRh-lf0wQtRJW1QtC0t6PA",
+        "approvalKeyHash": "kr-FPLtVqhJITsgKL711vwAIdqDApSF2yxiibDQPLNc"
+      }
+    },
+    {
+      "id": "asker/empty-reader",
+      "why": "An empty reader key is an asker's call, for a door with no optional string.",
+      "joinKey": "AAECAwQFBgcICQoLDA0ODw",
+      "readerKey": "",
+      "expect": {
+        "listingId": "e65eb28b-e9ab-4a01-96e3-cd051cff7523",
+        "handle": "CxPnIdEeJmLfN07XqTpbfj__pVHO7m_asNpwcIoRDtA",
+        "joinKeyHash": "vkXLJgW_Nr695oSEGijw_UPGmFCj3OX-26aZKO46iZE",
+        "approvalKey": "YRh-lf0wQtRJW1QtC0t6PA",
+        "approvalKeyHash": "kr-FPLtVqhJITsgKL711vwAIdqDApSF2yxiibDQPLNc"
+      }
+    },
+    {
+      "id": "reset/new-lr-only",
+      "why": "A new lr under the same k moves the send key and the reader hash, never the handle. Reset never does this alone: a fresh k comes with it.",
+      "joinKey": "AAECAwQFBgcICQoLDA0ODw",
+      "readerKey": "ICEiIyQlJicoKSorLC0uLw",
+      "expect": {
+        "listingId": "e65eb28b-e9ab-4a01-96e3-cd051cff7523",
+        "handle": "CxPnIdEeJmLfN07XqTpbfj__pVHO7m_asNpwcIoRDtA",
+        "joinKeyHash": "vkXLJgW_Nr695oSEGijw_UPGmFCj3OX-26aZKO46iZE",
+        "approvalKey": "YRh-lf0wQtRJW1QtC0t6PA",
+        "approvalKeyHash": "kr-FPLtVqhJITsgKL711vwAIdqDApSF2yxiibDQPLNc",
+        "sendKey": "UuyTtbFxcAviKEN5dmGldv-wcJCvJ7BlVdujAUOLjUs",
+        "verifier": "jbrPHry2pNUOnBW24EWoQN9dRyPdC_se_aBhAYTWBzo",
+        "readerKeyHash": "Ntsa3IB6xQ5Mhb2GoXS0qiYBVOTxcqNllpiUXXsW0IQ"
+      }
+    },
+    {
+      "id": "reset/new-k-and-lr",
+      "why": "Reset link: a fresh k and lr, so a new listing id, a new handle and a new send key. Whoever holds the old keys addresses only the abandoned inbox.",
+      "joinKey": "MDEyMzQ1Njc4OTo7PD0-Pw",
+      "readerKey": "ICEiIyQlJicoKSorLC0uLw",
+      "expect": {
+        "listingId": "c186130b-2e86-49b3-b60a-3c894d4ab7c8",
+        "handle": "fZWAJoL_CmromvIDeR77Qsjx7UKeOgESJi8aVKVvhc8",
+        "joinKeyHash": "gWuefCXVWcV2Z1Wzu7NmVK1FHggP-pNpSnk9bu1B9Ao",
+        "approvalKey": "zGi6wIP_zQ_ny-hFq3omWA",
+        "approvalKeyHash": "FsDsNlhRIuOzPjBu5yTWStOD9S5zgqlEz67UrUYdvQc",
+        "sendKey": "UuyTtbFxcAviKEN5dmGldv-wcJCvJ7BlVdujAUOLjUs",
+        "verifier": "jbrPHry2pNUOnBW24EWoQN9dRyPdC_se_aBhAYTWBzo",
+        "readerKeyHash": "Ntsa3IB6xQ5Mhb2GoXS0qiYBVOTxcqNllpiUXXsW0IQ"
+      }
+    },
+    {
+      "id": "edge/zero-and-ones",
+      "why": "All-zero k and all-ones lr derive like any other keys.",
+      "joinKey": "AAAAAAAAAAAAAAAAAAAAAA",
+      "readerKey": "_____________________w",
+      "expect": {
+        "listingId": "61f8b2e3-9826-45eb-b494-d8d94e667d9d",
+        "handle": "E-qv6AWaeROdbDa-NbU29zQCgA3ljWDUtXmYAFW2wHA",
+        "joinKeyHash": "N0cI__dxndWXnsh11WzSKG9tPPfsMXo7JWMqqyjsN7s",
+        "approvalKey": "fVMr-5R0vS7hBa-_4TjmQA",
+        "approvalKeyHash": "NF4kp2YcYiMRX_Qo5kjQzR7UhwsIqgbfqsLsi6QPeNY",
+        "sendKey": "Z0B7JKfY4qK1Q_LL6g7az1HnwrA3NyuGe_5Xqitp5Vc",
+        "verifier": "aC0CjiKbgtvTIeRXU1hTRj_-JGJE1XtzTuJXACetw2w",
+        "readerKeyHash": "WsallF8WUAkRIZEpmEuos4egbyT-ODzk6BpzKUBlRhs"
+      }
+    },
+    {
+      "id": "refused/short-k",
+      "why": "A join key that is not 22 characters is refused, never repaired.",
+      "joinKey": "AAECAwQFBgcICQoLDA0OD",
+      "expectError": "join key"
+    },
+    {
+      "id": "refused/padded-k",
+      "why": "Padding is not part of the text.",
+      "joinKey": "AAECAwQFBgcICQoLDA0OD=",
+      "expectError": "join key"
+    },
+    {
+      "id": "refused/standard-alphabet",
+      "why": "The standard alphabet's + and / are not base64url.",
+      "joinKey": "AAECAwQFBgcICQoLDA0OD+",
+      "expectError": "join key"
+    },
+    {
+      "id": "refused/non-canonical-k",
+      "why": "A last character whose spare bits are not zero decodes to the same bytes as another text: refused, so two devices never derive two inboxes from one key.",
+      "joinKey": "AAECAwQFBgcICQoLDA0ODx",
+      "expectError": "join key"
+    },
+    {
+      "id": "refused/short-lr",
+      "why": "A reader key that is not 22 characters is refused.",
+      "joinKey": "AAECAwQFBgcICQoLDA0ODw",
+      "readerKey": "EBESExQVFhcYGRobHB0eH",
+      "expectError": "reader key"
+    },
+    {
+      "id": "refused/lr-is-k",
+      "why": "The reader key equal to the join key would hand every asker the inbox: refused, as the server refuses the two hashes equal.",
+      "joinKey": "AAECAwQFBgcICQoLDA0ODw",
+      "readerKey": "AAECAwQFBgcICQoLDA0ODw",
+      "expectError": "reader key is not the join key"
+    }
+  ]
+}

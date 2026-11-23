@@ -99,7 +99,7 @@ test('the package exports the surface the doc names', () => {
   assert.equal(typeof MlsClient, 'function');
   assert.equal(typeof generateSigningKeySeed, 'function');
   assert.equal(typeof signingKeyPublicKey, 'function');
-  assert.equal(version(), '0.2.0');
+  assert.equal(version(), '0.3.0');
   for (const method of [
     'generateKeyPackage',
     'generateKeyPackageWithRef',

@@ -2,7 +2,7 @@
 # Account store
 
 **Status:** describes the protocol as implemented by the `peachy-protocol`
-0.2.0 release. **Revision:** 1, 2026-11-19. **Editor:** Peachy Social, Inc.
+0.3.0 release. **Revision:** 2, 2026-11-22. **Editor:** Peachy Social, Inc.
 
 The account store holds a person's settings and lists (blocks, mutes, hidden
 and archived chats, accepted message requests, privacy switches), sealed so
@@ -20,25 +20,52 @@ shown here.
 
 ## The model
 
-- Every account has one **account key**: 32 random bytes, minted by its first
-  device and held by its approved devices and, for a person who sets a PIN,
-  by the PIN vault, sealed under a key derived from the PIN
-  ([UnlockRegistration](identity.md#unlockregistration)). The server never
-  holds it, except for Peachy's own store-review accounts
+- Every account has one **account key**, minted by its first device and held
+  by its approved devices: a **store key**, which seals the store, and an
+  **identity root**, from which the account identity key derives
+  ([The held account key](#the-held-account-key)). For a person who sets a
+  PIN, the PIN vault holds the store key, sealed under a key derived from
+  the PIN ([UnlockRegistration](identity.md#unlockregistration)). The server
+  never sees either key short of guessing the PIN, except for Peachy's own
+  store-review accounts
   ([Security considerations](identity.md#security-considerations)).
-  The account identity key derives from it
-  ([Device identity](identity.md#the-account-identity-key)).
 - The store is a set of **records**. Each record has a 16-byte random id and
   a sealed value.
 - One **manifest** lists every live record id. It is sealed under the
   reserved id of 16 zero bytes.
 - The store has one **version**, a counter the server increments on every
   write. Version 0 means there is no store.
-- Each record holds one **subject**: one contact, one chat, or the account
-  itself.
+- Each record holds one **subject**: a contact, a chat, a bot, or the account.
 
 A client without the account key MUST NOT write the store. See
 [A device without the key](#a-device-without-the-key).
+
+## The held account key
+
+A device holds the account key in one of two forms:
+
+| Form | Bytes | Store key | Identity root |
+|---|---|---|---|
+| Two-key | 64 | bytes 0..32 | bytes 32..64 |
+| One-key | 32 | the key | the same key |
+
+A first device, and a device that starts the account over, mints the
+two-key form: 64 bytes from a CSPRNG. A reader MUST accept both forms and
+MUST refuse a key of any other length.
+
+The store key derives record keys, self-note keys, stamp keys and the
+registration lock's token ([Key derivation domains](#key-derivation-domains));
+the identity root derives only the account identity key
+([The account identity key](identity.md#the-account-identity-key)). A box
+carries the held key whole
+([Fetching and opening the account key](identity.md#fetching-and-opening-the-account-key)).
+A device that restores from the PIN keeps the vault's store key and mints a
+new identity root, so the store survives and the account identity key
+changes ([Losing every device](#losing-every-device)).
+
+`account_store_key` and `account_identity_root` in `mls/core` split a held
+key; `mls/fixtures/account-store.json` and `mls/fixtures/device-link.json`
+pin both forms.
 
 ## Encryption
 
@@ -48,7 +75,7 @@ Implemented by `mls/core/src/account_store.rs` (`store_seal`, `store_open`,
 ### Record key
 
 ```
-k(id) = HKDF-SHA256(ikm = account_key (32), salt = empty,
+k(id) = HKDF-SHA256(ikm = store_key (32), salt = empty,
                     info = "peachy store v1" || 0x00 || id (16), L = 32)
 ```
 
@@ -82,26 +109,25 @@ exactly one `0x80`. Anything else MUST be refused. Every sealed value is
 
 ### Self-notes
 
-`SendSelfNote` carries notes between an account's own devices, sealed under
-the account key in a key domain of their own, so a note is never taken as a
-record or the reverse. Each note is signed by the device that sent it
+`SendSelfNote` carries notes between an account's own devices, signed and
+sealed under the store key in a key domain of their own
 ([Self-notes](sealed-messages.md#self-notes)). Per-conversation read
 positions travel this way, not as store records.
 
 ### Key derivation domains
 
-Every key derived from one input keying material shares one HKDF
-pseudorandom key (the salt is always empty), so only the `info` string keeps
-two derived keys apart:
+The salt is always empty, so only the `info` string keeps two keys derived
+from one input apart:
 
 | Input keying material | `info` | Derives |
 |---|---|---|
-| account key | `"peachy account identity v1"`, nothing after | the account identity key's seed ([The account identity key](identity.md#the-account-identity-key)) |
-| account key | `"peachy store v1" ‖ 0x00 ‖ id (16)` | a record's key ([Record key](#record-key)) |
-| account key | `"peachy store v1" ‖ 0x00 ‖ id`, id = SHA-256(`"peachy-signed-out-handover-v1"` ‖ 0x00 ‖ device id (ASCII))[0..16] | the key of the `signed_out_box` sealed, as a record value under that id, to that device ([RevokeDevice](identity.md#revokedevice)) |
-| account key | `"peachy self note v1" ‖ 0x00 ‖ id (16)` | the retired unsigned note's key: never sealed or opened, and kept so no new domain reuses it |
-| account key | `"peachy self note v2" ‖ 0x00 ‖ id (16)` | a signed note's key ([Self-notes](sealed-messages.md#self-notes)) |
-| account key | `"peachy registration lock v1"`, nothing after | the registration lock's token ([UnlockRegistration](identity.md#unlockregistration); the server keeps a salted hash) |
+| identity root | `"peachy account identity v1"`, nothing after | the account identity key's seed ([The account identity key](identity.md#the-account-identity-key)) |
+| store key | `"peachy store v1" ‖ 0x00 ‖ id (16)` | a record's key ([Record key](#record-key)) |
+| store key | `"peachy store v1" ‖ 0x00 ‖ id`, id = SHA-256(`"peachy-signed-out-handover-v1"` ‖ 0x00 ‖ device id (ASCII))[0..16] | the key of the `signed_out_box` sealed, as a record value under that id, to that device ([RevokeDevice](identity.md#revokedevice)) |
+| store key | `"peachy self note v1" ‖ 0x00 ‖ id (16)` | the retired unsigned note's key: never sealed or opened, and kept so no new domain reuses it |
+| store key | `"peachy self note v2" ‖ 0x00 ‖ id (16)` | a signed note's key ([Self-notes](sealed-messages.md#self-notes)) |
+| store key | `"peachy stamp key v2" ‖ 0x00 ‖ group id` | an admin's stamp key's seed for a group ([Commit stamps](delivery.md#commit-stamps)); `"peachy stamp key v1"`, from a device's signing seed, is retired |
+| store key | `"peachy registration lock v1"`, nothing after | the registration lock's token ([UnlockRegistration](identity.md#unlockregistration); the server keeps a salted hash) |
 | the box's two agreements | `"peachy account key v1" ‖ 0x00 ‖ A ‖ B ‖ device id (ASCII)` | a version-1 box's key, for a server-run device (test servers; the store-review login) ([Fetching and opening the account key](identity.md#fetching-and-opening-the-account-key)) |
 | the box's two agreements and the link secret | `"peachy account key v2" ‖ 0x00 ‖ A ‖ B ‖ device id (ASCII)` | the reserved version-2 box's key: never sealed or opened, and kept so no new domain reuses it |
 | the box's two agreements and the link key's HPKE export | `"peachy account key v3" ‖ 0x00 ‖ A ‖ B ‖ SHA-256(L) ‖ device id (ASCII)` | a version-3 box's key and its HPKE `info` (same section) |
@@ -129,26 +155,23 @@ Both plaintexts are UTF-8 JSON with no whitespace.
 | `ids` | array of strings | Every live record id, as 32 lowercase hex characters. Writers sort them ascending. |
 
 A reader MUST refuse a manifest whose `version` differs from the version
-`ReadStore` returned. This stops a server from replaying an older manifest
-under a newer version.
+`ReadStore` returned.
 
 A reader MUST also keep a **floor**: the highest version it has read or written
-under an account key, stored with its cached store. It MUST refuse a
+under a store key, stored with its cached store. It MUST refuse a
 `ReadStore` answer whose version is below the floor, version 0 included: it
 keeps the store it holds, writes nothing, and does not start an empty store.
 A device that has never read the store has no floor.
 A reader MUST refuse a manifest whose `ids` are not all
 32 lowercase hex characters.
 
-The floor is kept **per account key**, and a reader MUST NOT forget one:
-not when it drops the key, not when the person starts over, not on a
-sign-out, and not when the install starts over as a new device. A device that
-takes a key again (from disk, or from a new approval's box) takes back that
-key's floor. Only a key the device never held starts at 0. The reference
-clients file each floor under the first 16 bytes of
-`SHA-256("peachy store floor v1" || 0x00 || account_key)`, in hex. Otherwise
-a server could have the same key approved again and serve an old store from a
-floor of 0.
+The floor is kept **per store key**, and a reader MUST NOT forget one: not
+when it drops the key, not when the person starts over, not on a sign-out,
+and not when the install starts over as a new device. A device that takes
+a store key again (from disk, a box or the PIN vault) takes back its floor,
+whatever identity root comes with it. The reference clients file each
+floor under the first 16 bytes of
+`SHA-256("peachy store floor v1" || 0x00 || store_key)`, in hex.
 
 ### A complete answer
 
@@ -174,9 +197,7 @@ So a reader MUST treat a read as all or nothing:
    writes nothing.
 5. A returned record that the manifest does not list is ignored.
 
-An honest server returns every record whenever the version moved, so the
-second ask happens only in a race with another device's write. The cases are
-published as `mls/fixtures/formats/store-read.json`.
+The cases are published as `mls/fixtures/formats/store-read.json`.
 
 ### A record
 
@@ -186,8 +207,8 @@ published as `mls/fixtures/formats/store-read.json`.
 
 | Key | Type | Meaning |
 |---|---|---|
-| `kind` | string | `contact`, `chat` or `account`. Other kinds exist; see [Record values](#record-values). |
-| `key` | string | The subject: an actor id for `contact`, a group id for `chat`, `""` for `account`. |
+| `kind` | string | `contact`, `chat`, `bot` ([Bots](bots.md#the-persons-bot-settings)) or `account`. Other kinds exist; see [Records a client cannot decode](#records-a-client-cannot-decode). |
+| `key` | string | The subject: an actor id for `contact` and `bot`, a group id for `chat`, `""` for `account`. |
 | `at` | number | Unix milliseconds of the write. The merge's clock. |
 | `value` | object | The kind's fields. |
 
@@ -252,13 +273,8 @@ device re-reads.
 | Records in the store | At most 10,000 | `resource_exhausted` |
 | Total stored bytes | At most 16 MiB | `resource_exhausted` |
 
-`WriteStore` always needs a manifest. Because records are padded, a record
-value is at most 7,965 bytes and its plaintext at most 7,935 bytes. A manifest
-listing 10,000 ids is about 350,000 bytes of plaintext and seals to under the
-524,288-byte limit.
-
-What the server stores, and sees of each call, is in
-[Security considerations](#security-considerations).
+`WriteStore` always needs a manifest. Padded, a record value is at most
+7,965 bytes and its plaintext at most 7,935 bytes.
 
 ## Writing
 
@@ -333,9 +349,9 @@ it.
 
 ## A device without the key
 
-A device that writes a store it cannot read would replace a person's block
-list with an empty one. So a device MUST NOT call `WriteStore` unless it holds
-an account key that opens the current manifest.
+A device MUST NOT call `WriteStore` unless it holds an account key that opens
+the current manifest: a device that writes a store it cannot read would
+replace a person's block list with an empty one.
 
 On launch, after approval, and on every `STATE_DOMAIN_ACCOUNT_STORE` event, a
 client runs this lifecycle. Every key is certified before the store is called
@@ -369,7 +385,8 @@ server registers without, is not.
    another device holds the key. Wait for an approval. A device without the
    key MUST NOT call `ReadStore` to find out: it cannot certify, so the store
    is not served to it.
-4. **This device is the first.** Mint a key with a CSPRNG, keep it, certify
+4. **This device is the first.** Mint a key in the two-key form
+   ([The held account key](#the-held-account-key)), keep it, certify
    the device with it, and only then write `{"version":1,"ids":[]}` with
    `expected_version = 0` and `reset = true`. If the certificate is refused
    for another identity, or the write answers `conflict`, another device
@@ -381,7 +398,9 @@ server registers without, is not.
 
 The server's answers MUST NOT make a device drop a key it holds. A
 `RegisterDevice` that pins an account identity key other than the one the
-held key derives is logged, and the device asks to be let in again. A
+held key derives is logged, and the device asks to be let in again. A device
+that restored from the PIN keeps its new identity root until its restore is
+answered ([Who may certify](identity.md#who-may-certify), PIN restore). A
 `became_sole_device` sent to a device that holds a key is ignored
 ([Device identity](identity.md#registerdevice)). Only the person's own
 `ClaimSoleDevice` drops the key, and the old key's floor stays filed.
@@ -392,16 +411,17 @@ such as a block, SHOULD be refused while waiting rather than queued.
 
 ## Carrying the key to a new device
 
-The approving device seals the account key to the new device's MLS key and
-sends it as `account_key_box` in `ApproveDevice`. The new device fetches it
+The approving device seals the account key it holds, in either form, to the
+new device's MLS key and sends it as `account_key_box` in `ApproveDevice`. The new device fetches it
 with `FetchAccountKey` and opens a box only from an approver the person
 picked on it or, under the server-approval switch, from any approver the
 server lists. The box format and the checks are in
 [Fetching and opening the account key](identity.md#fetching-and-opening-the-account-key).
 
-After `ClaimSoleDevice` the server deletes the store and every box, and every
-record is lost. The claiming device mints a fresh key and writes a fresh
-store.
+After `ClaimSoleDevice` the server deletes the store and every box. The
+claiming device forgets any key it held, mints a fresh one in the two-key
+form, and writes a fresh store. Every record is lost, and the account identity
+key changes.
 
 ## Record values
 
@@ -418,7 +438,7 @@ Keyed by the other person's actor id.
 | `blocked` | `true` | You block this person. |
 | `acrossPeachy` | `false` | The block stays on your devices, and the server isn't told. Missing means the block is also across Peachy: the server was told, and keeps it ([The floor](metadata.md#the-floor)). |
 | `accepted` | `true` | You let them in: you accepted or answered their message request, or you started a conversation with them. Without it, a conversation they start is a message request. |
-| `accessKey` | string | Their access key, learned from the `ak` of a sealed message they wrote or of a hello they sent ([Hellos](sealed-messages.md#hellos)), only when it differs from the one held and never while `blocked`. A record holding nothing else may be deleted to make room ([A write](#a-write)). A client SHOULD also keep each key it learns in device-local storage that is never synced and never pruned for room, present the store's key while the store holds one and its local copy otherwise, and fill only its local gaps from the store's records (never from a `blocked` one), so a deleted record never costs the sessionless door. |
+| `accessKey` | string | Their access key, learned from the `ak` of a sealed message they wrote or of a hello they sent ([Hellos](sealed-messages.md#hellos)), only when it differs from the one held and never while `blocked`. A record holding nothing else may be deleted to make room ([A write](#a-write)). A client SHOULD also keep each key it learns in device-local storage that is never synced or pruned, present the store's key while the store holds one and its local copy otherwise, and fill only its local gaps from the store's records (never from a `blocked` one). |
 | `profileKey` | string | Their profile key, learned from the `pk` of a sealed message they wrote, by the rules `accessKey` follows ([Sharing the key](profiles.md#sharing-the-key)). With `accessKey` alone it is still a cache. |
 | `contactName` | string | Their name in your phone contacts. |
 | `nameChoice` | `"contact"` or `"peachy"` | `"contact"` shows them under `contactName`. Missing or `"peachy"` shows their own Peachy name. |
@@ -440,6 +460,8 @@ Keyed by the conversation's group id.
 | `pinnedAt` | number | Pinned since this moment. |
 | `markedUnread` | `true` | Marked as unread. Opening the chat or Mark as read removes it. |
 | `archivedAt` | number | Archived since this moment. |
+| `successor` | string | The group id this group was founded again under, that this account follows ([A commit the policy refuses](delivery.md#a-commit-the-policy-refuses)). Written only on the old group's record. |
+| `rejoin` | array of strings | A governed group's people to ask for a seat from a device that holds nothing of it: actor ids, the group's admins first, at most 16, never your own. |
 
 Rules that every client applies when it reads these:
 
@@ -460,6 +482,22 @@ Rules that every client applies when it reads these:
   is muted at that moment (`"always"`, or a timed mute still ahead) while
   `account.keepMutedArchived` is on. A `pinnedAt` newer than `archivedAt`
   wins over the archive.
+- **Getting back in.** Every device of the person that holds a settled copy
+  of a governed group keeps its record's `rejoin` current (`rejoinRecord`),
+  writing only when someone it names is no longer seated or it could name
+  more; once the group is no longer governed, it removes the field. A device
+  that holds the store key but not the group sends a seat ask for each group
+  it does not hold, left or followed into a successor excepted, to the
+  devices of the people `rejoin` names (`rejoinAsks`, `ListPeopleDevices`;
+  [A device back in by itself](delivery.md#a-device-back-in-by-itself)).
+- **Following a successor.** The device that honors a group's successor
+  writes `successor` on the old group's record (the lower id wins where one
+  is there) and moves to the new group's record, unless already set there,
+  `mute`, `mutedUntil`, `muteAllMentions`, `pinnedAt`, `markedUnread`,
+  `archivedAt`, `hiddenAt`, `hiddenReason`, and the out-of-scope `preset`,
+  `description`, `large` and `callsWhileMuted`; `clearedAt` and `leftAt`
+  stay. Every other device of the account, one linked or restored later
+  included, follows the old group into the successor, and no other.
 
 ### `account`
 
@@ -476,26 +514,34 @@ Key `""`.
 | `notificationContent` | `"name"` or `"none"` | What a shown notification reveals. Missing means the name and the message. |
 | `defaultTimer` | integer | Seconds, 1 to 2,419,200. The disappearing-message timer every chat this person founds starts with. Missing means off. |
 | `notify` | object | Which kinds of notification are on. Keys include `dms`, `mentions`, `groups` and `calls`; other keys belong to features out of scope. `false` turns a kind off; a missing key, or any other value, is on. The field being present means the person has chosen. |
+| `botRequests` | `"verified"` or `"none"` | Whose bot message requests land ([Bots](bots.md#the-persons-bot-settings)). Missing means any bot's; anything else is `"none"`. |
 | `keepMutedArchived` | `true` | A muted archived chat stays archived when a message arrives. Missing means off. |
-| `deviceNames` | object | From a device row id to that device's name, at most 120 characters each: the name a device gives itself, and the only one, since the server keeps no device name. Each device writes only its own entry, under both of its row ids (the plain row and its MLS twin), and drops entries for rows no longer on the account's device list. A device with no entry is shown by its platform; a value that is not a string is ignored. |
+| `deviceNames` | object | From a device row id to the name that device gives itself, at most 120 characters (the server keeps no device name). Each device writes only its own entry, under both of its row ids (the plain row and its MLS twin), and drops entries for rows no longer on the account's device list. A value that is not a string is ignored. |
 | `signedOutKeys` | array of strings | The device keys a PIN restore signed out, lowercase hex of 32 bytes each, at most 64, oldest first; none is removed to make room. A device approves none of them ([RevokeDevice](identity.md#revokedevice)). |
 
 A device that has never held a key that opened the store MUST read
 `readReceipts` and `typingIndicators` as on. A device whose read is refused
 keeps reading them from the records it holds.
 
+### `bot`
+
+Key: the bot's actor id. Its fields are in [Bots](bots.md#the-persons-bot-settings).
+
 ### Names reserved for features out of scope
 
-Kinds and fields this document does not list belong to features out of scope,
-and every unlisted name is reserved. A client MUST NOT invent
-kinds or fields of its own, MUST NOT write a reserved one, and MUST keep every
-field it does not know when it patches a record.
+Kinds and fields neither this document nor
+[Bots](bots.md#the-persons-bot-settings) lists are reserved. A client MUST NOT
+invent kinds or fields of its own, MUST NOT write a reserved one, and MUST keep
+every field it does not know when it patches a record.
 
 ## Losing every device
 
 A person who loses every device keeps the store only through a PIN backup
 still in the PIN vault, restored with the PIN
-([Who may certify](identity.md#who-may-certify), PIN restore). Otherwise
+([Who may certify](identity.md#who-may-certify), PIN restore): the device
+keeps the store key under a new identity root, every other device of the
+account is signed out, and every peer sees the person's security code change
+([Security code changed](identity.md#security-code-changed)). Otherwise
 they lose the account key, and with it the store: `ClaimSoleDevice`
 ([Device identity](identity.md#claimsoledevice)) wipes the store and every
 key box, and the claiming device starts a fresh store under a fresh key.
@@ -514,8 +560,8 @@ key box, and the claiming device starts a fresh store under a fresh key.
   ([The key stores](identity.md#the-key-stores)).
 - **Recovery rests on the PIN.** Without a PIN backup there is none
   ([Losing every device](#losing-every-device)). With one, the PIN vault,
-  which Peachy runs, holds the account key sealed under a key derived from
-  the PIN.
+  which Peachy runs, holds the store key sealed under a key derived from the
+  PIN; a restore starts a new identity key, which every peer sees.
 - **The store-review accounts are the server's.** A device the server runs
   holds their key, so the server reads their store
   ([Security considerations](identity.md#security-considerations)).

@@ -1677,7 +1677,7 @@
       "id": "open-live-remove-refused",
       "kind": "call",
       "call": "openLive",
-      "why": "Remove is an admin's act and needs a signed sender.",
+      "why": "Remove must name who sent it (an admin, or a person removing a bot), so it needs a signed sender.",
       "liveKeyHex": "c133a6239aff1ba30231ca78fb592914a9fc60f312052f6e5e2f8addda5a937d",
       "innerHex": "0200000000000000000000000031f8644466c2950fc3662ba7282a697695128e3d24d1f3b4071aedae2a4acdc46f3dffb0216c8716f0f7781721f9c6a2a4679f245b64fb343d5ad6b2574a81fdfeaeebfb21dc49ba36a2031dcd6237923303f4411666848b74488bca0675c27751279bb372cbfc629cba0c2d0bc3c2c32343009673005eb8086687ebc6294c9642c09c5692858b7ce4776ff98b514881",
       "expectError": "must come on the MLS lane"

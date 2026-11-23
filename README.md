@@ -14,6 +14,9 @@ devices each message goes to and, at each change to a group, every device in
 it. Until every device has collected a change (at most 30 days), the rows it
 stored for that change tie the conversation to the devices still waiting for
 it and to their accounts ([Metadata](docs/metadata.md#the-verifier-log)).
+It also keeps who is in a conversation a bot is in, and who is in a
+community's or organization's own group, with their roles
+([Metadata](docs/metadata.md#what-the-server-never-holds)).
 
 The apps are not here, so nothing in this repository proves that an installed
 app is built from this code, and the web client is sent by the server each
@@ -24,60 +27,66 @@ time it opens, so a web user trusts the server for content too
 
 The index is [docs/README.md](docs/README.md).
 
-### [Device identity](docs/identity.md) (Revision 1, 2026-11-19)
+### [Device identity](docs/identity.md) (Revision 2, 2026-11-22)
 
 This document describes how a Peachy device is identified: signing in, the
-device key, the server-signed `pdc1` credential an MLS leaf carries, the
-account identity key, letting a new device in, and the security code two
-people compare.
+device key, the server-signed credential an MLS leaf carries (`pdc1`, or a
+bot's `pdc3`), the account identity key, letting a new device in, and the
+security code two people compare.
 
-### [Delivery](docs/delivery.md) (Revision 1, 2026-11-19)
+### [Delivery](docs/delivery.md) (Revision 2, 2026-11-22)
 
 This document describes how a client moves sealed bytes through the Peachy
 server: conversation handles, the wrapped envelope, per-device mailboxes,
 commits and Welcomes, the KeyPackage directory, sealed media, and which
 builds the server serves.
 
-### [Sealed messages](docs/sealed-messages.md) (Revision 1, 2026-11-19)
+### [Sealed messages](docs/sealed-messages.md) (Revision 2, 2026-11-22)
 
 This document describes what a Peachy device puts inside an MLS group: the
 envelope, message frames, control frames, typing, the group's own state, and
 seating and removing devices.
 
-### [Message formats](docs/formats.md) (Revision 1, 2026-11-19)
+### [Message formats](docs/formats.md) (Revision 2, 2026-11-22)
 
 This document describes the golden tables that pin message frames,
 reactions, receipts, edits, deletes, the group's state and the security code
 on real bytes.
 
-### [Account store](docs/account-store.md) (Revision 1, 2026-11-19)
+### [Account store](docs/account-store.md) (Revision 2, 2026-11-22)
 
 This document describes how a person's settings and lists are sealed under
 an account key the server never holds (Peachy's own store-review accounts
 excepted), and kept the same on all their devices.
 
-### [Profiles](docs/profiles.md) (Revision 1, 2026-11-19)
+### [Profiles](docs/profiles.md) (Revision 2, 2026-11-22)
 
 This document describes how a person's name and photos are sealed under a
 profile key and handed to the people they talk to, and what the server keeps
 in plaintext.
 
-### [Calls](docs/calls.md) (Revision 1, 2026-11-19)
+### [Calls](docs/calls.md) (Revision 2, 2026-11-22)
 
 This document describes how a call's media keys come from the conversation's
 MLS epoch, how call signals are encoded and sealed, and the ringing every
 client runs.
 
-### [MLS core](docs/mls-core.md) (Revision 1, 2026-11-19)
+### [MLS core](docs/mls-core.md) (Revision 2, 2026-11-22)
 
 This document describes the MLS profile every Peachy client speaks
 (ciphersuite 0x004F, extensions, group policy, key packages) and the `mls/`
 workspace that implements it.
 
-### [Metadata](docs/metadata.md) (Revision 1, 2026-11-19)
+### [Metadata](docs/metadata.md) (Revision 2, 2026-11-22)
 
 This document describes what the Peachy server holds about private
 conversations, for how long, and what it never holds.
+
+### [Bots](docs/bots.md) (Revision 1, 2026-11-22)
+
+This document describes bots: the bot credential, the chat's bot keys, how
+members address a bot leaf, the read notice, throttling, and the rules the
+core judges.
 
 What changed on the wire, and what a client of your own must do about it, is
 in the [changelog](docs/CHANGELOG.md).
@@ -96,7 +105,9 @@ and a ProVerif model of the call keys. Building and testing it is
 | `mls/cabi` | Its C ABI, with a committed header (`mls/cabi/include/peachy_mls.h`). |
 | `mls/wasm` | The JavaScript/WebAssembly binding. |
 | `mls/swift` | The Swift package over the C ABI. |
-| `mls/keytrans` | Key transparency (draft-ietf-keytrans-protocol-05): the wire format, the log tree and Peachy's labels and values. No client or server uses it. |
+| `mls/keytrans` | Key transparency (draft-ietf-keytrans-protocol-05): the wire format, the log tree and Peachy's labels and values. The core links it and verifies through it. |
+| `mls/keytrans-node` | The key transparency log's side of that library, its prover and auditor, built for Node. No client links it. |
+| `mls/keytrans-auditor` | `peachy-kt-auditor`, the reference outside auditor of the key transparency log: it replays every entry through that library's auditor, keeps its state on disk, and publishes and submits the heads it signs. No client links it. |
 | `mls/fixtures` | Golden tables: credentials, policy, rosters and envelopes, device linking, the account store, seat asks, the padded Welcome frame, call keys, signals and ringing, and more. The core and its bindings replay the tables for the core's own rules. |
 | `mls/fixtures/formats` | Golden tables for the formats clients write above the MLS core: message frames, reactions, receipts, edits and deletes, the group's own state, the security code. See [docs/formats.md](docs/formats.md). |
 | `mls/fuzz`, `mls/formal` | Fuzz targets and a ProVerif model of the call keys. |
@@ -123,11 +134,14 @@ under [SECURITY.md](SECURITY.md).
 
 - Peachy's server, its apps (iOS, macOS, Android, web) and its other services.
   They are not open source.
-- Features outside private messaging: the Feed, events, communities, group
-  links and join inboxes, the call signaling rpcs (not the call-token doors),
-  the media server and push, stories, contact discovery, the PIN and
-  registration lock unlock, and anything for operators. Their rpcs are not
-  in the proto subset.
+- Features outside private messaging: the Feed, events, stories, group
+  links and join inboxes beyond a community's, the call signaling rpcs (not
+  the call-token doors), the media server and push, contact discovery, the
+  PIN and registration lock unlock, making and testing bots and minting
+  their connect codes, organizations, and anything for operators. Their rpcs
+  are not in the proto subset, nor are communities' (links, join inboxes,
+  the group-handle claim, rosters); a community's sealed formats are
+  specified ([Sealed messages](docs/sealed-messages.md#admin-orders)).
 - The Android binding of the MLS core.
 - Golden tables for link previews and history hand-off requests; the prose is
   the reference ([docs/formats.md](docs/formats.md#what-is-not-here)).

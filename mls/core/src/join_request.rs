@@ -425,6 +425,7 @@ mod tests {
             expires_at: NOW + 3600,
             issued_at: NOW - 3600,
             account_key: Some([7u8; 32]),
+            bot: None,
         }
     }
 

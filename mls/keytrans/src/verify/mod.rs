@@ -51,7 +51,10 @@ mod session;
 pub mod state;
 pub mod walk;
 
-pub use config::{AuditorKey, AuditorSlot, Deployment, Recency};
+pub use config::{
+    quorum_allowed, rotation_message, valid_slot_id, verify_rotation, AuditorKey, AuditorSlot,
+    Deployment, PinnedKey, Recency, MAX_SLOT_ID_LEN,
+};
 pub use credential::CredentialResult;
 pub use error::{FailureKind, VerifyError, VerifyResult};
 pub use owner::{OwnerMonitorResult, UpdateResult};
@@ -59,7 +62,7 @@ pub use recorder::{LogSource, OwnerPolicy, ProofRecorder};
 pub use search::SearchResult;
 pub use state::{
     AcceptedAuditor, ClientState, ContactMonitor, DistinguishedEntry, Insertion, KnownVersion,
-    OwnerState, PendingCredential, SlotHead, VersionTable, View,
+    OwnerState, PendingCredential, SlotHead, VersionTable, View, ViewSlot, CLIENT_STATE_FORMAT,
 };
 pub use walk::{base_ladder, FixedEnd, Oracle, UpdateClaims, Walk};
 
@@ -83,5 +86,29 @@ impl Verifier {
     /// The deployment it verifies for.
     pub fn deployment(&self) -> &Deployment {
         &self.deployment
+    }
+
+    /// Opens a kept [`ClientState`] at either format
+    /// ([`ClientState::open`]) under this verifier's deployment.
+    pub fn open_state(&self, bytes: &[u8]) -> VerifyResult<ClientState> {
+        ClientState::open(bytes, &self.deployment)
+    }
+
+    /// The keys an `updated` head carries a log signature under that no
+    /// slot carries or `state` accepted. After a head is accepted with the
+    /// live slot not fresh, a non-empty answer is the client's cue to read
+    /// the live auditor's key before its next refresh
+    /// (the key transparency design). Empty for a `same` head.
+    pub fn unknown_auditor_keys(
+        &self,
+        state: &ClientState,
+        head: &crate::wire::FullTreeHead,
+    ) -> Vec<[u8; 32]> {
+        match head {
+            crate::wire::FullTreeHead::Updated { tree_head, .. } => {
+                head::unknown_keys(&self.deployment, state, tree_head)
+            }
+            crate::wire::FullTreeHead::Same => Vec::new(),
+        }
     }
 }

@@ -10,9 +10,9 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Peachy Social, Inc."
 
 # Files whose syntax carries no comment (JSON fixtures, lockfiles, pinned
-# verdicts). Source files carry their own SPDX line.
+# verdicts, hex fixtures). Source files carry their own SPDX line.
 [[annotations]]
-path = ["mls/**.json", "mls/**.lock", "mls/**.txt"]
+path = ["mls/**.json", "mls/**.lock", "mls/**.txt", "mls/**.hex"]
 precedence = "aggregate"
 SPDX-License-Identifier = "MIT"
 

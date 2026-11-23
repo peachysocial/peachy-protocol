@@ -69,6 +69,7 @@ final class RecoveryTests: XCTestCase {
                 nowMs: 4_000),
             .inStep)
         XCTAssertEqual(MLSClient.RecoveryStep.settleFirst.rawValue, UInt32(PEACHY_MLS_RECOVERY_SETTLE_FIRST))
+        XCTAssertEqual(MLSClient.RecoveryStep.hold.rawValue, UInt32(PEACHY_MLS_RECOVERY_HOLD))
         XCTAssertEqual(MLSClient.HeadReadKind.lost.rawValue, UInt32(PEACHY_MLS_HEAD_READ_LOST))
         XCTAssertEqual(MLSError.Code(PEACHY_MLS_ERR_STALE_COPY), .staleCopy)
     }

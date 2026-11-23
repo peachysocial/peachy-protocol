@@ -41,8 +41,7 @@ cargo +nightly fuzz run --fuzz-dir mls/fuzz envelope_open -- -max_total_time=60
 | `typing_open` | Typing frames, JSON sealed under a real group's typing key, and frames its member signs, through `open_typing_wire`, `parse_typing` and `Client::open_typing` |
 | `epoch_envelope` | Version 3 envelopes under a chosen secret, and payloads sealed under an epoch secret, then changed |
 | `device_seal_open` | Device seals, and seals between real device keys with the seal, the envelope or the recipient changed |
-| `commit_entry` | Commit entries split as the commit door splits them, and entries built from carried proposals under a signed veto |
-| `steward_frames` | Stamps and head-log copies, sealed ones changed, repair notices, and the steward key and admins a group meta names |
+| `commit_entry` | Commit entries split as the commit door splits them, and entries built from carried proposals |
 | `welcome_gap_block` | Welcome gap blocks, sealed gaps changed, and plaintexts no sealer writes, sealed as a sealer seals |
 | `account_signatures` | Device certificates and revocations, and ones an account key signs, then changed |
 | `account_store_signed` | Signed self-notes, transfer-key boxes and post-quantum account-key boxes, and ones sealed from the fuzzer's bytes, then changed |
@@ -50,16 +49,17 @@ cargo +nightly fuzz run --fuzz-dir mls/fuzz envelope_open -- -max_total_time=60
 | `server_key_list` | Server key lists through `from_published_json`, both pin modes, the pin report and the narrowed list, against both carried sets |
 | `own_devices` | A sibling's key package, row and approval, arbitrary or real with bits changed, through the seat check, the row check and the standing; the device list, a restore's answer and a revocation request as JSON |
 
-Every function in `mls/core` that parses or opens bytes a peer or the server chose is one of these targets' doors, or reaches those bytes only through one:
+These core doors reach peer or server bytes only through one of the targets above:
 
-- `Client::check_repair_notice` through `RepairNotice::parse`, and `Client::open_fetched_commit` through `open_log_copy` (`steward_frames`);
 - `Client::verify_join_request`, `Client::verify_admitted_join_request` and `Client::first_sight_of_join_request` through the proof reader `check_join_request` uses (`join_request_check`);
 - the live lane's `split_live_signature` and `Client::open_call_signal_json` through `call_envelope_open`, and `Client::open_typing_json` through `Client::open_typing` (`typing_open`);
-- every `Client::process_message_*` variant through the path `process_message` takes, `Client::follow_leave` through `process_commit` (`mls_message_process`), and `Client::commit_strands` and `Client::judge_veto` through `split_carried` (`commit_entry`) and the message reader `process_message` uses;
+- every `Client::process_message_*` variant through the path `process_message` takes, `Client::follow_leave` through `process_commit` (`mls_message_process`), and `Client::commit_strands` through `split_carried` (`commit_entry`) and the message reader `process_message` uses;
 - `Client::hold_envelope` and `Client::hold_envelope_sealed` through the envelope and device-seal openers (`envelope_open`, `epoch_envelope`, `device_seal_open`);
 - `Client::join_from_welcome_at_head` and its variants through the Welcome frame reader and `join_from_welcome` (`welcome_frame`, `welcome_join`);
 - `Client::update_credential` through `validate_token` (`credential_parse`), and `Client::stale_leaf_removable` through `verify_device_revocation` (`account_signatures`);
 - `Client::replace_member`, `Client::reseat_person`, `Client::founding_refusals` and `Client::seat_founding` through the key-package reader `add_member` and `key_package_identity` use (`key_package_check`).
+
+Some core parsers of peer and server bytes have no target yet, among them the resync answer, some proof and log answers, the remote config, a community's orders and asks, and the guest order.
 
 A function that only compares such bytes with what the device holds has no target: a head's epoch and verifier (`Client::confirm_head`, `Client::head_rolled_back`, `Client::settle_saved_commit`) and a leaf's expected key (`Client::remove_member`); tests pin those (`mls/core/tests/head_history.rs`, `head_lapse.rs` and `head_rollback.rs`). Nor does JSON a client writes for its own core (`Client::call_media_json`, `Client::adopt_own_device_trust`, the fixture doors).
 

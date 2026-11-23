@@ -185,12 +185,12 @@ fn the_control_a_plaintext_handshake_would_have_carried_the_topic() {
 
 #[test]
 fn the_longest_name_and_topic_fit_the_cap() {
-    // 100 four-byte scalars of name, 1,000 bytes of topic and a photo
-    // pointer, with the JSON around them, fit MAX_GROUP_META_BYTES — the
-    // arithmetic the 16,384-byte cap rests on (the topic is capped in BYTES
-    // for exactly this).
+    // 100 four-byte scalars of name, 4,000 bytes of topic (1,000 four-byte
+    // scalars, the long topic's cap) and a photo pointer, with the JSON
+    // around them, fit MAX_GROUP_META_BYTES — the arithmetic the 16,384-byte
+    // cap rests on.
     let name = "\u{1F351}".repeat(100);
-    let topic = "\u{1F351}".repeat(250);
+    let topic = "\u{1F351}".repeat(1000);
     let value = format!(
         "{{\"v\":1,\"n\":\"{name}\",\"t\":\"{topic}\",\"a\":{}}}",
         worst_photo()
@@ -216,38 +216,55 @@ fn worst_photo() -> serde_json::Value {
     })
 }
 
-#[test]
-fn a_policy_groups_state_at_every_cap_at_once_fits_the_cap() {
-    // What MAX_GROUP_META_BYTES says it holds at its worst, written as a
-    // client's codec writes it (serde_json escapes as every client's does):
-    // the longest name; a topic at both of its caps with as many characters
-    // as possible that JSON escapes; the photo; MAX_ADMINS admins and
-    // MAX_BANNED bans, all distinct; every policy key; the group link; the
-    // timer at its longest; Advanced Chat Privacy; and an event chat's tag.
+/// A policy group's state with every key but the topic at its longest,
+/// written as a client's codec writes it (serde_json escapes as every
+/// client's does), and `topic` as given: the longest name; the photo;
+/// MAX_ADMINS admins and MAX_BANNED bans, all distinct; `stk`, the stamp key
+/// of every admin, which the core writes itself on every change in a governed
+/// group (MAX_STAMP_KEYS of them); `own`; every policy key; the group link;
+/// the timer at its longest; Advanced Chat Privacy; and an event chat's tag.
+/// `glk` is left out: the core drops its links while the state is over its
+/// cap (`with_state_link`), so it never makes a change fail.
+fn worst_state(topic: &str) -> String {
     let uuid = |i: usize| format!("{i:08x}-0000-4000-8000-000000000000");
     let name = "\u{1F351}".repeat(100);
-    // x quotes and y four-byte scalars: x + y <= 500 scalars, x + 4y <= 1000
-    // bytes; escaped, 2x + 4y is largest at y = 166.
-    let topic = format!("{}{}", "\u{1F351}".repeat(166), "\"".repeat(334));
-    assert!(topic.chars().count() <= 500 && topic.len() <= 1000);
     let admins: Vec<String> = (0..peachy_mls_core::policy::MAX_ADMINS).map(uuid).collect();
     let banned: Vec<String> = (0..peachy_mls_core::policy::MAX_BANNED)
         .map(|i| uuid(1_000 + i))
         .collect();
-    let value = serde_json::json!({
+    let stamp_keys: Vec<serde_json::Value> = (0..peachy_mls_core::stamps::MAX_STAMP_KEYS)
+        .map(|i| serde_json::json!({"a": uuid(i), "k": "A".repeat(43)}))
+        .collect();
+    serde_json::json!({
         "v": 1,
         "n": name,
         "t": topic,
         "a": worst_photo(),
         "acp": true,
         "adm": admins,
+        "stk": stamp_keys,
+        "own": uuid(0),
         "pol": {"add": "adm", "meta": "adm", "acp": "adm", "rm": "any"},
         "lk": {"k": "AAECAwQFBgcICQoLDA0ODw", "r": "EBESExQVFhcYGRobHB0eHw", "a": "adm"},
         "ban": banned,
         "dis": 2_419_200,
         "ev": {"i": uuid(9_999), "k": "ICEiIyQlJicoKSorLC0uLw"},
     })
-    .to_string();
+    .to_string()
+}
+
+#[test]
+fn a_policy_groups_state_at_every_cap_at_once_fits_the_cap_with_a_shipping_topic() {
+    // What MAX_GROUP_META_BYTES holds at its worst for every topic a writer
+    // may set while `communities.long_topics` is off. x quotes and y
+    // four-byte scalars: x + y <= 500 scalars, x + 4y <= 1000 bytes; escaped,
+    // 2x + 4y is largest at x = 334, y = 166 (1,332 bytes).
+    let topic = format!("{}{}", "\"".repeat(334), "\u{1F351}".repeat(166));
+    assert!(
+        topic.chars().count() <= peachy_mls_core::orders::SHIPPING_MAX_TOPIC_SCALARS
+            && topic.len() <= peachy_mls_core::orders::SHIPPING_MAX_TOPIC_BYTES
+    );
+    let value = worst_state(&topic);
     assert!(
         value.len() <= peachy_mls_core::group_meta::MAX_GROUP_META_BYTES,
         "the worst case is {} bytes",
@@ -255,6 +272,40 @@ fn a_policy_groups_state_at_every_cap_at_once_fits_the_cap() {
     );
     peachy_mls_core::group_meta::check_group_meta_value(value.as_bytes())
         .expect("the core takes the worst case");
+}
+
+#[test]
+fn a_long_topic_beside_every_other_cap_fits_only_while_its_escaped_bytes_do() {
+    // With everything else at its cap the state leaves about 2,900 bytes for
+    // the topic, so a 1,000-character topic in plain letters fits, and one at
+    // the long topic's 4,000-byte cap does not (nor 1,000 CJK characters, at
+    // 3,000 bytes): the core refuses that change
+    // on the writer (check_group_meta_value), so no member ever receives it
+    // and the group does not split. The topic's own caps are a reader's rule
+    // that every reader already holds, so they stay; it is the whole state
+    // that a writer measures.
+    let plain = "a".repeat(1000);
+    let value = worst_state(&plain);
+    assert!(
+        value.len() <= peachy_mls_core::group_meta::MAX_GROUP_META_BYTES,
+        "a plain long topic: {} bytes",
+        value.len()
+    );
+    peachy_mls_core::group_meta::check_group_meta_value(value.as_bytes())
+        .expect("the core takes a plain long topic beside every cap");
+
+    let widest = "\u{1F351}".repeat(1000);
+    assert!(widest.chars().count() <= 1000 && widest.len() <= 4000);
+    let value = worst_state(&widest);
+    assert!(
+        value.len() > peachy_mls_core::group_meta::MAX_GROUP_META_BYTES,
+        "the widest long topic: {} bytes",
+        value.len()
+    );
+    assert!(
+        peachy_mls_core::group_meta::check_group_meta_value(value.as_bytes()).is_err(),
+        "the writer's core refuses it"
+    );
 }
 
 #[test]

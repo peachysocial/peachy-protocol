@@ -10,12 +10,14 @@
 //!   length taken from the mode byte, then read back.
 //!
 //! - No input panics.
-//! - Bytes that start with neither magic (version 1, or version 2 with a gap
-//!   block) are refused: a Welcome arrives in a frame.
+//! - Bytes that start with none of the four magics (version 1; 2 with a gap
+//!   block; 3 with a proofs block; 4 with both) are refused: a Welcome
+//!   arrives in a frame.
 //! - A frame is read exactly when its length is non-zero, fits, a version 2
-//!   frame's gap block fits after the Welcome, and every byte after them is
-//!   zero; what it reads is the slice the length names, and the block's
-//!   bytes for version 2.
+//!   or 4 frame's gap block fits after the Welcome, a version 3 or 4 frame's
+//!   proofs block (a 4-byte length, at least a nonce and a tag) fits after
+//!   that, and every byte after them is zero; what it reads is the slice the
+//!   length names and each block's bytes.
 //! - A Welcome framed and read back is the same Welcome; the frame is at
 //!   least the padded length asked for and no longer than it needs to be,
 //!   and any one bit flipped in its fill is refused.
@@ -25,20 +27,24 @@
 use libfuzzer_sys::fuzz_target;
 use peachy_mls_core::welcome_frame::{
     frame_welcome, unframe_welcome, unframe_welcome_parts, UnframedWelcome, WELCOME_FRAME_BLOCK,
-    WELCOME_FRAME_GAP_MAGIC, WELCOME_FRAME_HEADER_BYTES, WELCOME_FRAME_MAGIC,
-    WELCOME_GAP_BLOCK_BYTES,
+    WELCOME_FRAME_GAP_KT_MAGIC, WELCOME_FRAME_GAP_MAGIC, WELCOME_FRAME_HEADER_BYTES,
+    WELCOME_FRAME_KT_MAGIC, WELCOME_FRAME_MAGIC, WELCOME_GAP_BLOCK_BYTES,
 };
+
+/// The smallest proofs block: an AES-256-GCM nonce and tag around nothing.
+const PROOFS_SEAL_BYTES: usize = 12 + 16;
 
 /// What `unframe_welcome_parts` should read from `bytes`, written from the
 /// layout in the module docs rather than from the reader.
 fn expected(bytes: &[u8]) -> Option<UnframedWelcome<'_>> {
-    let (rest, block_len) = if let Some(rest) = bytes.strip_prefix(&WELCOME_FRAME_MAGIC[..]) {
-        (rest, None)
-    } else if let Some(rest) = bytes.strip_prefix(&WELCOME_FRAME_GAP_MAGIC[..]) {
-        (rest, Some(WELCOME_GAP_BLOCK_BYTES))
-    } else {
-        return None;
-    };
+    let (rest, with_gap, with_proofs) = [
+        (WELCOME_FRAME_MAGIC, false, false),
+        (WELCOME_FRAME_GAP_MAGIC, true, false),
+        (WELCOME_FRAME_KT_MAGIC, false, true),
+        (WELCOME_FRAME_GAP_KT_MAGIC, true, true),
+    ]
+    .into_iter()
+    .find_map(|(magic, gap, proofs)| bytes.strip_prefix(&magic[..]).map(|r| (r, gap, proofs)))?;
     if rest.len() < 4 {
         return None;
     }
@@ -47,18 +53,39 @@ fn expected(bytes: &[u8]) -> Option<UnframedWelcome<'_>> {
     if len == 0 || len > body.len() {
         return None;
     }
-    let after = &body[len..];
-    let (gap_block, fill) = match block_len {
-        None => (None, after),
-        Some(n) if n <= after.len() => (Some(&after[..n]), &after[n..]),
-        Some(_) => return None,
+    let mut after = &body[len..];
+    let gap_block = if with_gap {
+        if after.len() < WELCOME_GAP_BLOCK_BYTES {
+            return None;
+        }
+        let block = &after[..WELCOME_GAP_BLOCK_BYTES];
+        after = &after[WELCOME_GAP_BLOCK_BYTES..];
+        Some(block)
+    } else {
+        None
     };
-    if fill.iter().any(|&b| b != 0) {
+    let proofs_block = if with_proofs {
+        if after.len() < 4 {
+            return None;
+        }
+        let n = u32::from_be_bytes([after[0], after[1], after[2], after[3]]) as usize;
+        after = &after[4..];
+        if n < PROOFS_SEAL_BYTES || n > after.len() {
+            return None;
+        }
+        let block = &after[..n];
+        after = &after[n..];
+        Some(block)
+    } else {
+        None
+    };
+    if after.iter().any(|&b| b != 0) {
         return None;
     }
     Some(UnframedWelcome {
         welcome: &body[..len],
         gap_block,
+        proofs_block,
     })
 }
 

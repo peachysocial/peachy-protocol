@@ -135,6 +135,12 @@ const NS_GROUP_CONTEXT: &[u8] = b"group_context";
 const NS_CONFIRMATION_TAG: &[u8] = b"confirmation_tag";
 const NS_GROUP_STATE: &[u8] = b"group_state";
 const NS_MESSAGE_SECRETS: &[u8] = b"message_secrets";
+/// One past epoch's member leaves, out of its group's message secrets record
+/// (crate::past_leaves): key `group key || epoch (u64 BE)`.
+const NS_PAST_LEAVES: &[u8] = b"past_leaves";
+/// The epochs a group's [`NS_PAST_LEAVES`] records are stored for, a JSON
+/// array, so a write needs no read of the records themselves.
+const NS_PAST_LEAVES_INDEX: &[u8] = b"past_leaves_index";
 const NS_RESUMPTION_PSK: &[u8] = b"resumption_psk";
 const NS_OWN_LEAF_INDEX: &[u8] = b"own_leaf_index";
 const NS_EPOCH_SECRETS: &[u8] = b"epoch_secrets";
@@ -198,6 +204,17 @@ const NS_ACCOUNT_MOVED_WHILE_FORGOTTEN: &[u8] = b"account_moved_while_forgotten"
 /// conversation it holds at once (`redate_undated_pins` in crate::group),
 /// before any notice is judged.
 const NS_ACCOUNT_PINS_DATED: &[u8] = b"account_pins_dated";
+/// Peachy's own: written once, key `since`, the Unix ms of the first time
+/// this store's key transparency mode was set to `Require`
+/// ([`PeachyStorage::mark_account_pins_require`]); cleared by nothing,
+/// `kt_wipe` and sign-out included. A pin made after it does not predate
+/// `Require` (the key transparency design, "Authority needs proof").
+const NS_ACCOUNT_PINS_REQUIRE_SINCE: &[u8] = b"account_pins_require_since";
+/// Peachy's own: the pinned keys of each actor that predate the
+/// [`NS_ACCOUNT_PINS_REQUIRE_SINCE`] mark, keyed by `actor_id`, 32 bytes
+/// each, sorted. Written for every pin the store holds when the mark is
+/// written; a key that leaves the pin set leaves this record.
+const NS_ACCOUNT_PIN_BEFORE: &[u8] = b"account_pin_before";
 /// Peachy's own: when this device last put a fresh leaf of its own into each
 /// group, and how many frames it has sealed there since, keyed by group id
 /// ([`crate::group::Client::leaf_rotation_due`]). 16 bytes: the Unix second,
@@ -209,6 +226,12 @@ const NS_LEAF_ROTATION: &[u8] = b"leaf_rotation";
 /// ([`crate::group::Client::leaf_rotation_due`], the round-trip rotation of a
 /// two-person group).
 const NS_PEER_HEARD: &[u8] = b"peer_heard";
+/// Peachy's own: when this store first saw the leaf capabilities its client
+/// advertises, under the one key `advertised`, valued with the set's 32-byte
+/// digest and then the Unix second (8 bytes, big-endian)
+/// ([`crate::group::Client::own_leaf_capability_drift`]). A spread
+/// capability renewal is timed from it; a new set writes a new second.
+const NS_CAPABILITY_SET: &[u8] = b"capability_set";
 /// Peachy's own: the counter of this device's call participations, under the
 /// one key `seq`, valued with the last one it handed out (8 bytes,
 /// big-endian) ([`crate::group::Client::next_call_participation_seq`]). It
@@ -227,6 +250,13 @@ const NS_LAST_RESORT: &[u8] = b"last_resort";
 /// the UTF-8 actor id ([`crate::group::Client::welcome_sender`]). Absent for a
 /// group this device founded, or joined on a build before it was kept.
 const NS_WELCOME_SENDER: &[u8] = b"welcome_sender";
+/// Peachy's own: who made each group's founding commit, as this device can
+/// prove it ([`crate::orders::founding_committer`]), keyed by group id,
+/// valued with the UTF-8 actor id ([`crate::group::Client::founded_by`]).
+/// Written when this device founds the group or a Welcome seats it, and
+/// absent when it can't tell: a seat after the founding commit, or one taken
+/// on a build before it was kept.
+const NS_FOUNDED_BY: &[u8] = b"founded_by";
 /// Peachy's own: the SHA-256 of the commit message this device staged in each
 /// group, keyed by group id, from the stage to its merge or clear
 /// ([`crate::group::Client::settle_saved_commit`]). A commit's echo is a
@@ -435,6 +465,32 @@ const NS_OWN_COMMITS_REFUSED: &[u8] = b"own_commits_refused";
 /// the same group id. What a Welcome back into the id is drawn against for
 /// whether the admins changed ([`crate::group::Client::forget_group`]).
 const NS_REMEMBERED_POLICY: &[u8] = b"remembered_policy";
+/// Peachy's own: the group state this device last judged valid in a group
+/// where its policy refused a commit by a member who was not an admin of
+/// that state: `BE64(epoch) ‖ state`. A Welcome back into the id is judged
+/// against it (`crate::policy::judge_rejoin_welcome`): in a governed group,
+/// taken only from an admin it names. Kept across a forget, dropped when this
+/// person leaves the group on purpose
+/// ([`PeachyStorage::forget_remembered_roster`]).
+const NS_STRANDED_STATE: &[u8] = b"stranded_state";
+/// Peachy's own: the RESYNC RECORD of a group this device should be in by
+/// a resync and is not yet settled in ([`ResyncRecord`]), keyed by group
+/// id, valued as JSON. Readable for a group this device does not hold. Kept
+/// across a forget of the copy (the device goes on asking); dropped when the
+/// copy is settled, a Welcome seats it, or the person leaves the group
+/// (docs/delivery.md §A device back in by itself).
+const NS_RESYNC: &[u8] = b"resync";
+/// Peachy's own: resync answers kept for a later join or rewind
+/// ([`ResyncKept`]), keyed by the group id with its length then the
+/// answering person's actor id, valued as JSON: at most
+/// [`RESYNC_KEPT_MAX`] per group, one per person.
+const NS_RESYNC_KEPT: &[u8] = b"resync_kept";
+/// Peachy's own: the epoch of a group's copy at which a commit framed there
+/// did not open on this device while the copy waits there, keyed by group
+/// id, valued with 8 bytes big-endian. Cleared when the copy moves on or is
+/// forgotten. What a resync answer's "waits" claim reads beside
+/// [`NS_STRANDED_STATE`].
+const NS_WEDGE_WAIT: &[u8] = b"wedge_wait";
 /// Peachy's own: the roster of a copy this device forgot when no head had
 /// ever matched it (an unconfirmed or contested copy), keyed by group id,
 /// valued like [`NS_REMEMBERED_ROSTER`]. Read, with it, to draw a Welcome
@@ -705,6 +761,10 @@ impl OpenedContent {
                 expires_at,
                 issued_at,
                 account_key,
+                // The kept record does not carry the sender's kind; its
+                // actor is what a reader draws, and the label resolver says
+                // whether that actor is a bot.
+                bot: None,
             },
             plaintext: Secret::new(rest.to_vec()),
         })
@@ -971,39 +1031,6 @@ pub struct HeldEnvelope {
     /// The envelope's bytes.
     pub envelope: Vec<u8>,
 }
-/// Peachy's own: the steward key a group's meta named at each epoch the
-/// copy entered ([`crate::steward`]), for judging a veto of a commit this
-/// device merged. Per group: entries of `BE64(epoch) ‖ BE64(unix seconds
-/// written) ‖ key (32)`, oldest first; those older than
-/// [`crate::steward::STEWARD_KEY_KEPT_SECONDS`], or past the last
-/// [`COPY_VERIFIERS_KEPT`] epochs and the one before them, go whenever one
-/// is written.
-/// Nothing is written for a group whose meta names no key.
-const NS_STEWARD_KEYS: &[u8] = b"steward_keys";
-/// Peachy's own: the group's hold ([`crate::steward::GroupHold`]), as JSON.
-/// Kept after it lapses, until the copy leaves its epoch and another hold
-/// replaces it, so a group is held at most once an epoch.
-const NS_GROUP_HOLD: &[u8] = b"group_hold";
-/// Peachy's own: the steward key the server's sealed stamp named on the last
-/// commit this device merged in the group (32 bytes; absent for none). A
-/// group counts as ENROLLED only while its meta's `stw.k` is this key
-/// ([`crate::steward`]): any member can write `stw`, only the server's
-/// steward-key rules move this.
-const NS_STAMP_STEWARD: &[u8] = b"stamp_steward";
-/// Peachy's own: what the sealed stamps of the commits the copy of a group
-/// held now merged said of a steward, since its seat (one byte): 0, every
-/// one opened named none; 1, at least one named a key. Absent: the copy has
-/// opened no stamp since its seat, so it knows nothing either way. Only a
-/// 0 lets [`crate::group::Client::head_rolled_back`] read a head below every
-/// epoch the copy keeps as a rollback; a value that does not read counts
-/// as 1. Dropped with the copy's records.
-const NS_STAMPS_OPENED: &[u8] = b"stamps_opened";
-/// Peachy's own: the steward key the group COUNTS for enrollment, kept only
-/// while its meta's `stw.k` says otherwise because a commit by somebody who
-/// may not change it (`crate::steward::may_change_steward_key`) rewrote it:
-/// the key as it stood before (32 bytes), or empty for none. Absent, the
-/// meta's `stw.k` counts. A commit that may change it drops the record.
-const NS_COUNTED_STEWARD: &[u8] = b"counted_steward";
 /// Peachy's own: when this device last finished reading the group's head
 /// (BE64 unix milliseconds), which opening the conversation reads to decide
 /// whether its head is read again (docs/delivery.md §A commit the
@@ -1011,25 +1038,6 @@ const NS_COUNTED_STEWARD: &[u8] = b"counted_steward";
 /// when a rejoin replaces it, and with the group's index entry
 /// ([`PeachyStorage::forget_group`]).
 const NS_HEAD_READ: &[u8] = b"head_read";
-/// Peachy's own: when the group's last hold began (BE64 unix seconds). NOT
-/// dropped with the copy's records, unlike [`NS_GROUP_HOLD`]: a hold record
-/// gone while this stays means the copy was forgotten since that hold, and
-/// [`crate::steward::HOLD_REPEAT_SECONDS`] reads it. Dropped, with
-/// [`NS_HOLD_REPEATS`] and [`NS_HOLD_REJOINED`], when the person leaves the
-/// group for good ([`PeachyStorage::forget_hold_history`]).
-const NS_HOLD_STARTED: &[u8] = b"hold_started";
-/// Peachy's own: how many REPEAT holds of a group began since the full hold
-/// [`NS_HOLD_STARTED`] records ([`crate::steward::repeat_hold_cap`]), keyed by
-/// group id, valued with a big-endian u32. Kept, as that start is, when the
-/// copy is forgotten; reset by the next full hold.
-const NS_HOLD_REPEATS: &[u8] = b"hold_repeats";
-/// Peachy's own: present (one byte, 1) once a copy of the group was
-/// forgotten while a hold was on record, since the full hold
-/// [`NS_HOLD_STARTED`] records: the hold ended in a rejoin. Kept, as that
-/// start is, when the copy is forgotten, and when a later repeat hold
-/// settles by a merge, so a settled repeat does not make the next stall a
-/// full hold again inside the day; dropped by the next full hold.
-const NS_HOLD_REJOINED: &[u8] = b"hold_rejoined";
 /// Peachy's own: the highest epoch of the copy held now that the group's
 /// OWN head vouched for (BE64): a head read under the group's handle that
 /// named the copy's own verifier at that epoch, a Welcome seated at such a
@@ -1040,6 +1048,13 @@ const NS_HOLD_REJOINED: &[u8] = b"hold_rejoined";
 /// [`crate::group::Client::head_rolled_back`] holds a head below the copy
 /// to. Dropped when the copy is deleted.
 const NS_HEAD_VOUCHED: &[u8] = b"head_vouched";
+/// Peachy's own: key transparency's verified state (`crate::keytrans`):
+/// the view of the log, the owner's monitoring per owned label, the latest
+/// verified proof per contact, this device's own proof, and the evidence a
+/// log fault leaves. Each key under it starts with the pinned set it was
+/// verified against (`production/` or `development/`), so state verified
+/// against one log is never read against another.
+const NS_KT: &[u8] = b"kt";
 
 /// How many epochs' verifiers [`NS_COPY_VERIFIERS`] keeps per group.
 pub(crate) const COPY_VERIFIERS_KEPT: usize = 64;
@@ -1369,6 +1384,11 @@ impl std::fmt::Debug for MemoryKv {
     }
 }
 
+/// One key transparency record out of [`PeachyStorage::kt_scan`]: its key
+/// under [`NS_KT`], from the scanned prefix on (unlike a [`KvEntry`], which
+/// keeps the whole key), and its value.
+pub(crate) type KtRecord = (Vec<u8>, Vec<u8>);
+
 /// One of [`PeachyStorage::envelope_epochs`]: the epoch, whether every leaf of it
 /// read envelopes keyed by it, and its envelope secret.
 pub(crate) type EnvelopeEpoch = (u64, bool, zeroize::Zeroizing<[u8; 32]>);
@@ -1604,6 +1624,11 @@ impl Drop for Watched {
 #[derive(Debug)]
 pub struct PeachyStorage {
     kv: Watched,
+    /// Whether `groups.large_trees` is on for this device, as the client
+    /// last adopted it ([`PeachyStorage::set_large_trees`]): the only time a
+    /// message secrets record is written in the split form
+    /// (crate::past_leaves). Off until adopted. In memory.
+    large_trees: AtomicBool,
 }
 
 impl PeachyStorage {
@@ -1622,7 +1647,19 @@ impl PeachyStorage {
             kv.put(&stamp_key, &[STORAGE_SCHEMA_VERSION])?;
             kv.flush()?;
         }
-        Ok(Self { kv })
+        Ok(Self {
+            kv,
+            large_trees: AtomicBool::new(false),
+        })
+    }
+
+    /// Whether the remote flag `groups.large_trees`
+    /// ([`crate::policy::LARGE_TREES_FLAG`]) is on for this device. Set by
+    /// [`crate::Client::adopt_remote_flags`]. While it is off, every message
+    /// secrets record is written whole, the form every released core reads
+    /// (crate::past_leaves).
+    pub(crate) fn set_large_trees(&self, on: bool) {
+        self.large_trees.store(on, Ordering::SeqCst);
     }
 
     /// A store that dies with the process.
@@ -1634,6 +1671,7 @@ impl PeachyStorage {
         let kv = MemoryKv::new();
         Self::open(Box::new(kv)).unwrap_or_else(|_| Self {
             kv: Watched::new(Box::new(MemoryKv::new())),
+            large_trees: AtomicBool::new(false),
         })
     }
 
@@ -1697,6 +1735,42 @@ impl PeachyStorage {
     pub fn remember_group(&self, group_id: &[u8]) -> Result<(), KvError> {
         self.kv
             .put(&storage_key(NS_GROUP_INDEX, group_id), group_id)
+    }
+
+    /// A key transparency record ([`NS_KT`]), by its key under the namespace.
+    pub(crate) fn kt_get(&self, key: &[u8]) -> Result<Option<Vec<u8>>, KvError> {
+        self.kv.get(&storage_key(NS_KT, key))
+    }
+
+    /// Write a key transparency record ([`NS_KT`]).
+    pub(crate) fn kt_put(&self, key: &[u8], value: &[u8]) -> Result<(), KvError> {
+        self.kv.put(&storage_key(NS_KT, key), value)
+    }
+
+    /// Drop a key transparency record ([`NS_KT`]).
+    pub(crate) fn kt_delete(&self, key: &[u8]) -> Result<(), KvError> {
+        self.kv.delete(&storage_key(NS_KT, key))
+    }
+
+    /// Every key transparency record ([`NS_KT`]) whose key starts with
+    /// `prefix`: each key, from `prefix` on, and its value.
+    pub(crate) fn kt_scan(&self, prefix: &[u8]) -> Result<Vec<KtRecord>, KvError> {
+        let skip = namespace_prefix(NS_KT).len();
+        Ok(self
+            .kv
+            .scan(&storage_key(NS_KT, prefix))?
+            .into_iter()
+            .map(|(key, value)| (key.get(skip..).unwrap_or_default().to_vec(), value.to_vec()))
+            .collect())
+    }
+
+    /// Drop every key transparency record ([`NS_KT`]), under every pinned
+    /// set, and nothing outside the namespace.
+    pub(crate) fn kt_wipe(&self) -> Result<(), KvError> {
+        for (key, _) in self.kv.scan(&namespace_prefix(NS_KT))? {
+            self.kv.delete(&key)?;
+        }
+        Ok(())
     }
 
     /// Drop `group_id` from the index. The group's own rows go through
@@ -1805,7 +1879,9 @@ impl PeachyStorage {
         Ok(keys)
     }
 
-    /// Pin `keys` as `actor_id`'s current account identity keys.
+    /// Pin `keys` as `actor_id`'s current account identity keys. A key that
+    /// leaves the pin set no longer predates `Require`
+    /// ([`Self::account_pin_before`]).
     pub fn set_account_pins(&self, actor_id: &str, keys: &[[u8; 32]]) -> Result<(), KvError> {
         let mut sorted = keys.to_vec();
         sorted.sort_unstable();
@@ -1813,7 +1889,91 @@ impl PeachyStorage {
         self.kv.put(
             &storage_key(NS_ACCOUNT_PIN, actor_id.as_bytes()),
             &sorted.concat(),
+        )?;
+        let before = self.account_pins_before(actor_id)?;
+        if !before.is_empty() {
+            let kept: Vec<[u8; 32]> = before
+                .iter()
+                .filter(|k| sorted.contains(*k))
+                .copied()
+                .collect();
+            if kept != before {
+                self.put_account_pins_before(actor_id, &kept)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// When this store first ran key transparency's `Require`, in Unix ms;
+    /// `None` before it ever has.
+    pub fn account_pins_require_since(&self) -> Result<Option<u64>, KvError> {
+        Ok(self
+            .kv
+            .get(&storage_key(NS_ACCOUNT_PINS_REQUIRE_SINCE, b"since"))?
+            .and_then(|value| <[u8; 8]>::try_from(value.as_slice()).ok())
+            .map(u64::from_be_bytes))
+    }
+
+    /// The first time this store's mode is set to `Require`: every key it
+    /// pins now is recorded as predating `Require`, then the mark is written
+    /// (in that order, so a pass cut short runs again). Once the mark exists
+    /// this does nothing, whatever the mode reads later.
+    pub fn mark_account_pins_require(&self, now_ms: u64) -> Result<(), KvError> {
+        if self.account_pins_require_since()?.is_some() {
+            return Ok(());
+        }
+        let prefix = namespace_prefix(NS_ACCOUNT_PIN);
+        for (key, _) in self.kv.scan(&prefix)? {
+            let Some(actor) = key
+                .strip_prefix(prefix.as_slice())
+                .and_then(|raw| std::str::from_utf8(raw).ok())
+            else {
+                continue;
+            };
+            let pins = self.account_pins(actor)?;
+            if !pins.is_empty() {
+                self.put_account_pins_before(actor, &pins)?;
+            }
+        }
+        self.kv.put(
+            &storage_key(NS_ACCOUNT_PINS_REQUIRE_SINCE, b"since"),
+            &now_ms.to_be_bytes(),
         )
+    }
+
+    /// Whether `key` is a current pin for `actor_id` recorded as made before
+    /// this store first ran `Require`. Without the mark nothing is: the mark
+    /// is written as the mode becomes `Require`, so a store running
+    /// `Require` without it never claims a pin predates it.
+    pub fn account_pin_before(&self, actor_id: &str, key: &[u8; 32]) -> Result<bool, KvError> {
+        if self.account_pins_require_since()?.is_none()
+            || !self.account_pins(actor_id)?.contains(key)
+        {
+            return Ok(false);
+        }
+        Ok(self.account_pins_before(actor_id)?.contains(key))
+    }
+
+    fn account_pins_before(&self, actor_id: &str) -> Result<Vec<[u8; 32]>, KvError> {
+        let stored = self
+            .kv
+            .get(&storage_key(NS_ACCOUNT_PIN_BEFORE, actor_id.as_bytes()))?
+            .unwrap_or_default();
+        let mut keys: Vec<[u8; 32]> = stored.as_chunks::<32>().0.to_vec();
+        keys.sort_unstable();
+        keys.dedup();
+        Ok(keys)
+    }
+
+    fn put_account_pins_before(&self, actor_id: &str, keys: &[[u8; 32]]) -> Result<(), KvError> {
+        let key = storage_key(NS_ACCOUNT_PIN_BEFORE, actor_id.as_bytes());
+        if keys.is_empty() {
+            return self.kv.delete(&key);
+        }
+        let mut sorted = keys.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        self.kv.put(&key, &sorted.concat())
     }
 
     /// The account identity keys this device has seen `actor_id` move away
@@ -2218,6 +2378,35 @@ impl PeachyStorage {
         self.kv.delete(&storage_key(NS_PEER_HEARD, group_id))
     }
 
+    /// The advertised capability set this store recorded, and when it first
+    /// saw it: (digest, Unix second). A record of any other length is one
+    /// this build did not write, read as absent.
+    pub fn capability_set(&self) -> Result<Option<([u8; 32], i64)>, KvError> {
+        let Some(bytes) = self
+            .kv
+            .get(&storage_key(NS_CAPABILITY_SET, b"advertised"))?
+        else {
+            return Ok(None);
+        };
+        let Ok(raw) = <[u8; 40]>::try_from(bytes.as_slice()) else {
+            return Ok(None);
+        };
+        let mut digest = [0u8; 32];
+        let mut at = [0u8; 8];
+        digest.copy_from_slice(&raw[..32]);
+        at.copy_from_slice(&raw[32..]);
+        Ok(Some((digest, i64::from_be_bytes(at))))
+    }
+
+    /// Record `digest` as the advertised set, first seen at `at`.
+    pub fn set_capability_set(&self, digest: &[u8; 32], at: i64) -> Result<(), KvError> {
+        let mut raw = Vec::with_capacity(40);
+        raw.extend_from_slice(digest);
+        raw.extend_from_slice(&at.to_be_bytes());
+        self.kv
+            .put(&storage_key(NS_CAPABILITY_SET, b"advertised"), &raw)
+    }
+
     /// The last call participation counter this device handed out, 0 for
     /// none. A record of any other length is one this build did not write,
     /// read as absent.
@@ -2256,6 +2445,29 @@ impl PeachyStorage {
     /// Drop the Welcome sender of `group_id`.
     pub fn forget_welcome_sender(&self, group_id: &[u8]) -> Result<(), KvError> {
         self.kv.delete(&storage_key(NS_WELCOME_SENDER, group_id))
+    }
+
+    /// Who made the founding commit of `group_id`, if this device could
+    /// prove it ([`NS_FOUNDED_BY`]).
+    pub(crate) fn founded_by(&self, group_id: &[u8]) -> Result<Option<String>, KvError> {
+        Ok(self
+            .kv
+            .get(&storage_key(NS_FOUNDED_BY, group_id))?
+            .and_then(|bytes| String::from_utf8(bytes).ok()))
+    }
+
+    /// Record who made the founding commit of `group_id`, or drop the record
+    /// (`None`: this device can't tell).
+    pub(crate) fn set_founded_by(
+        &self,
+        group_id: &[u8],
+        actor_id: Option<&str>,
+    ) -> Result<(), KvError> {
+        let key = storage_key(NS_FOUNDED_BY, group_id);
+        match actor_id {
+            Some(actor) => self.kv.put(&key, actor.as_bytes()),
+            None => self.kv.delete(&key),
+        }
     }
 
     /// The SHA-256 of the commit message staged in `group_id`, if recorded.
@@ -2303,6 +2515,7 @@ impl PeachyStorage {
     /// group state, the report-only roster, and any own-devices record the
     /// store holds ([`NS_REMEMBERED_OWN_DEVICES`]).
     pub fn forget_remembered_roster(&self, group_id: &[u8]) -> Result<(), KvError> {
+        self.forget_stranded_state(group_id)?;
         self.kv
             .delete(&storage_key(NS_REMEMBERED_OWN_DEVICES, group_id))?;
         self.kv
@@ -3162,218 +3375,6 @@ impl PeachyStorage {
         Ok(())
     }
 
-    /// The steward keys kept for `group_id` ([`NS_STEWARD_KEYS`]): epoch,
-    /// when written, key; oldest first. A record that does not read is
-    /// empty.
-    pub(crate) fn steward_keys(
-        &self,
-        group_id: &[u8],
-    ) -> Result<Vec<(u64, i64, [u8; 32])>, KvError> {
-        let Some(bytes) = self.kv.get(&storage_key(NS_STEWARD_KEYS, group_id))? else {
-            return Ok(Vec::new());
-        };
-        if bytes.len() % 48 != 0 {
-            return Ok(Vec::new());
-        }
-        Ok(bytes
-            .as_chunks::<48>()
-            .0
-            .iter()
-            .filter_map(|chunk| {
-                let epoch = <[u8; 8]>::try_from(&chunk[..8]).ok()?;
-                let at = <[u8; 8]>::try_from(&chunk[8..16]).ok()?;
-                let key = <[u8; 32]>::try_from(&chunk[16..]).ok()?;
-                Some((u64::from_be_bytes(epoch), i64::from_be_bytes(at), key))
-            })
-            .collect())
-    }
-
-    /// Record that the meta of `group_id` named `key` at `epoch`, written
-    /// at `now`: the record of that epoch is replaced, those written more
-    /// than [`crate::steward::STEWARD_KEY_KEPT_SECONDS`] before `now` go, and
-    /// only the last [`COPY_VERIFIERS_KEPT`] epochs and the one before them
-    /// are kept: a veto further back is judged by reading the head anyway.
-    pub(crate) fn note_steward_key(
-        &self,
-        group_id: &[u8],
-        epoch: u64,
-        now: i64,
-        key: &[u8; 32],
-    ) -> Result<(), KvError> {
-        let mut kept = self.steward_keys(group_id)?;
-        let horizon = now.saturating_sub(crate::steward::STEWARD_KEY_KEPT_SECONDS);
-        kept.retain(|(at, written, _)| *at != epoch && *written >= horizon);
-        kept.push((epoch, now, *key));
-        kept.sort_by_key(|(at, _, _)| *at);
-        kept.drain(..kept.len().saturating_sub(COPY_VERIFIERS_KEPT + 1));
-        let mut value = Vec::with_capacity(kept.len() * 48);
-        for (at, written, k) in &kept {
-            value.extend_from_slice(&at.to_be_bytes());
-            value.extend_from_slice(&written.to_be_bytes());
-            value.extend_from_slice(k);
-        }
-        self.kv.put(&storage_key(NS_STEWARD_KEYS, group_id), &value)
-    }
-
-    /// The hold of `group_id` ([`NS_GROUP_HOLD`]), lapsed or not; `None` for
-    /// none, or a record that does not read.
-    pub(crate) fn group_hold(
-        &self,
-        group_id: &[u8],
-    ) -> Result<Option<crate::steward::GroupHold>, KvError> {
-        Ok(self
-            .kv
-            .get(&storage_key(NS_GROUP_HOLD, group_id))?
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok()))
-    }
-
-    /// Set or drop the hold of `group_id`.
-    pub(crate) fn set_group_hold(
-        &self,
-        group_id: &[u8],
-        hold: Option<&crate::steward::GroupHold>,
-    ) -> Result<(), KvError> {
-        let key = storage_key(NS_GROUP_HOLD, group_id);
-        match hold {
-            None => self.kv.delete(&key),
-            // A plain struct of numbers and a unit enum always serializes;
-            // were it not to, the empty value reads as no hold.
-            Some(hold) => self
-                .kv
-                .put(&key, &serde_json::to_vec(hold).unwrap_or_default()),
-        }
-    }
-
-    /// The steward key the last merged commit's stamp named in `group_id`
-    /// ([`NS_STAMP_STEWARD`]); `None` for none, or a record that does not
-    /// read.
-    pub(crate) fn stamp_steward(&self, group_id: &[u8]) -> Result<Option<[u8; 32]>, KvError> {
-        Ok(self
-            .kv
-            .get(&storage_key(NS_STAMP_STEWARD, group_id))?
-            .and_then(|bytes| <[u8; 32]>::try_from(bytes.as_slice()).ok()))
-    }
-
-    /// Record the steward key a merged commit's stamp named (`None`: the
-    /// stamp named none).
-    pub(crate) fn set_stamp_steward(
-        &self,
-        group_id: &[u8],
-        key: Option<&[u8; 32]>,
-    ) -> Result<(), KvError> {
-        let at = storage_key(NS_STAMP_STEWARD, group_id);
-        match key {
-            None => self.kv.delete(&at),
-            Some(key) => self.kv.put(&at, key),
-        }
-    }
-
-    /// What the stamps the copy of `group_id` opened since its seat said of a
-    /// steward ([`NS_STAMPS_OPENED`]): `None` for none opened, `Some(false)`
-    /// when every one named none, `Some(true)` when one named a key (or the
-    /// record does not read).
-    pub(crate) fn stamps_named_steward(&self, group_id: &[u8]) -> Result<Option<bool>, KvError> {
-        Ok(self
-            .kv
-            .get(&storage_key(NS_STAMPS_OPENED, group_id))?
-            .map(|bytes| bytes.as_slice() != [0u8]))
-    }
-
-    /// Record a stamp the copy of `group_id` opened, which named a steward
-    /// key when `named`. Once one has named a key the record stays so.
-    pub(crate) fn note_stamp_opened(&self, group_id: &[u8], named: bool) -> Result<(), KvError> {
-        let at = storage_key(NS_STAMPS_OPENED, group_id);
-        if named {
-            return self.kv.put(&at, &[1u8]);
-        }
-        if self.kv.get(&at)?.is_none() {
-            self.kv.put(&at, &[0u8])?;
-        }
-        Ok(())
-    }
-
-    /// The steward key `group_id` counts in place of its meta's
-    /// ([`NS_COUNTED_STEWARD`]): `None` when the meta's counts, `Some(None)`
-    /// when none counts. A record that does not read counts none.
-    pub(crate) fn counted_steward(
-        &self,
-        group_id: &[u8],
-    ) -> Result<Option<Option<[u8; 32]>>, KvError> {
-        Ok(self
-            .kv
-            .get(&storage_key(NS_COUNTED_STEWARD, group_id))?
-            .map(|bytes| <[u8; 32]>::try_from(bytes.as_slice()).ok()))
-    }
-
-    /// When the last hold of `group_id` began ([`NS_HOLD_STARTED`]).
-    pub(crate) fn hold_started(&self, group_id: &[u8]) -> Result<Option<i64>, KvError> {
-        Ok(self
-            .kv
-            .get(&storage_key(NS_HOLD_STARTED, group_id))?
-            .and_then(|bytes| <[u8; 8]>::try_from(bytes.as_slice()).ok())
-            .map(i64::from_be_bytes))
-    }
-
-    /// Record that a hold of `group_id` began at `since`.
-    pub(crate) fn set_hold_started(&self, group_id: &[u8], since: i64) -> Result<(), KvError> {
-        self.kv.put(
-            &storage_key(NS_HOLD_STARTED, group_id),
-            &since.to_be_bytes(),
-        )
-    }
-
-    /// How many repeat holds of `group_id` began since its last full hold
-    /// ([`NS_HOLD_REPEATS`]); 0 for none. A record that does not read counts
-    /// as every repeat spent, so it buys no further hold.
-    pub(crate) fn hold_repeats(&self, group_id: &[u8]) -> Result<u32, KvError> {
-        Ok(
-            match self.kv.get(&storage_key(NS_HOLD_REPEATS, group_id))? {
-                None => 0,
-                Some(bytes) => <[u8; 4]>::try_from(bytes.as_slice())
-                    .map(u32::from_be_bytes)
-                    .unwrap_or(u32::MAX),
-            },
-        )
-    }
-
-    /// Record that `repeats` repeat holds of `group_id` began since its last
-    /// full hold; 0 drops the record.
-    pub(crate) fn set_hold_repeats(&self, group_id: &[u8], repeats: u32) -> Result<(), KvError> {
-        let at = storage_key(NS_HOLD_REPEATS, group_id);
-        if repeats == 0 {
-            return self.kv.delete(&at);
-        }
-        self.kv.put(&at, &repeats.to_be_bytes())
-    }
-
-    /// Whether a copy of `group_id` was forgotten while a hold was on record
-    /// since its last full hold ([`NS_HOLD_REJOINED`]).
-    pub(crate) fn hold_rejoined(&self, group_id: &[u8]) -> Result<bool, KvError> {
-        Ok(self
-            .kv
-            .get(&storage_key(NS_HOLD_REJOINED, group_id))?
-            .is_some())
-    }
-
-    /// Drop every record of `group_id`'s past holds ([`NS_HOLD_STARTED`],
-    /// [`NS_HOLD_REPEATS`], [`NS_HOLD_REJOINED`]), for a group the person
-    /// left for good: a store read later keeps no sign the group was ever
-    /// stalled. A seat in it later starts the day's holds afresh.
-    pub(crate) fn forget_hold_history(&self, group_id: &[u8]) -> Result<(), KvError> {
-        self.kv.delete(&storage_key(NS_HOLD_STARTED, group_id))?;
-        self.kv.delete(&storage_key(NS_HOLD_REPEATS, group_id))?;
-        self.kv.delete(&storage_key(NS_HOLD_REJOINED, group_id))
-    }
-
-    /// Set or drop [`NS_HOLD_REJOINED`] for `group_id`.
-    pub(crate) fn set_hold_rejoined(&self, group_id: &[u8], rejoined: bool) -> Result<(), KvError> {
-        let at = storage_key(NS_HOLD_REJOINED, group_id);
-        if rejoined {
-            return self.kv.put(&at, &[1]);
-        }
-        self.kv.delete(&at)
-    }
-
     /// The highest epoch of the copy of `group_id` held now that the
     /// group's own head vouched for ([`NS_HEAD_VOUCHED`]).
     pub(crate) fn head_vouched(&self, group_id: &[u8]) -> Result<Option<u64>, KvError> {
@@ -3394,21 +3395,6 @@ impl PeachyStorage {
             &storage_key(NS_HEAD_VOUCHED, group_id),
             &epoch.to_be_bytes(),
         )
-    }
-
-    /// Set the steward key `group_id` counts in place of its meta's: `None`
-    /// drops the record, so the meta's counts again.
-    pub(crate) fn set_counted_steward(
-        &self,
-        group_id: &[u8],
-        counted: Option<Option<&[u8; 32]>>,
-    ) -> Result<(), KvError> {
-        let at = storage_key(NS_COUNTED_STEWARD, group_id);
-        match counted {
-            None => self.kv.delete(&at),
-            Some(None) => self.kv.put(&at, &[]),
-            Some(Some(key)) => self.kv.put(&at, key),
-        }
     }
 
     /// How many of this device's own commits in `group_id` were refused in
@@ -3438,30 +3424,138 @@ impl PeachyStorage {
 
     /// Drop what is kept about the copy of `group_id` held now, beside its
     /// head state: the join head, its verifiers, its envelope secrets, its
-    /// refused-commit count.
-    /// For a copy being deleted or replaced.
+    /// refused-commit count, the wedge it waits at, and the copy's part of
+    /// the resync record (its unconfirmed seat, or the epoch a settled copy
+    /// is held at). The record itself and its kept answers stay: the device
+    /// goes on asking. For a copy being deleted or replaced.
     pub(crate) fn forget_copy_records(&self, group_id: &[u8]) -> Result<(), KvError> {
         self.forget_join_head(group_id)?;
         self.kv.delete(&storage_key(NS_COPY_VERIFIERS, group_id))?;
         self.kv.delete(&storage_key(NS_ENVELOPE_EPOCHS, group_id))?;
         self.kv.delete(&storage_key(NS_ENVELOPE_GAP, group_id))?;
-        self.kv.delete(&storage_key(NS_STEWARD_KEYS, group_id))?;
-        // A hold on record as its copy goes: the hold ended in a rejoin, and
-        // stays counted so for the day (`NS_HOLD_REJOINED`).
-        let held = self
-            .kv
-            .get(&storage_key(NS_GROUP_HOLD, group_id))?
-            .is_some();
-        if held && self.hold_started(group_id)?.is_some() {
-            self.set_hold_rejoined(group_id, true)?;
-        }
-        self.kv.delete(&storage_key(NS_GROUP_HOLD, group_id))?;
         self.kv.delete(&storage_key(NS_HEAD_VOUCHED, group_id))?;
-        self.kv.delete(&storage_key(NS_STAMP_STEWARD, group_id))?;
-        self.kv.delete(&storage_key(NS_STAMPS_OPENED, group_id))?;
-        self.kv.delete(&storage_key(NS_COUNTED_STEWARD, group_id))?;
         self.kv.delete(&storage_key(NS_HEAD_READ, group_id))?;
+        self.forget_wedge_wait(group_id)?;
+        if let Ok(Some(mut record)) = self.resync_record(group_id) {
+            if record.seat.is_some() || record.held_at.is_some() {
+                record.seat = None;
+                record.held_at = None;
+                self.set_resync_record(group_id, &record)?;
+            }
+        }
         self.set_own_commits_refused(group_id, 0)
+    }
+
+    /// The resync record of `group_id` ([`NS_RESYNC`]); `None` when none is
+    /// kept. A record this build cannot read is an error: the caller fails
+    /// closed (an unreadable record is an unconfirmed copy).
+    pub(crate) fn resync_record(&self, group_id: &[u8]) -> Result<Option<ResyncRecord>, KvError> {
+        match self.kv.get(&storage_key(NS_RESYNC, group_id))? {
+            None => Ok(None),
+            Some(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
+        }
+    }
+
+    /// Keep `record` as the resync record of `group_id`.
+    pub(crate) fn set_resync_record(
+        &self,
+        group_id: &[u8],
+        record: &ResyncRecord,
+    ) -> Result<(), KvError> {
+        self.kv.put(
+            &storage_key(NS_RESYNC, group_id),
+            &serde_json::to_vec(record)?,
+        )
+    }
+
+    /// Every group id with a resync record, in key order.
+    pub(crate) fn resync_groups(&self) -> Result<Vec<Vec<u8>>, KvError> {
+        let prefix = namespace_prefix(NS_RESYNC);
+        Ok(self
+            .kv
+            .scan(&prefix)?
+            .into_iter()
+            .map(|(key, _)| key[prefix.len()..].to_vec())
+            .collect())
+    }
+
+    /// Drop the resync record of `group_id` and every answer kept for it.
+    pub(crate) fn forget_resync(&self, group_id: &[u8]) -> Result<(), KvError> {
+        self.forget_resync_kept(group_id)?;
+        self.kv.delete(&storage_key(NS_RESYNC, group_id))
+    }
+
+    /// The answers kept for `group_id` ([`NS_RESYNC_KEPT`]), oldest first.
+    /// One that does not read is dropped.
+    pub(crate) fn resync_kept(&self, group_id: &[u8]) -> Result<Vec<ResyncKept>, KvError> {
+        let prefix = storage_key(NS_RESYNC_KEPT, &resync_kept_key(group_id, ""));
+        let mut out: Vec<ResyncKept> = Vec::new();
+        for (key, value) in self.kv.scan(&prefix)? {
+            match serde_json::from_slice::<ResyncKept>(&value) {
+                Ok(kept) => out.push(kept),
+                Err(_) => self.kv.delete(&key)?,
+            }
+        }
+        out.sort_by_key(|kept| kept.kept_at_ms);
+        Ok(out)
+    }
+
+    /// Keep `answer` for `group_id`: it replaces an older one from the same
+    /// person, and when [`RESYNC_KEPT_MAX`] are kept the oldest goes.
+    pub(crate) fn keep_resync_answer(
+        &self,
+        group_id: &[u8],
+        answer: &ResyncKept,
+    ) -> Result<(), KvError> {
+        let mut kept = self.resync_kept(group_id)?;
+        kept.retain(|k| k.actor != answer.actor);
+        while kept.len() >= RESYNC_KEPT_MAX {
+            let oldest = kept.remove(0);
+            self.forget_resync_answer(group_id, &oldest.actor)?;
+        }
+        self.kv.put(
+            &storage_key(NS_RESYNC_KEPT, &resync_kept_key(group_id, &answer.actor)),
+            &serde_json::to_vec(answer)?,
+        )
+    }
+
+    /// Drop the answer kept for `group_id` from `actor`.
+    pub(crate) fn forget_resync_answer(&self, group_id: &[u8], actor: &str) -> Result<(), KvError> {
+        self.kv.delete(&storage_key(
+            NS_RESYNC_KEPT,
+            &resync_kept_key(group_id, actor),
+        ))
+    }
+
+    /// Drop every answer kept for `group_id`.
+    pub(crate) fn forget_resync_kept(&self, group_id: &[u8]) -> Result<(), KvError> {
+        let prefix = storage_key(NS_RESYNC_KEPT, &resync_kept_key(group_id, ""));
+        for (key, _) in self.kv.scan(&prefix)? {
+            self.kv.delete(&key)?;
+        }
+        Ok(())
+    }
+
+    /// The epoch at which a commit did not open while the copy of
+    /// `group_id` waits there ([`NS_WEDGE_WAIT`]).
+    pub(crate) fn wedge_wait(&self, group_id: &[u8]) -> Result<Option<u64>, KvError> {
+        Ok(self
+            .kv
+            .get(&storage_key(NS_WEDGE_WAIT, group_id))?
+            .and_then(|bytes| <[u8; 8]>::try_from(bytes.as_slice()).ok())
+            .map(u64::from_be_bytes))
+    }
+
+    /// Keep that the copy of `group_id` waits at `epoch` at a commit that
+    /// did not open.
+    pub(crate) fn set_wedge_wait(&self, group_id: &[u8], epoch: u64) -> Result<(), KvError> {
+        self.kv
+            .put(&storage_key(NS_WEDGE_WAIT, group_id), &epoch.to_be_bytes())
+    }
+
+    /// Drop the wedge-wait record of `group_id`.
+    pub(crate) fn forget_wedge_wait(&self, group_id: &[u8]) -> Result<(), KvError> {
+        self.kv.delete(&storage_key(NS_WEDGE_WAIT, group_id))
     }
 
     /// The group state kept for `group_id` when this device forgot it
@@ -3484,6 +3578,41 @@ impl PeachyStorage {
     /// kept now carried none.
     pub(crate) fn forget_remembered_policy(&self, group_id: &[u8]) -> Result<(), KvError> {
         self.kv.delete(&storage_key(NS_REMEMBERED_POLICY, group_id))
+    }
+
+    /// The state kept when this device was stranded from `group_id` by a
+    /// refused commit ([`NS_STRANDED_STATE`]): the epoch it held and that
+    /// state. `None` when none is kept or the record does not read.
+    pub(crate) fn stranded_state(
+        &self,
+        group_id: &[u8],
+    ) -> Result<Option<(u64, Vec<u8>)>, KvError> {
+        Ok(self
+            .kv
+            .get(&storage_key(NS_STRANDED_STATE, group_id))?
+            .and_then(|bytes| {
+                let epoch = u64::from_be_bytes(bytes.get(..8)?.try_into().ok()?);
+                Some((epoch, bytes[8..].to_vec()))
+            }))
+    }
+
+    /// Keep `meta`, held at `epoch`, as the state this device last judged
+    /// valid in `group_id` before a refused commit stranded it.
+    pub(crate) fn set_stranded_state(
+        &self,
+        group_id: &[u8],
+        epoch: u64,
+        meta: &[u8],
+    ) -> Result<(), KvError> {
+        let mut value = epoch.to_be_bytes().to_vec();
+        value.extend_from_slice(meta);
+        self.kv
+            .put(&storage_key(NS_STRANDED_STATE, group_id), &value)
+    }
+
+    /// Drop the stranded state kept for `group_id`.
+    pub(crate) fn forget_stranded_state(&self, group_id: &[u8]) -> Result<(), KvError> {
+        self.kv.delete(&storage_key(NS_STRANDED_STATE, group_id))
     }
 
     /// The report-only roster kept for `group_id` ([`NS_REMEMBERED_UNVOUCHED`]);
@@ -3593,6 +3722,18 @@ impl PeachyStorage {
             self.kv.delete(&key)?;
         }
         Ok(())
+    }
+
+    /// Set the epoch mark of `group_id` to exactly `mark` (`None`: no mark),
+    /// lowering it too: only for undoing the mark an unconfirmed copy raised,
+    /// which was never anybody's but its own
+    /// ([`crate::group::Client::resync_join`]).
+    pub(crate) fn set_epoch_mark(&self, group_id: &[u8], mark: Option<u64>) -> Result<(), KvError> {
+        let key = storage_key(NS_EPOCH_MARK, group_id);
+        match mark {
+            Some(epoch) => self.kv.put(&key, &epoch.to_be_bytes()),
+            None => self.kv.delete(&key),
+        }
     }
 
     /// Raise the epoch mark of `group_id` to `epoch`; a no-op when it is
@@ -4072,6 +4213,29 @@ impl PeachyStorage {
 
     // ---- Internals ----------------------------------------------------------
 
+    /// The epochs whose leaves records `group` (its serialized id) holds.
+    fn past_leaves_known(&self, group: &[u8]) -> Result<std::collections::BTreeSet<u64>, KvError> {
+        match self.kv.get(&storage_key(NS_PAST_LEAVES_INDEX, group))? {
+            Some(bytes) => Ok(self.kv.decoded(serde_json::from_slice(&bytes))?),
+            None => Ok(std::collections::BTreeSet::new()),
+        }
+    }
+
+    /// Delete `group`'s leaves records for `known`, and its index.
+    fn forget_past_leaves(
+        &self,
+        group: &[u8],
+        known: &std::collections::BTreeSet<u64>,
+    ) -> Result<(), KvError> {
+        for epoch in known {
+            self.kv.delete(&past_leaves_key(group, *epoch))?;
+        }
+        if !known.is_empty() {
+            self.kv.delete(&storage_key(NS_PAST_LEAVES_INDEX, group))?;
+        }
+        Ok(())
+    }
+
     /// OpenMLS's state is its secrets (epoch secrets, ratchet keys, private
     /// keys), so every value this glue writes and reads is wiped: written in a
     /// buffer sized before the first byte ([`json_unspilled`]) and wiped once
@@ -4236,9 +4400,110 @@ pub(crate) fn json_unspilled<V: serde::Serialize + ?Sized>(
     Ok(out)
 }
 
+/// The key one past epoch's leaves record lives under: the group's
+/// serialized id, then the epoch (big-endian), so a group's records sort by
+/// epoch.
+fn past_leaves_key(group: &[u8], epoch: u64) -> Vec<u8> {
+    let mut key = Vec::with_capacity(group.len() + 8);
+    key.extend_from_slice(group);
+    key.extend_from_slice(&epoch.to_be_bytes());
+    storage_key(NS_PAST_LEAVES, &key)
+}
+
 /// `len(group_id) as u32 BE || group_id || actor_id`: length-prefixed so one
 /// group id can never be read as the prefix of another.
 /// The key a [`NS_CARRIED_LEAVE`] record lives under: the group id with its
+/// The most resync answers kept per group ([`NS_RESYNC_KEPT`]).
+pub(crate) const RESYNC_KEPT_MAX: usize = 6;
+
+/// A group's RESYNC RECORD ([`NS_RESYNC`]): whom this device asks, how
+/// often it has, and, while it holds a copy that is not settled, what that
+/// copy is (docs/delivery.md §A device back in by itself).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ResyncRecord {
+    /// The other people this account's own records name for the group,
+    /// lowercase: never this device's person, never a bot.
+    pub people: Vec<String>,
+    /// 1 when `people` holds one person, else 2.
+    pub need: u8,
+    /// Whether `people` came from the account's records (`resync_want` was
+    /// given them): asks then name whom they went to (`t`).
+    #[serde(default)]
+    pub named: bool,
+    /// When the last ask went (unix ms); 0: never.
+    pub last_ask_ms: u64,
+    /// Asks sent, for the `c` ask's rotation.
+    pub asks: u32,
+    /// Failed attempts since the last landing.
+    pub retries: u8,
+    /// A failure came after the last ask: the retry ladder's next step is
+    /// due ([`crate::rejoin::resync_ask_due`]).
+    #[serde(default)]
+    pub retry_due: bool,
+    /// The epoch the last resync join produced, until the copy moves past
+    /// it (the join landed): what a refused join still needs the record for.
+    #[serde(default)]
+    pub landing: Option<u64>,
+    /// The copy held while it is unconfirmed.
+    #[serde(default)]
+    pub seat: Option<UnconfirmedSeat>,
+    /// The epoch a settled copy that cannot follow the head is held at.
+    #[serde(default)]
+    pub held_at: Option<u64>,
+}
+
+/// A copy held UNCONFIRMED: joined by a resync, not yet confirmed by
+/// enough of the people its record names.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct UnconfirmedSeat {
+    /// SHA-256 of the joined epoch's serialized GroupContext.
+    pub context: [u8; 32],
+    /// The people who confirmed it so far.
+    pub confirmed: Vec<String>,
+    /// When it joined (unix ms).
+    pub joined_at_ms: u64,
+    /// The group's epoch mark before this join.
+    pub mark_before: Option<u64>,
+}
+
+/// One kept RESYNC ANSWER ([`NS_RESYNC_KEPT`]), opened: what a later join
+/// or rewind is built from, so it does not depend on the key package the
+/// answer was sealed to still being held.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ResyncKept {
+    pub actor: String,
+    pub signer_key: Vec<u8>,
+    pub claims: u8,
+    pub epoch: u64,
+    pub context: [u8; 32],
+    /// The serialized GroupInfo message.
+    pub info: Vec<u8>,
+    pub send_key: Vec<u8>,
+    pub reference: Vec<u8>,
+    pub signature: Vec<u8>,
+    pub kept_at_ms: u64,
+}
+
+impl Drop for ResyncKept {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.send_key);
+    }
+}
+
+/// The key a [`NS_RESYNC_KEPT`] record lives under: the group id with its
+/// length, then the person's actor id (empty for the group's prefix).
+fn resync_kept_key(group_id: &[u8], actor: &str) -> Vec<u8> {
+    let mut key = Vec::with_capacity(4 + group_id.len() + actor.len());
+    key.extend_from_slice(
+        &u32::try_from(group_id.len())
+            .unwrap_or(u32::MAX)
+            .to_be_bytes(),
+    );
+    key.extend_from_slice(group_id);
+    key.extend_from_slice(actor.as_bytes());
+    key
+}
+
 /// length, then the proposal reference.
 fn carried_leave_key(group_id: &[u8], reference: &[u8]) -> Vec<u8> {
     let mut key = Vec::with_capacity(4 + group_id.len() + reference.len());
@@ -4494,11 +4759,52 @@ impl StorageProvider<CURRENT_VERSION> for PeachyStorage {
         group_id: &GroupId,
         message_secrets: &MessageSecrets,
     ) -> Result<(), Self::Error> {
-        self.write(
-            NS_MESSAGE_SECRETS,
-            &serde_json::to_vec(group_id)?,
-            message_secrets,
-        )
+        // In a wide tree, each past epoch's leaves go to a record of their
+        // own, once (crate::past_leaves): written whole on every message,
+        // they made a message cost the group's size four times over. Only
+        // while groups.large_trees is on, and only past the legacy tree
+        // size, since no released core reads the split form.
+        let group = serde_json::to_vec(group_id)?;
+        let known = self.past_leaves_known(&group)?;
+        let split = if self.large_trees.load(Ordering::SeqCst) {
+            // A shape the splitter does not know is stored whole.
+            crate::past_leaves::split(
+                message_secrets,
+                &known,
+                crate::policy::LEGACY_MAX_GROUP_LEAVES,
+            )
+            .ok()
+            .flatten()
+        } else {
+            None
+        };
+        match split {
+            Some(split) => {
+                for (epoch, leaves) in &split.fresh {
+                    self.kv.put(&past_leaves_key(&group, *epoch), leaves)?;
+                }
+                for gone in known.difference(&split.referenced) {
+                    self.kv.delete(&past_leaves_key(&group, *gone))?;
+                }
+                if split.referenced != known {
+                    self.kv.put(
+                        &storage_key(NS_PAST_LEAVES_INDEX, &group),
+                        &serde_json::to_vec(&split.referenced)?,
+                    )?;
+                }
+                self.kv
+                    .put(&storage_key(NS_MESSAGE_SECRETS, &group), &split.main)
+            }
+            // Whole, as OpenMLS serialized it and every released core reads
+            // it, and no leaves record outlives it: a group stored split
+            // before goes back to the whole form here. The record is written
+            // before the leaves go, so no step leaves a marker naming a
+            // deleted record.
+            None => {
+                self.write(NS_MESSAGE_SECRETS, &group, message_secrets)?;
+                self.forget_past_leaves(&group, &known)
+            }
+        }
     }
 
     fn write_resumption_psk_store<
@@ -4740,7 +5046,26 @@ impl StorageProvider<CURRENT_VERSION> for PeachyStorage {
         &self,
         group_id: &GroupId,
     ) -> Result<Option<MessageSecrets>, Self::Error> {
-        self.read(NS_MESSAGE_SECRETS, &serde_json::to_vec(group_id)?)
+        let group = serde_json::to_vec(group_id)?;
+        let Some(main) = self.kv.get(&storage_key(NS_MESSAGE_SECRETS, &group))? else {
+            return Ok(None);
+        };
+        let main = zeroize::Zeroizing::new(main);
+        let mut missing = None;
+        let whole = crate::past_leaves::assemble(&main, |epoch| {
+            match self.kv.get(&past_leaves_key(&group, epoch)) {
+                Ok(found) => found,
+                Err(err) => {
+                    missing = Some(err);
+                    None
+                }
+            }
+        });
+        if let Some(err) = missing {
+            return Err(err);
+        }
+        let whole = self.kv.decoded(whole)?;
+        Ok(Some(self.kv.decoded(serde_json::from_slice(&whole))?))
     }
 
     fn resumption_psk_store<
@@ -4907,7 +5232,10 @@ impl StorageProvider<CURRENT_VERSION> for PeachyStorage {
         &self,
         group_id: &GroupId,
     ) -> Result<(), Self::Error> {
-        self.erase(NS_MESSAGE_SECRETS, &serde_json::to_vec(group_id)?)
+        let group = serde_json::to_vec(group_id)?;
+        let known = self.past_leaves_known(&group)?;
+        self.forget_past_leaves(&group, &known)?;
+        self.erase(NS_MESSAGE_SECRETS, &group)
     }
 
     fn delete_all_resumption_psk_secrets<GroupId: traits::GroupId<CURRENT_VERSION>>(
@@ -5004,6 +5332,54 @@ impl StorageProvider<CURRENT_VERSION> for PeachyStorage {
 mod tests {
     use super::*;
 
+    fn kept_answer(actor: &str, at: u64) -> ResyncKept {
+        ResyncKept {
+            actor: actor.to_owned(),
+            signer_key: vec![1; 32],
+            claims: 1,
+            epoch: 4,
+            context: [2; 32],
+            info: vec![3],
+            send_key: vec![4; 32],
+            reference: vec![5],
+            signature: vec![6; 64],
+            kept_at_ms: at,
+        }
+    }
+
+    /// At most six answers are kept per group, one per person: a newer one
+    /// from the same person replaces the older, and the oldest goes when
+    /// full.
+    #[test]
+    fn kept_resync_answers_are_one_per_person_and_at_most_six() {
+        let storage = PeachyStorage::in_memory();
+        let g = b"group";
+        for (i, actor) in ["a", "b", "c", "d", "e", "f", "g"].iter().enumerate() {
+            storage
+                .keep_resync_answer(g, &kept_answer(actor, 10 + i as u64))
+                .expect("the store answers");
+        }
+        let kept = storage.resync_kept(g).expect("the store answers");
+        assert_eq!(kept.len(), RESYNC_KEPT_MAX);
+        assert!(kept.iter().all(|k| k.actor != "a"), "the oldest went");
+        storage
+            .keep_resync_answer(g, &kept_answer("c", 99))
+            .expect("the store answers");
+        let kept = storage.resync_kept(g).expect("the store answers");
+        assert_eq!(kept.len(), RESYNC_KEPT_MAX);
+        assert_eq!(kept.iter().filter(|k| k.actor == "c").count(), 1);
+        assert_eq!(kept.last().map(|k| k.kept_at_ms), Some(99));
+        assert!(storage
+            .resync_kept(b"other")
+            .expect("the store answers")
+            .is_empty());
+        storage.forget_resync_kept(g).expect("the store answers");
+        assert!(storage
+            .resync_kept(g)
+            .expect("the store answers")
+            .is_empty());
+    }
+
     #[test]
     fn a_leaf_people_record_of_another_version_does_not_read() {
         let people = LeafPeople {
@@ -5072,26 +5448,6 @@ mod tests {
         kv.put(&storage_key(b"abc", b"two"), b"2").expect("put");
         let found = kv.scan(&namespace_prefix(b"ab")).expect("scan");
         assert_eq!(found.len(), 1, "the separator must end the namespace");
-    }
-
-    /// A member driving commits fast in an enrolled group cannot grow the
-    /// kept steward keys past the verifier window, whatever the clock says.
-    #[test]
-    fn the_kept_steward_keys_are_capped_by_count() {
-        let store = PeachyStorage::open(Box::new(MemoryKv::new())).expect("open");
-        let total = COPY_VERIFIERS_KEPT as u64 * 4;
-        for epoch in 1..=total {
-            store
-                .note_steward_key(b"g", epoch, 1_000, &[7; 32])
-                .expect("note");
-        }
-        let kept = store.steward_keys(b"g").expect("read");
-        assert_eq!(kept.len(), COPY_VERIFIERS_KEPT + 1);
-        assert_eq!(
-            kept.first().map(|(at, _, _)| *at),
-            Some(total - COPY_VERIFIERS_KEPT as u64)
-        );
-        assert_eq!(kept.last().map(|(at, _, _)| *at), Some(total));
     }
 
     #[test]

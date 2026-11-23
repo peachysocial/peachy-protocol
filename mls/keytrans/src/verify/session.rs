@@ -147,7 +147,7 @@ pub(crate) fn run<'p, T>(
             auditor_tree_heads,
         } => {
             let k = auditor_sizes.len();
-            let slots = verify_updated(
+            let verified = verify_updated(
                 deployment,
                 state,
                 previous,
@@ -163,9 +163,9 @@ pub(crate) fn run<'p, T>(
                 tree_size: n,
                 full_subtrees: fin.roots.full_subtrees.clone(),
                 frontier: frontier_entries,
-                tree_head: tree_head.clone(),
-                auditor_tree_heads: auditor_tree_heads.clone(),
-                slots,
+                tree_head: verified.tree_head,
+                auditor_tree_heads: verified.auditor_tree_heads,
+                slots: verified.slots,
             }
         }
     };
@@ -184,7 +184,8 @@ pub(crate) fn run<'p, T>(
 }
 
 /// Retains a verified view, dropping the distinguished entries a windowed
-/// definition of recent no longer covers.
+/// definition of recent no longer covers and the live slot's keys a later
+/// instance replaced ([`ClientState::retire_replaced_auditors`]).
 pub(crate) fn commit(deployment: &Deployment, state: &mut ClientState, view: View) {
     if let Recency::Window(w) = deployment.recency {
         let rightmost = view.rightmost_timestamp();
@@ -192,5 +193,6 @@ pub(crate) fn commit(deployment: &Deployment, state: &mut ClientState, view: Vie
             .distinguished
             .retain(|d| rightmost.saturating_sub(d.entry.timestamp) < w);
     }
+    state.retire_replaced_auditors(deployment, &view);
     state.view = Some(view);
 }

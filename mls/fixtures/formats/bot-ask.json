@@ -1,0 +1,874 @@
+{
+  "_about": [
+    "Golden cases for asking a community's admins to approve a bot, and for their decline: two lane frames, hint 3, sent in the community's own group (the group that holds `bap`). Approving is not a frame: it is the admin's commit that adds the bot to `bap.ok` (bot-meta.json).",
+    "Normative: docs/bots.md §Asking for a bot.",
+    "The ask: `{\"peachy\":\"bot-ask\",\"v\":1,\"a\",\"why\",\"z\"}`. `a` is the bot's actor id (a UUID, read case-insensitively and lowercased); `why` the asker's reason, a string of at most `maxWhy` code points with no control character, possibly empty; `z` the salt, standard padded base64 of 16 bytes. Who asks is the sender's credential, never the frame.",
+    "The decline: `{\"peachy\":\"bot-decline\",\"v\":1,\"a\",\"to\",\"z\"}`. `a` the bot, `to` the asker's actor id, both UUIDs read as `a` is.",
+    "Every member's device is sent both frames, as it is every frame in the group; only admins' apps draw an ask, and only the asker's apps draw a decline. A frame from a bot leaf is dropped. A waiting ask lapses `waitDays` after it arrived.",
+    "Parsing is strict JSON, as for reactions: a duplicate key (compared after unescaping, at any depth) or a trailing comma makes the payload not one of these. An unknown extra key is ignored.",
+    "`encode` gives a frame in long names (an ask's `bot`, `why`, `salt`; a decline's `bot`, `asker`, `salt`), the exact keys of its wire, and what parsing it back gives. `parse` gives a wire and what a reader reads, with `kind` (`ask` or `decline`), or null. `receive` gives a parsed frame, the group's `bap` (null when absent), its `adm`, the sender (`from`, `fromBot`), the reading device's account (`me`) and whether it holds a waiting ask by that asker for that bot (`waiting`), and what the device does: for an ask `wait` (an admin's device lists it under Waiting) or `drop`; for a decline `declined` (the asker's device draws \"didn't approve\"), `clear` (another admin's device takes the ask off Waiting) or `drop`.",
+    "`approvedHere`: whether a bot is approved in a community, which the adder's sheet, the @ picker and the ask sheet read: approval is off (`bap` null, absent, or `on` false), or the bot is in `bap.ok`. Nothing else approves it: not the bot's owner being a member, and not the community's own organization owning it. An organization's own bots are listed in `bap.ok` by the commit of the admin who makes the bot or moves it in. A company community's founding writes `bap` on (Asking for a bot).",
+    "`sendPath` (beside `cases`): whether a person's device sends a frame to a bot leaf as far as community approval goes, on every send path, on top of the addressing rules (bot-addressing.json `address`). Commits and Welcomes always go, so the bot's tree never forks. Anything else goes only when every community in `communities` approves the bot (`approvedHere`): the communities of the group that the sending person is in and whose own group the device holds, each with its `bap` as read. No community: it goes.",
+    "Ids, handles, names and keys in these cases are test values; nothing here is, or could be mistaken for, a real one.",
+    "To replay: run each case through your own implementation of the format and compare the result with the case's expectation, field by field."
+  ],
+  "maxWhy": 500,
+  "waitDays": 30,
+  "cases": [
+    {
+      "id": "encode/ask",
+      "why": "Every key of an ask is written.",
+      "call": "encode",
+      "frame": {
+        "kind": "ask",
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+        "why": "Our run club logs routes with it.",
+        "salt": "oKGio6SlpqeoqaqrrK2urw=="
+      },
+      "keys": [
+        "a",
+        "peachy",
+        "v",
+        "why",
+        "z"
+      ],
+      "expect": {
+        "kind": "ask",
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+        "why": "Our run club logs routes with it.",
+        "salt": "oKGio6SlpqeoqaqrrK2urw=="
+      }
+    },
+    {
+      "id": "encode/decline",
+      "why": "Every key of a decline is written.",
+      "call": "encode",
+      "frame": {
+        "kind": "decline",
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+        "asker": "44444444-4444-4444-8444-444444444444",
+        "salt": "oKGio6SlpqeoqaqrrK2urw=="
+      },
+      "keys": [
+        "a",
+        "peachy",
+        "to",
+        "v",
+        "z"
+      ],
+      "expect": {
+        "kind": "decline",
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+        "asker": "44444444-4444-4444-8444-444444444444",
+        "salt": "oKGio6SlpqeoqaqrrK2urw=="
+      }
+    },
+    {
+      "id": "parse/ask",
+      "why": "The canonical ask.",
+      "call": "parse",
+      "wire": "{\"peachy\":\"bot-ask\",\"v\":1,\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"why\":\"Our run club logs routes with it.\",\"z\":\"oKGio6SlpqeoqaqrrK2urw==\"}",
+      "expect": {
+        "kind": "ask",
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+        "why": "Our run club logs routes with it.",
+        "salt": "oKGio6SlpqeoqaqrrK2urw=="
+      }
+    },
+    {
+      "id": "parse/ask-empty-why",
+      "why": "A reason may be empty; whether one is required is the group's `bap.why`.",
+      "call": "parse",
+      "wire": "{\"peachy\":\"bot-ask\",\"v\":1,\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"why\":\"\",\"z\":\"oKGio6SlpqeoqaqrrK2urw==\"}",
+      "expect": {
+        "kind": "ask",
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+        "why": "",
+        "salt": "oKGio6SlpqeoqaqrrK2urw=="
+      }
+    },
+    {
+      "id": "parse/ask-upper-case-bot",
+      "why": "Ids are read case-insensitively and lowercased.",
+      "call": "parse",
+      "wire": "{\"peachy\":\"bot-ask\",\"v\":1,\"a\":\"B0B0B0B0-0000-4000-8000-000000000001\",\"why\":\"Our run club logs routes with it.\",\"z\":\"oKGio6SlpqeoqaqrrK2urw==\"}",
+      "expect": {
+        "kind": "ask",
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+        "why": "Our run club logs routes with it.",
+        "salt": "oKGio6SlpqeoqaqrrK2urw=="
+      }
+    },
+    {
+      "id": "parse/ask-unknown-key",
+      "why": "An unknown key is ignored.",
+      "call": "parse",
+      "wire": "{\"peachy\":\"bot-ask\",\"v\":1,\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"why\":\"Our run club logs routes with it.\",\"z\":\"oKGio6SlpqeoqaqrrK2urw==\",\"note\":\"later\"}",
+      "expect": {
+        "kind": "ask",
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+        "why": "Our run club logs routes with it.",
+        "salt": "oKGio6SlpqeoqaqrrK2urw=="
+      }
+    },
+    {
+      "id": "parse/ask-why-at-cap",
+      "why": "`maxWhy` code points read.",
+      "call": "parse",
+      "wire": "{\"peachy\":\"bot-ask\",\"v\":1,\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"why\":\"🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃\",\"z\":\"oKGio6SlpqeoqaqrrK2urw==\"}",
+      "expect": {
+        "kind": "ask",
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+        "why": "🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃",
+        "salt": "oKGio6SlpqeoqaqrrK2urw=="
+      }
+    },
+    {
+      "id": "parse/ask-why-over-cap",
+      "why": "One more does not.",
+      "call": "parse",
+      "wire": "{\"peachy\":\"bot-ask\",\"v\":1,\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"why\":\"🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃🏃\",\"z\":\"oKGio6SlpqeoqaqrrK2urw==\"}",
+      "expect": null
+    },
+    {
+      "id": "parse/ask-why-control",
+      "why": "No control character.",
+      "call": "parse",
+      "wire": "{\"peachy\":\"bot-ask\",\"v\":1,\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"why\":\"line\\nbreak\",\"z\":\"oKGio6SlpqeoqaqrrK2urw==\"}",
+      "expect": null
+    },
+    {
+      "id": "parse/ask-no-why",
+      "why": "`why` is always written.",
+      "call": "parse",
+      "wire": "{\"peachy\":\"bot-ask\",\"v\":1,\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"z\":\"oKGio6SlpqeoqaqrrK2urw==\"}",
+      "expect": null
+    },
+    {
+      "id": "parse/ask-why-not-string",
+      "why": "`why` is a string.",
+      "call": "parse",
+      "wire": "{\"peachy\":\"bot-ask\",\"v\":1,\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"why\":7,\"z\":\"oKGio6SlpqeoqaqrrK2urw==\"}",
+      "expect": null
+    },
+    {
+      "id": "parse/ask-bad-bot",
+      "why": "`a` is a UUID.",
+      "call": "parse",
+      "wire": "{\"peachy\":\"bot-ask\",\"v\":1,\"a\":\"tower\",\"why\":\"Our run club logs routes with it.\",\"z\":\"oKGio6SlpqeoqaqrrK2urw==\"}",
+      "expect": null
+    },
+    {
+      "id": "parse/ask-no-salt",
+      "why": "Every resendable lane frame carries `z`.",
+      "call": "parse",
+      "wire": "{\"peachy\":\"bot-ask\",\"v\":1,\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"why\":\"Our run club logs routes with it.\"}",
+      "expect": null
+    },
+    {
+      "id": "parse/ask-version-2",
+      "why": "Only version 1 is read.",
+      "call": "parse",
+      "wire": "{\"peachy\":\"bot-ask\",\"v\":2,\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"why\":\"Our run club logs routes with it.\",\"z\":\"oKGio6SlpqeoqaqrrK2urw==\"}",
+      "expect": null
+    },
+    {
+      "id": "parse/ask-duplicate-key",
+      "why": "Strict: two `a`s.",
+      "call": "parse",
+      "wire": "{\"peachy\":\"bot-ask\",\"v\":1,\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"why\":\"Our run club logs routes with it.\",\"z\":\"oKGio6SlpqeoqaqrrK2urw==\",\"a\":\"b0b0b0b0-0000-4000-8000-000000000002\"}",
+      "expect": null
+    },
+    {
+      "id": "parse/decline",
+      "why": "The canonical decline.",
+      "call": "parse",
+      "wire": "{\"peachy\":\"bot-decline\",\"v\":1,\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"to\":\"44444444-4444-4444-8444-444444444444\",\"z\":\"oKGio6SlpqeoqaqrrK2urw==\"}",
+      "expect": {
+        "kind": "decline",
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+        "asker": "44444444-4444-4444-8444-444444444444",
+        "salt": "oKGio6SlpqeoqaqrrK2urw=="
+      }
+    },
+    {
+      "id": "parse/decline-no-asker",
+      "why": "A decline names its asker.",
+      "call": "parse",
+      "wire": "{\"peachy\":\"bot-decline\",\"v\":1,\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"z\":\"oKGio6SlpqeoqaqrrK2urw==\"}",
+      "expect": null
+    },
+    {
+      "id": "parse/decline-bad-asker",
+      "why": "`to` is a UUID.",
+      "call": "parse",
+      "wire": "{\"peachy\":\"bot-decline\",\"v\":1,\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"to\":\"dee\",\"z\":\"oKGio6SlpqeoqaqrrK2urw==\"}",
+      "expect": null
+    },
+    {
+      "id": "receive/ask-admin",
+      "why": "An admin's device lists an ask the group takes.",
+      "call": "receive",
+      "frame": {
+        "kind": "ask",
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+        "why": "Our run club logs routes with it.",
+        "salt": "oKGio6SlpqeoqaqrrK2urw=="
+      },
+      "bap": {
+        "on": true,
+        "ask": true,
+        "why": false,
+        "ok": []
+      },
+      "adm": [
+        "11111111-1111-4111-8111-111111111111"
+      ],
+      "from": "44444444-4444-4444-8444-444444444444",
+      "fromBot": false,
+      "me": "11111111-1111-4111-8111-111111111111",
+      "waiting": false,
+      "expect": "wait"
+    },
+    {
+      "id": "receive/ask-member",
+      "why": "Anyone else's device is sent it and draws nothing.",
+      "call": "receive",
+      "frame": {
+        "kind": "ask",
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+        "why": "Our run club logs routes with it.",
+        "salt": "oKGio6SlpqeoqaqrrK2urw=="
+      },
+      "bap": {
+        "on": true,
+        "ask": true,
+        "why": false,
+        "ok": []
+      },
+      "adm": [
+        "11111111-1111-4111-8111-111111111111"
+      ],
+      "from": "44444444-4444-4444-8444-444444444444",
+      "fromBot": false,
+      "me": "22222222-2222-4222-8222-222222222222",
+      "waiting": false,
+      "expect": "drop"
+    },
+    {
+      "id": "receive/ask-own",
+      "why": "The asker's other devices draw \"Asked · waiting\" from the asker's own send, not from the frame.",
+      "call": "receive",
+      "frame": {
+        "kind": "ask",
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+        "why": "Our run club logs routes with it.",
+        "salt": "oKGio6SlpqeoqaqrrK2urw=="
+      },
+      "bap": {
+        "on": true,
+        "ask": true,
+        "why": false,
+        "ok": []
+      },
+      "adm": [
+        "11111111-1111-4111-8111-111111111111"
+      ],
+      "from": "44444444-4444-4444-8444-444444444444",
+      "fromBot": false,
+      "me": "44444444-4444-4444-8444-444444444444",
+      "waiting": false,
+      "expect": "drop"
+    },
+    {
+      "id": "receive/ask-no-approval",
+      "why": "A group that holds no `bap` has nothing to ask.",
+      "call": "receive",
+      "frame": {
+        "kind": "ask",
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+        "why": "Our run club logs routes with it.",
+        "salt": "oKGio6SlpqeoqaqrrK2urw=="
+      },
+      "bap": null,
+      "adm": [
+        "11111111-1111-4111-8111-111111111111"
+      ],
+      "from": "44444444-4444-4444-8444-444444444444",
+      "fromBot": false,
+      "me": "11111111-1111-4111-8111-111111111111",
+      "waiting": false,
+      "expect": "drop"
+    },
+    {
+      "id": "receive/ask-approval-off",
+      "why": "Only approved bots is off.",
+      "call": "receive",
+      "frame": {
+        "kind": "ask",
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+        "why": "Our run club logs routes with it.",
+        "salt": "oKGio6SlpqeoqaqrrK2urw=="
+      },
+      "bap": {
+        "on": false,
+        "ask": true,
+        "why": false,
+        "ok": []
+      },
+      "adm": [
+        "11111111-1111-4111-8111-111111111111"
+      ],
+      "from": "44444444-4444-4444-8444-444444444444",
+      "fromBot": false,
+      "me": "11111111-1111-4111-8111-111111111111",
+      "waiting": false,
+      "expect": "drop"
+    },
+    {
+      "id": "receive/ask-asking-off",
+      "why": "Members can ask is off (as in an unreadable `bap`: on, with asking off).",
+      "call": "receive",
+      "frame": {
+        "kind": "ask",
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+        "why": "Our run club logs routes with it.",
+        "salt": "oKGio6SlpqeoqaqrrK2urw=="
+      },
+      "bap": {
+        "on": true,
+        "ask": false,
+        "why": false,
+        "ok": []
+      },
+      "adm": [
+        "11111111-1111-4111-8111-111111111111"
+      ],
+      "from": "44444444-4444-4444-8444-444444444444",
+      "fromBot": false,
+      "me": "11111111-1111-4111-8111-111111111111",
+      "waiting": false,
+      "expect": "drop"
+    },
+    {
+      "id": "receive/ask-why-required",
+      "why": "Ask them why is on and the reason is empty.",
+      "call": "receive",
+      "frame": {
+        "kind": "ask",
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+        "why": "",
+        "salt": "oKGio6SlpqeoqaqrrK2urw=="
+      },
+      "bap": {
+        "on": true,
+        "ask": true,
+        "why": true,
+        "ok": []
+      },
+      "adm": [
+        "11111111-1111-4111-8111-111111111111"
+      ],
+      "from": "44444444-4444-4444-8444-444444444444",
+      "fromBot": false,
+      "me": "11111111-1111-4111-8111-111111111111",
+      "waiting": false,
+      "expect": "drop"
+    },
+    {
+      "id": "receive/ask-why-given",
+      "why": "Ask them why is on and there is a reason.",
+      "call": "receive",
+      "frame": {
+        "kind": "ask",
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+        "why": "Our run club logs routes with it.",
+        "salt": "oKGio6SlpqeoqaqrrK2urw=="
+      },
+      "bap": {
+        "on": true,
+        "ask": true,
+        "why": true,
+        "ok": []
+      },
+      "adm": [
+        "11111111-1111-4111-8111-111111111111"
+      ],
+      "from": "44444444-4444-4444-8444-444444444444",
+      "fromBot": false,
+      "me": "11111111-1111-4111-8111-111111111111",
+      "waiting": false,
+      "expect": "wait"
+    },
+    {
+      "id": "receive/ask-already-approved",
+      "why": "A bot already in `ok` has nothing to wait for.",
+      "call": "receive",
+      "frame": {
+        "kind": "ask",
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+        "why": "Our run club logs routes with it.",
+        "salt": "oKGio6SlpqeoqaqrrK2urw=="
+      },
+      "bap": {
+        "on": true,
+        "ask": true,
+        "why": false,
+        "ok": [
+          "b0b0b0b0-0000-4000-8000-000000000001"
+        ]
+      },
+      "adm": [
+        "11111111-1111-4111-8111-111111111111"
+      ],
+      "from": "44444444-4444-4444-8444-444444444444",
+      "fromBot": false,
+      "me": "11111111-1111-4111-8111-111111111111",
+      "waiting": false,
+      "expect": "drop"
+    },
+    {
+      "id": "receive/ask-from-bot",
+      "why": "A bot leaf never asks.",
+      "call": "receive",
+      "frame": {
+        "kind": "ask",
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+        "why": "Our run club logs routes with it.",
+        "salt": "oKGio6SlpqeoqaqrrK2urw=="
+      },
+      "bap": {
+        "on": true,
+        "ask": true,
+        "why": false,
+        "ok": []
+      },
+      "adm": [
+        "11111111-1111-4111-8111-111111111111"
+      ],
+      "from": "b0b0b0b0-0000-4000-8000-000000000001",
+      "fromBot": true,
+      "me": "11111111-1111-4111-8111-111111111111",
+      "waiting": false,
+      "expect": "drop"
+    },
+    {
+      "id": "receive/ask-from-admin",
+      "why": "An admin approves rather than asks; an admin's ask is dropped.",
+      "call": "receive",
+      "frame": {
+        "kind": "ask",
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+        "why": "Our run club logs routes with it.",
+        "salt": "oKGio6SlpqeoqaqrrK2urw=="
+      },
+      "bap": {
+        "on": true,
+        "ask": true,
+        "why": false,
+        "ok": []
+      },
+      "adm": [
+        "11111111-1111-4111-8111-111111111111",
+        "33333333-3333-4333-8333-333333333333"
+      ],
+      "from": "11111111-1111-4111-8111-111111111111",
+      "fromBot": false,
+      "me": "33333333-3333-4333-8333-333333333333",
+      "waiting": false,
+      "expect": "drop"
+    },
+    {
+      "id": "receive/decline-asker",
+      "why": "The asker's device draws \"didn't approve\" and stops waiting.",
+      "call": "receive",
+      "frame": {
+        "kind": "decline",
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+        "asker": "44444444-4444-4444-8444-444444444444",
+        "salt": "oKGio6SlpqeoqaqrrK2urw=="
+      },
+      "bap": {
+        "on": true,
+        "ask": true,
+        "why": false,
+        "ok": []
+      },
+      "adm": [
+        "11111111-1111-4111-8111-111111111111"
+      ],
+      "from": "11111111-1111-4111-8111-111111111111",
+      "fromBot": false,
+      "me": "44444444-4444-4444-8444-444444444444",
+      "waiting": true,
+      "expect": "declined"
+    },
+    {
+      "id": "receive/decline-asker-not-waiting",
+      "why": "Nothing waits on this device: nothing to draw.",
+      "call": "receive",
+      "frame": {
+        "kind": "decline",
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+        "asker": "44444444-4444-4444-8444-444444444444",
+        "salt": "oKGio6SlpqeoqaqrrK2urw=="
+      },
+      "bap": {
+        "on": true,
+        "ask": true,
+        "why": false,
+        "ok": []
+      },
+      "adm": [
+        "11111111-1111-4111-8111-111111111111"
+      ],
+      "from": "11111111-1111-4111-8111-111111111111",
+      "fromBot": false,
+      "me": "44444444-4444-4444-8444-444444444444",
+      "waiting": false,
+      "expect": "drop"
+    },
+    {
+      "id": "receive/decline-other-admin",
+      "why": "Another admin's device takes the ask off Waiting.",
+      "call": "receive",
+      "frame": {
+        "kind": "decline",
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+        "asker": "44444444-4444-4444-8444-444444444444",
+        "salt": "oKGio6SlpqeoqaqrrK2urw=="
+      },
+      "bap": {
+        "on": true,
+        "ask": true,
+        "why": false,
+        "ok": []
+      },
+      "adm": [
+        "11111111-1111-4111-8111-111111111111",
+        "33333333-3333-4333-8333-333333333333"
+      ],
+      "from": "11111111-1111-4111-8111-111111111111",
+      "fromBot": false,
+      "me": "33333333-3333-4333-8333-333333333333",
+      "waiting": true,
+      "expect": "clear"
+    },
+    {
+      "id": "receive/decline-member",
+      "why": "Anyone else's device draws nothing.",
+      "call": "receive",
+      "frame": {
+        "kind": "decline",
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+        "asker": "44444444-4444-4444-8444-444444444444",
+        "salt": "oKGio6SlpqeoqaqrrK2urw=="
+      },
+      "bap": {
+        "on": true,
+        "ask": true,
+        "why": false,
+        "ok": []
+      },
+      "adm": [
+        "11111111-1111-4111-8111-111111111111"
+      ],
+      "from": "11111111-1111-4111-8111-111111111111",
+      "fromBot": false,
+      "me": "22222222-2222-4222-8222-222222222222",
+      "waiting": false,
+      "expect": "drop"
+    },
+    {
+      "id": "receive/decline-not-admin",
+      "why": "Only an admin declines: a decline from anyone else is dropped everywhere.",
+      "call": "receive",
+      "frame": {
+        "kind": "decline",
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+        "asker": "44444444-4444-4444-8444-444444444444",
+        "salt": "oKGio6SlpqeoqaqrrK2urw=="
+      },
+      "bap": {
+        "on": true,
+        "ask": true,
+        "why": false,
+        "ok": []
+      },
+      "adm": [
+        "11111111-1111-4111-8111-111111111111"
+      ],
+      "from": "22222222-2222-4222-8222-222222222222",
+      "fromBot": false,
+      "me": "44444444-4444-4444-8444-444444444444",
+      "waiting": true,
+      "expect": "drop"
+    },
+    {
+      "id": "receive/decline-from-bot",
+      "why": "A bot leaf never declines.",
+      "call": "receive",
+      "frame": {
+        "kind": "decline",
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+        "asker": "44444444-4444-4444-8444-444444444444",
+        "salt": "oKGio6SlpqeoqaqrrK2urw=="
+      },
+      "bap": {
+        "on": true,
+        "ask": true,
+        "why": false,
+        "ok": []
+      },
+      "adm": [
+        "11111111-1111-4111-8111-111111111111"
+      ],
+      "from": "b0b0b0b0-0000-4000-8000-000000000001",
+      "fromBot": true,
+      "me": "44444444-4444-4444-8444-444444444444",
+      "waiting": true,
+      "expect": "drop"
+    },
+    {
+      "id": "approvedHere/approval-off",
+      "why": "Approval is off: every bot is approved.",
+      "call": "approvedHere",
+      "bap": {
+        "on": false,
+        "ask": true,
+        "why": false,
+        "ok": []
+      },
+      "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+      "expect": true
+    },
+    {
+      "id": "approvedHere/no-approval",
+      "why": "No `bap` at all: no approval, every bot is approved.",
+      "call": "approvedHere",
+      "bap": null,
+      "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+      "expect": true
+    },
+    {
+      "id": "approvedHere/listed",
+      "why": "Listed in `bap.ok`.",
+      "call": "approvedHere",
+      "bap": {
+        "on": true,
+        "ask": true,
+        "why": false,
+        "ok": [
+          "b0b0b0b0-0000-4000-8000-000000000001"
+        ]
+      },
+      "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+      "expect": true
+    },
+    {
+      "id": "approvedHere/not-listed",
+      "why": "Approval on and the bot not listed: not approved, whoever owns it, the community's own organization included.",
+      "call": "approvedHere",
+      "bap": {
+        "on": true,
+        "ask": true,
+        "why": false,
+        "ok": []
+      },
+      "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+      "expect": false
+    },
+    {
+      "id": "approvedHere/listed-other",
+      "why": "Another bot listed approves only that bot.",
+      "call": "approvedHere",
+      "bap": {
+        "on": true,
+        "ask": true,
+        "why": false,
+        "ok": [
+          "b0b0b0b0-0000-4000-8000-000000000002"
+        ]
+      },
+      "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+      "expect": false
+    },
+    {
+      "id": "approvedHere/unreadable-bap",
+      "why": "An unreadable `bap` reads as on with nothing approved.",
+      "call": "approvedHere",
+      "bap": {
+        "on": true,
+        "ask": false,
+        "why": false,
+        "ok": []
+      },
+      "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+      "expect": false
+    }
+  ],
+  "sendPath": [
+    {
+      "id": "sendPath/approved",
+      "why": "Every community approves: a message goes.",
+      "frame": "transcript",
+      "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+      "communities": [
+        {
+          "c": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "bap": null
+        },
+        {
+          "c": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "bap": {
+            "on": true,
+            "ask": true,
+            "why": false,
+            "ok": [
+              "b0b0b0b0-0000-4000-8000-000000000001"
+            ]
+          }
+        }
+      ],
+      "expect": true
+    },
+    {
+      "id": "sendPath/guest-declines",
+      "why": "A guest community that has not approved the bot: its members send it no message.",
+      "frame": "transcript",
+      "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+      "communities": [
+        {
+          "c": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "bap": null
+        },
+        {
+          "c": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "bap": {
+            "on": true,
+            "ask": true,
+            "why": false,
+            "ok": []
+          }
+        }
+      ],
+      "expect": false
+    },
+    {
+      "id": "sendPath/reaction",
+      "why": "Nor a reaction.",
+      "frame": "reaction",
+      "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+      "communities": [
+        {
+          "c": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "bap": {
+            "on": true,
+            "ask": true,
+            "why": false,
+            "ok": []
+          }
+        }
+      ],
+      "expect": false
+    },
+    {
+      "id": "sendPath/edit",
+      "why": "Nor an edit.",
+      "frame": "edit",
+      "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+      "communities": [
+        {
+          "c": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "bap": {
+            "on": true,
+            "ask": true,
+            "why": false,
+            "ok": []
+          }
+        }
+      ],
+      "expect": false
+    },
+    {
+      "id": "sendPath/history",
+      "why": "Nor a history share that names it.",
+      "frame": "history-naming-bot",
+      "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+      "communities": [
+        {
+          "c": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "bap": {
+            "on": true,
+            "ask": true,
+            "why": false,
+            "ok": []
+          }
+        }
+      ],
+      "expect": false
+    },
+    {
+      "id": "sendPath/commit",
+      "why": "A commit always goes.",
+      "frame": "commit",
+      "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+      "communities": [
+        {
+          "c": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "bap": {
+            "on": true,
+            "ask": true,
+            "why": false,
+            "ok": []
+          }
+        }
+      ],
+      "expect": true
+    },
+    {
+      "id": "sendPath/welcome",
+      "why": "A Welcome always goes.",
+      "frame": "welcome",
+      "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+      "communities": [
+        {
+          "c": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "bap": {
+            "on": true,
+            "ask": true,
+            "why": false,
+            "ok": []
+          }
+        }
+      ],
+      "expect": true
+    },
+    {
+      "id": "sendPath/no-community",
+      "why": "A member of a group brought in who is in none of its communities: nothing to approve.",
+      "frame": "transcript",
+      "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+      "communities": [],
+      "expect": true
+    },
+    {
+      "id": "sendPath/approval-off",
+      "why": "Approval off in the only community.",
+      "frame": "transcript",
+      "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+      "communities": [
+        {
+          "c": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "bap": {
+            "on": false,
+            "ask": true,
+            "why": false,
+            "ok": []
+          }
+        }
+      ],
+      "expect": true
+    }
+  ]
+}

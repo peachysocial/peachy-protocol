@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! Key transparency for Peachy: the verifier and prover of a public, audited
 //! log of every account's keys, built on
-//! draft-ietf-keytrans-protocol-05 in third-party auditing mode. No client
-//! uses it and Peachy runs no log.
+//! draft-ietf-keytrans-protocol-05 in third-party auditing mode. The MLS
+//! core links it and verifies through it; the log's side (features `prover`
+//! and `auditor`) is built for Node in `mls/keytrans-node`.
 //!
 //! No I/O, no async, no clock and no randomness: timestamps and commitment
 //! openings come in as arguments, so the same code can run in the MLS core

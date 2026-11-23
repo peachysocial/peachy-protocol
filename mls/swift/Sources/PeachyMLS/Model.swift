@@ -81,6 +81,72 @@ public struct CommitBundle: Hashable, Sendable {
     }
 }
 
+/// One leaf for ``MLSClient/groupRemoveWithMeta(groupID:leaves:newMeta:)``:
+/// its index and the ``RosterEntry/leafKey`` of the
+/// roster entry the index came from, as ``MLSClient/removeMember(groupID:leafIndex:leafKey:)``
+/// takes them.
+public struct LeafToRemove: Hashable, Sendable {
+    public let leafIndex: UInt32
+    public let expectedLeafKey: Data
+
+    public init(leafIndex: UInt32, expectedLeafKey: Data) {
+        self.leafIndex = leafIndex
+        self.expectedLeafKey = expectedLeafKey
+    }
+}
+
+/// Who committed the commit ``MLSClient/processCommit(groupID:message:)`` just
+/// refused (``MLSClient/refusedCommitter(groupID:message:)``;
+/// docs/bots.md §Stopping a bot): its committer's leaf in this
+/// device's tree, and the bot's actor id when that leaf is a bot's.
+public struct RefusedCommitter: Hashable, Sendable {
+    /// The committer's leaf index in the tree at this device's epoch.
+    public let leafIndex: UInt32
+    /// The bot's actor id when the committer's leaf is a bot's (its
+    /// credential a `pdc3`); nil for a person's leaf.
+    public let bot: String?
+
+    public init(leafIndex: UInt32, bot: String?) {
+        self.leafIndex = leafIndex
+        self.bot = bot
+    }
+
+    /// Whether the committer's leaf is a bot's.
+    public var isBot: Bool { bot != nil }
+}
+
+/// What ``MLSClient/groupMemberKind(groupID:position:)`` read off one roster
+/// entry (docs/mls-core.md §Bot doors): a person's leaf, or a bot's
+/// (its verified credential a `pdc3`). A credential names no owner, so the
+/// core reads every leaf with `ownerKind` `.none` and an empty `owner`; a
+/// device takes a bot's owner from GetBot. A kind this build has no name for
+/// reads as a person's, which seats nothing as a bot.
+public struct MemberKind: Hashable, Sendable {
+    public enum Kind: Hashable, Sendable { case person, bot }
+    public enum OwnerKind: Hashable, Sendable { case none, person, organization }
+
+    public let kind: Kind
+    /// `.none` for every leaf the core reads.
+    public let ownerKind: OwnerKind
+    /// Empty for every leaf the core reads.
+    public let owner: String
+
+    public static let person = MemberKind(kind: .person, ownerKind: .none, owner: "")
+
+    public init(kind: Kind, ownerKind: OwnerKind, owner: String) {
+        self.kind = kind
+        self.ownerKind = ownerKind
+        self.owner = owner
+    }
+
+    /// The ABI's codes: kind 1 (`PEACHY_MLS_MEMBER_BOT`) is a bot's leaf,
+    /// whatever the owner code; anything else reads as a person's. The owner
+    /// code and owner are not read: the core writes none.
+    init(kindCode: UInt32, ownerKindCode: UInt32, owner: String) {
+        self = kindCode == 1 ? MemberKind(kind: .bot, ownerKind: .none, owner: "") : .person
+    }
+}
+
 /// What `MLSClient.processMessage` or `MLSClient.processCommit` found.
 ///
 /// The shapes mirror `PeachyMlsIncoming` in `peachy_mls.h` exactly, and one
@@ -175,6 +241,18 @@ public enum CredentialRejection: UInt32, CaseIterable, Error, Sendable, CustomSt
     /// This device's own credential is certified under an account identity
     /// key other than the one it derives from the account key it holds.
     case notOwnAccountKey = 13
+    /// Key transparency: the proven mismatch (the key transparency design).
+    /// Proofs this device verified show the account closed, or the
+    /// claimed account key replaced after this device verified it, and its
+    /// view of the log is not at fault. Refused at the adder, the founder and
+    /// the joiner (the Welcome's committer only) in ``KtMode/require``; never
+    /// at a received commit, and never for a key that is only unverified.
+    /// Reached by `mls/fixtures/keytrans.json`, not
+    /// `mls/fixtures/credentials.json`.
+    case notInLog = 14
+    /// Reserved: no door produces it. A faulted view of the log now seats
+    /// keys unverified; the code stays so it still decodes.
+    case logFault = 15
 
     public var description: String {
         switch self {
@@ -190,6 +268,8 @@ public enum CredentialRejection: UInt32, CaseIterable, Error, Sendable, CustomSt
         case .accountSignature: return "the account's signature over the device does not verify"
         case .notApproved: return "no device of the account has let this device in"
         case .notOwnAccountKey: return "the credential is certified under an account key this device does not hold"
+        case .notInLog: return "the key transparency log shows this account closed or its key replaced"
+        case .logFault: return "reserved: no door refuses for a faulted key transparency view"
         }
     }
 }
@@ -258,6 +338,30 @@ public enum OwnDeviceVerdict: UInt32, Sendable, CaseIterable {
         case .badApproval: return "bad_approval"
         case .notOwnDevice: return "not_own_device"
         case .credentialRejected: return "credential_rejected"
+        }
+    }
+}
+
+/// The mode key transparency runs in on a client (``MLSClient/ktMode()``,
+/// `peachy_mls.h`'s `PEACHY_MLS_KT_MODE_*`): set from the build, never from
+/// anything a server says (the key transparency design).
+public enum KtMode: UInt32, Sendable, CaseIterable {
+    /// Nothing is verified and no door changes. The default, and what a
+    /// build that carries no log for its server runs as.
+    case off = 0
+    /// Verify and record; change no MLS outcome.
+    case compare = 1
+    /// The adder, the founder and the joiner refuse only a proven mismatch
+    /// (``CredentialRejection/notInLog``): a key the log shows replaced, or
+    /// a closed account. Anything else is seated unverified.
+    case require = 2
+
+    /// The core's name for the mode, as logs write it.
+    public var name: String {
+        switch self {
+        case .off: return "off"
+        case .compare: return "compare"
+        case .require: return "require"
         }
     }
 }

@@ -15,7 +15,7 @@ package peachy.v1;
 // What a state_changed event names. Values outside this list belong to surfaces
 // that are not part of this protocol release; ignore them.
 enum StateDomain {
-  reserved 2 to 4, 6 to 13, 15 to 16, 19, 21, 24;
+  reserved 2 to 4, 6 to 13, 15 to 16, 19, 21 to 22;
   STATE_DOMAIN_UNSPECIFIED = 0;
 
   // The caller's own profile (GetMe).
@@ -35,8 +35,18 @@ enum StateDomain {
   // This account's mailbox has something new (FetchMailbox). Not versioned.
   STATE_DOMAIN_MAILBOX = 18;
 
-  // Someone this account holds changed their public row (GetUsers). Co-members of
-  // sealed conversations are unknown to the server, so also refresh people when
-  // coming back to the foreground.
+  // Someone the server knows this account holds changed their public row
+  // (GetUsers). Sharing a sealed conversation does not count, so also refresh
+  // people when coming back to the foreground.
   STATE_DOMAIN_PEOPLE = 20;
+
+  // The account's gates or bots_paused, or a bot the account runs, changed: a
+  // person's client re-reads GetMe, and a bot's own session re-reads its card
+  // (GetBot).
+  // Sent to every open session when bots are paused or resumed or the gates move.
+  STATE_DOMAIN_BOTS = 23;
+
+  // The remote flag document changed (GetRemoteConfig). Sent to every open stream
+  // and not versioned; fetch after a random wait of 0 to 20 seconds.
+  STATE_DOMAIN_REMOTE_CONFIG = 24;
 }

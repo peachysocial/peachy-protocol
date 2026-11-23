@@ -20,7 +20,7 @@
 //!     RaiseHand  raise_hand  = 8;  // in-call control: signed, on the MLS lane
 //!     React      react       = 9;  // in-call control: signed, on the MLS lane
 //!     RemoteMute remote_mute = 10; // in-call control: signed, on the MLS lane
-//!     Remove     remove      = 11; // MLS lane: an admin's act, so its sender must be authenticated
+//!     Remove     remove      = 11; // MLS lane: an admin's act (anyone's of a bot), so its sender must be authenticated
 //!     MediaState media       = 12; // in-call control: signed, on the MLS lane
 //!     Direct     direct      = 13; // MLS lane: a direct 1:1 call's SDP (docs/calls.md §Direct 1:1 calls)
 //!     MediaKey   media_key   = 14; // MLS lane: a participant's media secret, granted to participants only
@@ -327,7 +327,7 @@ pub enum CallSignalBody {
     RemoteMute {
         target: String,
     },
-    /// Remove `target` from the call (group admins).
+    /// Remove `target` from the call (an admin; anyone, of a bot).
     Remove {
         target: String,
     },

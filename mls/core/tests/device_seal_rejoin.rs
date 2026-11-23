@@ -1338,7 +1338,7 @@ fn left_through_the_leave_path(forget_roster_at_start: bool) {
         ));
     }
     let bundle = ada
-        .commit_proposed_leaves(G)
+        .commit_proposals(G)
         .unwrap()
         .expect("Cy's leave committed");
     ada.merge_pending_commit(G).unwrap();

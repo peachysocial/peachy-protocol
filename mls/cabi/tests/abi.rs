@@ -3037,6 +3037,102 @@ fn add_member_through_the_c_door(
     }
 }
 
+/// A byte list as the library takes one: a u32 big-endian count, then each
+/// item as a u32 big-endian length and its bytes.
+fn byte_list(items: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = (items.len() as u32).to_be_bytes().to_vec();
+    for item in items {
+        out.extend_from_slice(&(item.len() as u32).to_be_bytes());
+        out.extend_from_slice(item);
+    }
+    out
+}
+
+/// A BATCH ADD through the C door: Ada seats Cy and Dee in one
+/// commit with one Welcome; a batch naming a seated device is refused and
+/// stages nothing.
+#[test]
+fn a_batch_is_added_in_one_commit_through_the_c_door() {
+    let fixture = Fixture::new();
+    let ada = fixture.client(1, "actor-ada", "device-ada");
+    let bo = fixture.client(2, "actor-bo", "device-bo");
+    let cy = fixture.client(3, "actor-cy", "device-cy");
+    let dee = fixture.client(4, "actor-dee", "device-dee");
+    let group = b"peachy-cabi-add-members";
+    assert_eq!(
+        unsafe { peachy_mls_group_create(ada, group.as_ptr(), group.len()) },
+        PEACHY_MLS_OK
+    );
+    add_member_through_the_c_door(ada, bo, &[], group);
+    let package_of = |client: *mut PeachyMlsClient| {
+        let mut out = empty_buffer();
+        assert_eq!(
+            unsafe { peachy_mls_key_package(client, &mut out) },
+            PEACHY_MLS_OK
+        );
+        let bytes = bytes_of(&out);
+        unsafe { peachy_mls_buffer_free(&mut out) };
+        bytes
+    };
+    let add =
+        |packages: &[Vec<u8>], commit: &mut PeachyMlsBuffer, welcome: &mut PeachyMlsBuffer| {
+            let list = byte_list(packages);
+            unsafe {
+                peachy_mls_group_add_members(
+                    ada,
+                    group.as_ptr(),
+                    group.len(),
+                    list.as_ptr(),
+                    list.len(),
+                    commit,
+                    welcome,
+                )
+            }
+        };
+    let (cy_package, dee_package) = (package_of(cy), package_of(dee));
+    let (mut commit, mut welcome) = (empty_buffer(), empty_buffer());
+    assert_eq!(
+        add(
+            &[cy_package.clone(), package_of(bo)],
+            &mut commit,
+            &mut welcome
+        ),
+        PEACHY_MLS_ERR_INVALID_ARGUMENT,
+        "Bo already holds a leaf"
+    );
+    assert!(last_error().contains("key package 1"), "{}", last_error());
+    assert_eq!(
+        add(&[], &mut commit, &mut welcome),
+        PEACHY_MLS_ERR_INVALID_ARGUMENT,
+        "an empty batch"
+    );
+    assert_eq!(
+        add(&[cy_package, dee_package], &mut commit, &mut welcome),
+        PEACHY_MLS_OK,
+        "{}",
+        last_error()
+    );
+    assert!(commit.len > 0 && welcome.len > 0);
+    merge(ada, group);
+    let mut incoming = process(bo, group, &commit, PEACHY_MLS_DOOR_COMMIT);
+    unsafe { peachy_mls_incoming_free(&mut incoming) };
+    for joiner in [cy, dee] {
+        let mut joined = empty_buffer();
+        assert_eq!(
+            unsafe { peachy_mls_group_join(joiner, welcome.data, welcome.len, &mut joined) },
+            PEACHY_MLS_OK,
+            "{}",
+            last_error()
+        );
+        assert_eq!(bytes_of(&joined), group.to_vec());
+        unsafe { peachy_mls_buffer_free(&mut joined) };
+    }
+    unsafe {
+        peachy_mls_buffer_free(&mut commit);
+        peachy_mls_buffer_free(&mut welcome);
+    }
+}
+
 /// A LEAVE through the C door: Bo proposes the removal of his leaf, Ada and
 /// Cy take the proposal on the message door, Cy commits it, and Ada reads
 /// that Bo left. Nobody else has a leave to commit afterwards: the out-buffer
@@ -3115,9 +3211,7 @@ fn a_leave_is_proposed_committed_and_read_through_the_c_door() {
 
     let mut commit = empty_buffer();
     assert_eq!(
-        unsafe {
-            peachy_mls_group_commit_proposed_leaves(cy, group.as_ptr(), group.len(), &mut commit)
-        },
+        commit_proposals_adding_nobody(cy, group, &mut commit),
         PEACHY_MLS_OK,
         "{}",
         last_error()
@@ -3145,9 +3239,7 @@ fn a_leave_is_proposed_committed_and_read_through_the_c_door() {
 
     let mut nothing = empty_buffer();
     assert_eq!(
-        unsafe {
-            peachy_mls_group_commit_proposed_leaves(ada, group.as_ptr(), group.len(), &mut nothing)
-        },
+        commit_proposals_adding_nobody(ada, group, &mut nothing),
         PEACHY_MLS_OK
     );
     assert_eq!(nothing.len, 0, "no leave is left to commit");
@@ -3160,6 +3252,306 @@ fn a_leave_is_proposed_committed_and_read_through_the_c_door() {
     );
     assert!(!pending, "an empty answer stages nothing");
     unsafe { peachy_mls_buffer_free(&mut nothing) };
+}
+
+/// [`peachy_mls_group_commit_proposals`] for proposals that add nobody: the
+/// commit's status, with its Welcome checked empty and freed.
+fn commit_proposals_adding_nobody(
+    client: *mut PeachyMlsClient,
+    group: &[u8],
+    commit: &mut PeachyMlsBuffer,
+) -> i32 {
+    let mut welcome = empty_buffer();
+    let status = unsafe {
+        peachy_mls_group_commit_proposals(client, group.as_ptr(), group.len(), commit, &mut welcome)
+    };
+    assert_eq!(welcome.len, 0, "a commit that adds nobody has no Welcome");
+    unsafe { peachy_mls_buffer_free(&mut welcome) };
+    status
+}
+
+/// A JSON buffer a door wrote, parsed and freed.
+fn json_of(buffer: &mut PeachyMlsBuffer) -> serde_json::Value {
+    let value = serde_json::from_slice(&bytes_of(buffer)).expect("the door writes JSON");
+    unsafe { peachy_mls_buffer_free(buffer) };
+    value
+}
+
+/// KEY UPDATES AND ADDS BY PROPOSAL, AND THE STAMP DOORS: Bo proposes a key
+/// update and Ada commits it; Bo proposes adding Cy and Ada commits that,
+/// whose Welcome seats Cy and whose joiners name him. A group that names no
+/// stamp key takes no stamp, and a device's stamp key entry is its own,
+/// stable, and per group.
+#[test]
+fn proposals_and_stamps_cross_the_c_door() {
+    let fixture = Fixture::new();
+    let ada = fixture.client(1, "actor-ada", "device-ada");
+    let bo = fixture.client(2, "actor-bo", "device-bo");
+    // Bo's new device: a member proposes no add but its own.
+    let cy = fixture.client(3, "actor-bo", "device-bo-2");
+    let group = b"peachy-cabi-proposals";
+    assert_eq!(
+        unsafe { peachy_mls_group_create(ada, group.as_ptr(), group.len()) },
+        PEACHY_MLS_OK
+    );
+    add_member_through_the_c_door(ada, bo, &[], group);
+
+    // No stamp key entry before the device holds its account key; a key
+    // that is not its account's is refused.
+    let mut none = empty_buffer();
+    assert_eq!(
+        unsafe { peachy_mls_group_stamp_key_entry(ada, group.as_ptr(), group.len(), &mut none) },
+        PEACHY_MLS_ERR_INVALID_ARGUMENT
+    );
+    let wrong = [0x5A_u8; 32];
+    assert_eq!(
+        unsafe { peachy_mls_client_set_account_key(ada, wrong.as_ptr(), wrong.len()) },
+        PEACHY_MLS_ERR_INVALID_ARGUMENT
+    );
+    for (client, actor) in [(ada, "actor-ada"), (bo, "actor-bo")] {
+        let key = TestIssuer::test_account_key(actor);
+        assert_eq!(
+            unsafe { peachy_mls_client_set_account_key(client, key.as_ptr(), key.len()) },
+            PEACHY_MLS_OK,
+            "{}",
+            last_error()
+        );
+    }
+    // A group that names no stamp key: every device commits.
+    let mut commits = false;
+    assert_eq!(
+        unsafe { peachy_mls_group_commits_here(bo, group.as_ptr(), group.len(), &mut commits) },
+        PEACHY_MLS_OK
+    );
+    assert!(commits);
+
+    // The stamp key entry: this account's, the same twice, another per group.
+    let entry = |client: *mut PeachyMlsClient, group: &[u8]| {
+        let mut out = empty_buffer();
+        assert_eq!(
+            unsafe {
+                peachy_mls_group_stamp_key_entry(client, group.as_ptr(), group.len(), &mut out)
+            },
+            PEACHY_MLS_OK,
+            "{}",
+            last_error()
+        );
+        json_of(&mut out)
+    };
+    let mine = entry(ada, group);
+    assert_eq!(mine["a"], "actor-ada");
+    assert!(mine.get("d").is_none(), "an account's, not a device's");
+    assert!(mine["k"].as_str().is_some_and(|k| !k.is_empty()));
+    assert_eq!(entry(ada, group), mine, "derived, so stable");
+    assert_ne!(entry(ada, b"another-group")["k"], mine["k"], "per group");
+    assert_ne!(entry(bo, group)["k"], mine["k"], "per account");
+
+    // Bo's key update, by proposal; Ada commits it.
+    let mut update = empty_buffer();
+    assert_eq!(
+        unsafe { peachy_mls_group_propose_update(bo, group.as_ptr(), group.len(), &mut update) },
+        PEACHY_MLS_OK,
+        "{}",
+        last_error()
+    );
+    let mut incoming = process(ada, group, &update, PEACHY_MLS_DOOR_MESSAGE);
+    assert_eq!(incoming.kind, PEACHY_MLS_INCOMING_PROPOSAL);
+    unsafe {
+        peachy_mls_incoming_free(&mut incoming);
+        peachy_mls_buffer_free(&mut update);
+    }
+    let mut commit = empty_buffer();
+    assert_eq!(
+        commit_proposals_adding_nobody(ada, group, &mut commit),
+        PEACHY_MLS_OK,
+        "{}",
+        last_error()
+    );
+    assert!(commit.len > 0, "Ada has an update to commit");
+
+    let joiners = |client: *mut PeachyMlsClient| {
+        let mut out = empty_buffer();
+        assert_eq!(
+            unsafe {
+                peachy_mls_group_staged_joiners(client, group.as_ptr(), group.len(), &mut out)
+            },
+            PEACHY_MLS_OK,
+            "{}",
+            last_error()
+        );
+        json_of(&mut out)
+    };
+    assert_eq!(joiners(ada), serde_json::json!([]), "an update adds nobody");
+
+    let stamp_of = |client: *mut PeachyMlsClient, submitted: &PeachyMlsBuffer| {
+        let mut out = empty_buffer();
+        let status = unsafe {
+            peachy_mls_group_commit_stamp(
+                client,
+                group.as_ptr(),
+                group.len(),
+                submitted.data,
+                submitted.len,
+                &mut out,
+            )
+        };
+        (
+            status,
+            if status == PEACHY_MLS_OK {
+                json_of(&mut out)
+            } else {
+                serde_json::Value::Null
+            },
+        )
+    };
+    assert_eq!(
+        stamp_of(ada, &commit),
+        (
+            PEACHY_MLS_OK,
+            serde_json::json!({ "stamp": null, "set": null, "own": false })
+        ),
+        "a group that names no stamp key takes no stamp"
+    );
+    merge(ada, group);
+    let mut incoming = process(bo, group, &commit, PEACHY_MLS_DOOR_COMMIT);
+    unsafe {
+        peachy_mls_incoming_free(&mut incoming);
+        peachy_mls_buffer_free(&mut commit);
+    }
+    // Nothing staged: no stamp to make, and nobody joining.
+    assert_eq!(
+        stamp_of(ada, &empty_buffer()).0,
+        PEACHY_MLS_ERR_INVALID_ARGUMENT
+    );
+    assert_eq!(joiners(ada), serde_json::json!([]));
+
+    // Bo proposes adding his new device; Ada's commit carries the Welcome.
+    let mut key_package = empty_buffer();
+    assert_eq!(
+        unsafe { peachy_mls_key_package(cy, &mut key_package) },
+        PEACHY_MLS_OK
+    );
+    let mut add = empty_buffer();
+    assert_eq!(
+        unsafe {
+            peachy_mls_group_propose_add(
+                bo,
+                group.as_ptr(),
+                group.len(),
+                key_package.data,
+                key_package.len,
+                &mut add,
+            )
+        },
+        PEACHY_MLS_OK,
+        "{}",
+        last_error()
+    );
+    let mut incoming = process(ada, group, &add, PEACHY_MLS_DOOR_MESSAGE);
+    assert_eq!(incoming.kind, PEACHY_MLS_INCOMING_PROPOSAL);
+    unsafe {
+        peachy_mls_incoming_free(&mut incoming);
+        peachy_mls_buffer_free(&mut add);
+        peachy_mls_buffer_free(&mut key_package);
+    }
+    // Left out by device id (a refused Welcome): Bo's new device's add is the
+    // only proposal queued, so nothing is left to commit, and nothing is
+    // staged; a list naming another device leaves it in.
+    let without =
+        |device_ids: &str, commit: &mut PeachyMlsBuffer, welcome: &mut PeachyMlsBuffer| {
+            let device_ids = CString::new(device_ids).expect("no NUL");
+            unsafe {
+                peachy_mls_group_commit_proposals_without(
+                    ada,
+                    group.as_ptr(),
+                    group.len(),
+                    device_ids.as_ptr(),
+                    commit,
+                    welcome,
+                )
+            }
+        };
+    let (mut commit, mut welcome) = (empty_buffer(), empty_buffer());
+    assert_eq!(
+        without(r#"["device-bo-2"]"#, &mut commit, &mut welcome),
+        PEACHY_MLS_OK,
+        "{}",
+        last_error()
+    );
+    assert!(
+        commit.len > 0 && welcome.len == 0,
+        "Bo's new device's add is left out, and Ada's own update moves the epoch"
+    );
+    assert_eq!(joiners(ada), serde_json::json!([]), "nobody is added");
+    unsafe {
+        peachy_mls_group_clear_pending_commit(ada, group.as_ptr(), group.len());
+        peachy_mls_buffer_free(&mut commit);
+    }
+    let (mut commit, mut welcome) = (empty_buffer(), empty_buffer());
+    assert_eq!(
+        without("device-bo-2", &mut commit, &mut welcome),
+        PEACHY_MLS_ERR_INVALID_ARGUMENT,
+        "not a JSON list"
+    );
+    assert_eq!(
+        without(r#"["device-dee"]"#, &mut commit, &mut welcome),
+        PEACHY_MLS_OK,
+        "{}",
+        last_error()
+    );
+    assert!(
+        commit.len > 0 && welcome.len > 0,
+        "another device's id leaves Bo's new device in"
+    );
+    assert_eq!(
+        joiners(ada),
+        serde_json::json!([{ "a": "actor-bo", "d": "device-bo-2" }])
+    );
+    unsafe {
+        peachy_mls_group_clear_pending_commit(ada, group.as_ptr(), group.len());
+        peachy_mls_buffer_free(&mut commit);
+        peachy_mls_buffer_free(&mut welcome);
+    }
+    let mut commit = empty_buffer();
+    let mut welcome = empty_buffer();
+    assert_eq!(
+        unsafe {
+            peachy_mls_group_commit_proposals(
+                ada,
+                group.as_ptr(),
+                group.len(),
+                &mut commit,
+                &mut welcome,
+            )
+        },
+        PEACHY_MLS_OK,
+        "{}",
+        last_error()
+    );
+    assert!(
+        commit.len > 0 && welcome.len > 0,
+        "an add by proposal has a Welcome"
+    );
+    assert_eq!(
+        joiners(ada),
+        serde_json::json!([{ "a": "actor-bo", "d": "device-bo-2" }])
+    );
+    merge(ada, group);
+    let mut incoming = process(bo, group, &commit, PEACHY_MLS_DOOR_COMMIT);
+    unsafe { peachy_mls_incoming_free(&mut incoming) };
+    let mut joined = empty_buffer();
+    assert_eq!(
+        unsafe { peachy_mls_group_join(cy, welcome.data, welcome.len, &mut joined) },
+        PEACHY_MLS_OK,
+        "{}",
+        last_error()
+    );
+    assert_eq!(bytes_of(&joined), group.to_vec());
+    unsafe {
+        peachy_mls_buffer_free(&mut joined);
+        peachy_mls_buffer_free(&mut commit);
+        peachy_mls_buffer_free(&mut welcome);
+    }
 }
 
 /// The list [`peachy_mls_group_begin_leave`] and
@@ -3274,9 +3666,7 @@ fn a_leave_keeps_proposing_through_the_c_door_until_it_takes() {
     unsafe { peachy_mls_incoming_free(&mut incoming) };
     let mut commit = empty_buffer();
     assert_eq!(
-        unsafe {
-            peachy_mls_group_commit_proposed_leaves(cy, group.as_ptr(), group.len(), &mut commit)
-        },
+        commit_proposals_adding_nobody(cy, group, &mut commit),
         PEACHY_MLS_OK
     );
     assert!(commit.len > 0);
@@ -3727,7 +4117,11 @@ fn the_account_store_door_seals_opens_and_refuses() {
         )
     };
     assert_eq!(status, PEACHY_MLS_ERR_INVALID_ARGUMENT);
-    assert!(last_error().contains("93 bytes"), "{}", last_error());
+    assert!(
+        last_error().contains("exactly 93 or 125 bytes, got 92"),
+        "{}",
+        last_error()
+    );
 
     // The new device's door: a version-1 box opens only under the device's
     // own switch for server-run approvals, confirmed approver or not, and a
@@ -5498,6 +5892,137 @@ fn the_transfer_key_box_crosses_the_c_door() {
     }
 }
 
+/// `peachy_mls_group_refused_committer` on `ada`'s copy of `group`:
+/// (named, leaf index, bot actor id).
+fn refused_committer_of(
+    ada: *mut PeachyMlsClient,
+    group: &[u8],
+    message: &[u8],
+) -> (bool, u32, Vec<u8>) {
+    let mut named = true;
+    let mut leaf = u32::MAX;
+    let mut bot = empty_buffer();
+    assert_eq!(
+        unsafe {
+            peachy_mls_group_refused_committer(
+                ada,
+                group.as_ptr(),
+                group.len(),
+                message.as_ptr(),
+                message.len(),
+                &mut named,
+                &mut leaf,
+                &mut bot,
+            )
+        },
+        PEACHY_MLS_OK,
+        "{}",
+        last_error()
+    );
+    let out = (named, leaf, bytes_of(&bot));
+    unsafe { peachy_mls_buffer_free(&mut bot) };
+    out
+}
+
+/// `peachy_mls_group_refused_committer`, read after a refusal on the commit
+/// door. A commit that did not open names nobody (its framing is anyone's to
+/// write), nor does one the door took; a null out-parameter is an error. The
+/// positive answer needs a commit a member's own client refuses to build, so
+/// it is proved in the core (`mls/core/tests/bot_doors.rs`,
+/// `a_bots_refused_commit_names_the_bot`).
+#[test]
+fn the_refused_committer_door_names_nobody_for_a_commit_that_did_not_open() {
+    let fixture = Fixture::new();
+    let ada = fixture.client(1, "actor-ada", "device-ada");
+    let bo = fixture.client(2, "actor-bo", "device-bo");
+    let group = b"peachy-cabi-refused-committer";
+    assert_eq!(
+        unsafe { peachy_mls_group_create(ada, group.as_ptr(), group.len()) },
+        PEACHY_MLS_OK
+    );
+    add_member_through_the_c_door(ada, bo, &[], group);
+
+    let mut commit = empty_buffer();
+    assert_eq!(
+        unsafe { peachy_mls_group_self_update(bo, group.as_ptr(), group.len(), &mut commit) },
+        PEACHY_MLS_OK,
+        "{}",
+        last_error()
+    );
+    merge(bo, group);
+    let real = bytes_of(&commit);
+    let mut tampered = real.clone();
+    let last = tampered.len() - 1;
+    tampered[last] ^= 0x01;
+
+    // Nothing refused yet.
+    assert_eq!(
+        refused_committer_of(ada, group, &real),
+        (false, 0, Vec::new())
+    );
+
+    // The tampered copy is refused, and names nobody.
+    let mut incoming = PeachyMlsIncoming {
+        kind: 0,
+        sender_actor_id: empty_buffer(),
+        sender_device_id: empty_buffer(),
+        plaintext: empty_buffer(),
+        proposal_kind: 0,
+        removed_self: false,
+        epoch: 0,
+        left_actor_ids: empty_buffer(),
+    };
+    let status = unsafe {
+        peachy_mls_group_process_door(
+            ada,
+            group.as_ptr(),
+            group.len(),
+            tampered.as_ptr(),
+            tampered.len(),
+            PEACHY_MLS_DOOR_COMMIT,
+            0,
+            &mut incoming,
+        )
+    };
+    assert_ne!(status, PEACHY_MLS_OK);
+    assert_eq!(
+        refused_committer_of(ada, group, &tampered),
+        (false, 0, Vec::new())
+    );
+
+    // A null out-parameter is an error.
+    let mut leaf = 0u32;
+    let mut bot = empty_buffer();
+    assert_eq!(
+        unsafe {
+            peachy_mls_group_refused_committer(
+                ada,
+                group.as_ptr(),
+                group.len(),
+                tampered.as_ptr(),
+                tampered.len(),
+                std::ptr::null_mut(),
+                &mut leaf,
+                &mut bot,
+            )
+        },
+        PEACHY_MLS_ERR_INVALID_ARGUMENT
+    );
+
+    // The real commit is taken, and names nobody either.
+    let mut taken = process(ada, group, &commit, PEACHY_MLS_DOOR_COMMIT);
+    assert_eq!(
+        refused_committer_of(ada, group, &real),
+        (false, 0, Vec::new())
+    );
+    unsafe {
+        peachy_mls_incoming_free(&mut taken);
+        peachy_mls_buffer_free(&mut commit);
+        peachy_mls_client_free(ada);
+        peachy_mls_client_free(bo);
+    }
+}
+
 /// GROUP RECOVERY THROUGH THE C DOOR (docs/mls-core.md §Group recovery): a
 /// copy one commit behind meets a message sealed past it, which is
 /// `STALE_COPY`, and the head read the driver asks for says to rejoin.
@@ -5662,5 +6187,410 @@ fn a_stale_copy_is_told_to_rejoin_through_the_c_door() {
     unsafe {
         peachy_mls_client_free(ada);
         peachy_mls_client_free(bo);
+    }
+}
+
+/// The remote-flag door needs no client: a registry, the served bytes (none
+/// here, a null pointer allowed) and a context give every flag its compiled
+/// default, and a document that does not decode is refused.
+#[test]
+fn the_remote_flags_evaluate_through_the_c_door() {
+    let registry = CString::new(
+        r#"[{"name":"probe.kill","kind":"kill","platforms":["ios"]},{"name":"floor.new","kind":"one_way","platforms":["ios"]}]"#,
+    )
+    .expect("no NUL");
+    let context = CString::new(
+        r#"{"platform":"ios","build":"2400","channel":"app_store","serverNow":"2026-11-20T12:00:00Z"}"#,
+    )
+    .expect("no NUL");
+    let held = CString::new("[]").expect("no NUL");
+    let mut out = empty_buffer();
+    let status = unsafe {
+        peachy_mls_remote_flags_evaluate(
+            registry.as_ptr(),
+            std::ptr::null(),
+            0,
+            context.as_ptr(),
+            held.as_ptr(),
+            &mut out,
+        )
+    };
+    assert_eq!(status, PEACHY_MLS_OK, "{}", last_error());
+    let json = String::from_utf8(bytes_of(&out)).expect("utf-8");
+    unsafe { peachy_mls_buffer_free(&mut out) };
+    for part in [
+        r#""held":[]"#,
+        r#""probe.kill":true"#,
+        r#""floor.new":false"#,
+    ] {
+        assert!(json.contains(part), "{json}");
+    }
+
+    let truncated = [0x12u8, 0x05];
+    let mut nothing = empty_buffer();
+    let status = unsafe {
+        peachy_mls_remote_flags_evaluate(
+            registry.as_ptr(),
+            truncated.as_ptr(),
+            truncated.len(),
+            context.as_ptr(),
+            held.as_ptr(),
+            &mut nothing,
+        )
+    };
+    assert_eq!(status, PEACHY_MLS_ERR_INVALID_ARGUMENT, "{}", last_error());
+    assert!(nothing.data.is_null());
+}
+
+/// The capability doors, end to end: what a client advertises, whether a
+/// group and a set of key packages cover a code point, a floor flag adopted
+/// through the remote-flag door, and the drift of a leaf.
+#[test]
+fn leaf_capabilities_cross_the_c_door() {
+    const PROBE: u16 = 0xF1AC;
+    // A core capability: the core lists it itself, and an app may not.
+    const BOT_AWARE: u16 = 0xF1AB;
+    let fixture = Fixture::new();
+    let ada = fixture.client(1, "actor-ada", "device-ada");
+    let bo = fixture.client(2, "actor-bo", "device-bo");
+    let cy = fixture.client(3, "actor-cy", "device-cy");
+    let group = b"peachy-cabi-capabilities";
+    let advertised = |client: *mut PeachyMlsClient| {
+        let mut out = empty_buffer();
+        assert_eq!(
+            unsafe { peachy_mls_client_advertised_capabilities(client, &mut out) },
+            PEACHY_MLS_OK,
+            "{}",
+            last_error()
+        );
+        let json = String::from_utf8(bytes_of(&out)).expect("utf-8");
+        unsafe { peachy_mls_buffer_free(&mut out) };
+        json
+    };
+    let declare = |client: *mut PeachyMlsClient, codes: &[u16]| unsafe {
+        peachy_mls_client_declare_app_capabilities(client, codes.as_ptr(), codes.len())
+    };
+    for client in [ada, bo] {
+        assert_eq!(declare(client, &[PROBE]), PEACHY_MLS_OK, "{}", last_error());
+    }
+    assert_eq!(
+        advertised(ada),
+        format!(
+            "[{},{},{BOT_AWARE},{PROBE},{},{},{},{}]",
+            0xF1A9, 0xF1AA, 0xF1B0, 0xF1B2, 0xF1B6, 0xF1B7
+        )
+    );
+    assert_eq!(
+        advertised(cy),
+        format!(
+            "[{},{},{BOT_AWARE},{},{},{},{}]",
+            0xF1A9, 0xF1AA, 0xF1B0, 0xF1B2, 0xF1B6, 0xF1B7
+        )
+    );
+    // A core code point: refused, nothing changed.
+    assert_eq!(declare(ada, &[BOT_AWARE]), PEACHY_MLS_ERR_INVALID_ARGUMENT);
+    assert_eq!(
+        advertised(ada),
+        format!(
+            "[{},{},{BOT_AWARE},{PROBE},{},{},{},{}]",
+            0xF1A9, 0xF1AA, 0xF1B0, 0xF1B2, 0xF1B6, 0xF1B7
+        )
+    );
+    // None at all: a null pointer with no length.
+    assert_eq!(
+        unsafe { peachy_mls_client_declare_app_capabilities(cy, std::ptr::null(), 0) },
+        PEACHY_MLS_OK
+    );
+
+    assert_eq!(
+        unsafe { peachy_mls_group_create(ada, group.as_ptr(), group.len()) },
+        PEACHY_MLS_OK,
+        "{}",
+        last_error()
+    );
+    add_member_through_the_c_door(ada, bo, &[], group);
+    let supports = |client: *mut PeachyMlsClient| {
+        let mut answer = true;
+        assert_eq!(
+            unsafe {
+                peachy_mls_group_supports(client, group.as_ptr(), group.len(), PROBE, &mut answer)
+            },
+            PEACHY_MLS_OK,
+            "{}",
+            last_error()
+        );
+        answer
+    };
+    assert!(supports(ada), "both leaves list it");
+    add_member_through_the_c_door(ada, cy, &[bo], group);
+    assert!(!supports(ada), "Cy's leaf does not");
+    let floor = CString::new(r#"{"peachy_probe.floor":true}"#).expect("no NUL");
+    assert_eq!(
+        unsafe { peachy_mls_client_adopt_remote_flags(ada, floor.as_ptr()) },
+        PEACHY_MLS_OK,
+        "{}",
+        last_error()
+    );
+    assert!(supports(ada), "the floor flag holds");
+    let garbage = CString::new("not json").expect("no NUL");
+    assert_eq!(
+        unsafe { peachy_mls_client_adopt_remote_flags(ada, garbage.as_ptr()) },
+        PEACHY_MLS_ERR_INVALID_ARGUMENT
+    );
+
+    let package = |client: *mut PeachyMlsClient| {
+        let mut out = empty_buffer();
+        assert_eq!(
+            unsafe { peachy_mls_key_package(client, &mut out) },
+            PEACHY_MLS_OK
+        );
+        let bytes = bytes_of(&out);
+        unsafe { peachy_mls_buffer_free(&mut out) };
+        bytes
+    };
+    let byte_list = |items: &[Vec<u8>]| {
+        let mut out = (items.len() as u32).to_be_bytes().to_vec();
+        for item in items {
+            out.extend_from_slice(&(item.len() as u32).to_be_bytes());
+            out.extend_from_slice(item);
+        }
+        out
+    };
+    let packages_support = |list: &[u8]| {
+        let mut answer = true;
+        let status = unsafe {
+            peachy_mls_key_packages_support(list.as_ptr(), list.len(), PROBE, &mut answer)
+        };
+        (status, answer)
+    };
+    let capable = byte_list(&[package(ada), package(bo)]);
+    assert_eq!(packages_support(&capable), (PEACHY_MLS_OK, true));
+    let mixed = byte_list(&[package(ada), package(cy)]);
+    assert_eq!(packages_support(&mixed), (PEACHY_MLS_OK, false));
+    assert_eq!(packages_support(&byte_list(&[])), (PEACHY_MLS_OK, false));
+    assert_eq!(
+        packages_support(&byte_list(&[b"not a key package".to_vec()])).0,
+        PEACHY_MLS_ERR_CODEC
+    );
+    assert_eq!(
+        packages_support(&[0, 0, 0, 2]).0,
+        PEACHY_MLS_ERR_INVALID_ARGUMENT,
+        "a list that is not a list"
+    );
+
+    // Cy now declares it too: his leaf in the group lacks it.
+    assert_eq!(declare(cy, &[PROBE]), PEACHY_MLS_OK);
+    let mut drift = empty_buffer();
+    assert_eq!(
+        unsafe {
+            peachy_mls_own_leaf_capability_drift(cy, group.as_ptr(), group.len(), &mut drift)
+        },
+        PEACHY_MLS_OK,
+        "{}",
+        last_error()
+    );
+    let json = String::from_utf8(bytes_of(&drift)).expect("utf-8");
+    unsafe { peachy_mls_buffer_free(&mut drift) };
+    assert!(
+        json.starts_with(&format!(
+            "{{\"missing\":[{PROBE}],\"unknown\":[],\"requiredMissing\":[],\"renewalDueAt\":"
+        )),
+        "{json}"
+    );
+    let mut none = empty_buffer();
+    assert_eq!(
+        unsafe {
+            peachy_mls_own_leaf_capability_drift(ada, group.as_ptr(), group.len(), &mut none)
+        },
+        PEACHY_MLS_OK
+    );
+    assert_eq!(
+        String::from_utf8(bytes_of(&none)).expect("utf-8"),
+        r#"{"missing":[],"unknown":[],"requiredMissing":[],"renewalDueAt":null,"renewalDue":false}"#
+    );
+    unsafe {
+        peachy_mls_buffer_free(&mut none);
+        peachy_mls_client_free(ada);
+        peachy_mls_client_free(bo);
+        peachy_mls_client_free(cy);
+    }
+}
+
+/// One commit through the rotation door, its status and what it answered.
+fn peer_rotation(
+    client: *mut PeachyMlsClient,
+    group: &[u8],
+    mailbox_kind: u32,
+    commit: &PeachyMlsBuffer,
+) -> (i32, bool, PeachyMlsIncoming) {
+    let mut taken = true;
+    let mut incoming = PeachyMlsIncoming {
+        kind: 0,
+        sender_actor_id: empty_buffer(),
+        sender_device_id: empty_buffer(),
+        plaintext: empty_buffer(),
+        proposal_kind: 0,
+        removed_self: false,
+        epoch: 0,
+        left_actor_ids: empty_buffer(),
+    };
+    let status = unsafe {
+        peachy_mls_group_process_peer_rotation(
+            client,
+            group.as_ptr(),
+            group.len(),
+            mailbox_kind,
+            peachy_mls_core::envelope::ENVELOPE_KIND_COMMIT,
+            commit.data,
+            commit.len,
+            &mut taken,
+            &mut incoming,
+        )
+    };
+    (status, taken, incoming)
+}
+
+/// The second process's rotation door, through C: a member's plain rotation,
+/// his first, which puts on his stamp key, is taken and answered as a
+/// commit; an add is not taken, answered blank, and moves nothing; a commit
+/// from an MLS entry and a null `out_taken` are refused.
+#[test]
+fn a_members_rotation_is_taken_through_the_c_door_and_an_add_is_not() {
+    let fixture = Fixture::new();
+    let ada = fixture.client(1, "actor-ada", "device-ada");
+    let bo = fixture.client(2, "actor-bo", "device-bo");
+    let cy = fixture.client(3, "actor-cy", "device-cy");
+    let group = b"cabi-peer-rotation";
+    assert_eq!(
+        unsafe { peachy_mls_group_create(ada, group.as_ptr(), group.len()) },
+        PEACHY_MLS_OK,
+        "{}",
+        last_error()
+    );
+    add_member_through_the_c_door(ada, bo, &[], group);
+    let epoch_of = |client: *mut PeachyMlsClient| {
+        let mut epoch = 0u64;
+        assert_eq!(
+            unsafe { peachy_mls_group_epoch(client, group.as_ptr(), group.len(), &mut epoch) },
+            PEACHY_MLS_OK
+        );
+        epoch
+    };
+    let before = epoch_of(ada);
+
+    // Bo holds his account key, so his first rotation puts on the stamp
+    // key the leaf his key package seated did not carry.
+    let key = TestIssuer::test_account_key("actor-bo");
+    assert_eq!(
+        unsafe { peachy_mls_client_set_account_key(bo, key.as_ptr(), key.len()) },
+        PEACHY_MLS_OK,
+        "{}",
+        last_error()
+    );
+    let mut rotation = empty_buffer();
+    assert_eq!(
+        unsafe { peachy_mls_group_self_update(bo, group.as_ptr(), group.len(), &mut rotation) },
+        PEACHY_MLS_OK,
+        "{}",
+        last_error()
+    );
+    merge(bo, group);
+
+    // From an MLS entry it is refused, before anything is read.
+    let (status, _, _) = peer_rotation(ada, group, PEACHY_MLS_MAILBOX_KIND_MLS, &rotation);
+    assert_eq!(status, PEACHY_MLS_ERR_WRONG_DOOR, "{}", last_error());
+    // A null out_taken is refused too.
+    let mut blank = PeachyMlsIncoming {
+        kind: 0,
+        sender_actor_id: empty_buffer(),
+        sender_device_id: empty_buffer(),
+        plaintext: empty_buffer(),
+        proposal_kind: 0,
+        removed_self: false,
+        epoch: 0,
+        left_actor_ids: empty_buffer(),
+    };
+    assert_eq!(
+        unsafe {
+            peachy_mls_group_process_peer_rotation(
+                ada,
+                group.as_ptr(),
+                group.len(),
+                PEACHY_MLS_MAILBOX_KIND_COMMIT,
+                peachy_mls_core::envelope::ENVELOPE_KIND_COMMIT,
+                rotation.data,
+                rotation.len,
+                std::ptr::null_mut(),
+                &mut blank,
+            )
+        },
+        PEACHY_MLS_ERR_INVALID_ARGUMENT
+    );
+    assert_eq!(epoch_of(ada), before, "a refusal moved the group");
+
+    let (status, taken, mut incoming) =
+        peer_rotation(ada, group, PEACHY_MLS_MAILBOX_KIND_COMMIT, &rotation);
+    assert_eq!(status, PEACHY_MLS_OK, "{}", last_error());
+    assert!(taken, "a member's plain rotation was not taken");
+    assert_eq!(incoming.kind, PEACHY_MLS_INCOMING_COMMIT);
+    assert_eq!(incoming.epoch, before + 1);
+    assert_eq!(bytes_of(&incoming.sender_actor_id), b"actor-bo".to_vec());
+    assert_eq!(epoch_of(ada), before + 1);
+    unsafe { peachy_mls_incoming_free(&mut incoming) };
+
+    // Bo adds Cy: not a rotation, so not taken, and Ada stays put.
+    let mut key_package = empty_buffer();
+    assert_eq!(
+        unsafe { peachy_mls_key_package(cy, &mut key_package) },
+        PEACHY_MLS_OK
+    );
+    let mut add = empty_buffer();
+    let mut welcome = empty_buffer();
+    assert_eq!(
+        unsafe {
+            peachy_mls_group_add_member(
+                bo,
+                group.as_ptr(),
+                group.len(),
+                key_package.data,
+                key_package.len,
+                &mut add,
+                &mut welcome,
+            )
+        },
+        PEACHY_MLS_OK,
+        "{}",
+        last_error()
+    );
+    merge(bo, group);
+    let (status, taken, mut incoming) =
+        peer_rotation(ada, group, PEACHY_MLS_MAILBOX_KIND_COMMIT, &add);
+    assert_eq!(status, PEACHY_MLS_OK, "{}", last_error());
+    assert!(!taken, "an add was taken as a rotation");
+    assert_eq!(
+        incoming.kind, PEACHY_MLS_INCOMING_ECHO,
+        "not answered blank"
+    );
+    assert_eq!(
+        epoch_of(ada),
+        before + 1,
+        "an add not taken moved the group"
+    );
+    unsafe { peachy_mls_incoming_free(&mut incoming) };
+
+    // The commit door still takes it.
+    let mut applied = process(ada, group, &add, PEACHY_MLS_DOOR_COMMIT);
+    assert_eq!(applied.kind, PEACHY_MLS_INCOMING_COMMIT);
+    assert_eq!(epoch_of(ada), before + 2);
+    unsafe {
+        peachy_mls_incoming_free(&mut applied);
+        peachy_mls_incoming_free(&mut blank);
+        peachy_mls_buffer_free(&mut rotation);
+        peachy_mls_buffer_free(&mut key_package);
+        peachy_mls_buffer_free(&mut add);
+        peachy_mls_buffer_free(&mut welcome);
+        peachy_mls_client_free(ada);
+        peachy_mls_client_free(bo);
+        peachy_mls_client_free(cy);
     }
 }

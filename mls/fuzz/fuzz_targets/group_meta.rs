@@ -10,7 +10,9 @@
 //! and as a new meta value.
 //!
 //! - No input panics.
-//! - A value is accepted exactly when it is 1 to `MAX_GROUP_META_BYTES` bytes.
+//! - A value is accepted exactly when it is 1 to `MAX_GROUP_META_BYTES` bytes,
+//!   or, for a community's own group in the long form (`cg` a string and
+//!   `"dl": true`), up to `MAX_COMMUNITY_META_BYTES`.
 //! - The set an honest rename builds carries that value, everything `current`
 //!   carried besides, survives its own wire form unchanged, and is judged a
 //!   rename of `current` and nothing else.
@@ -21,9 +23,9 @@ use libfuzzer_sys::fuzz_target;
 use openmls::prelude::{Extensions, GroupContext};
 use peachy_mls_core::group_meta::{
     check_group_meta_value, group_context_extensions_with_meta, group_meta_change,
-    group_meta_extension_type, group_meta_from_context,
+    group_meta_extension_type, group_meta_from_context, long_directory,
 };
-use peachy_mls_core::MAX_GROUP_META_BYTES;
+use peachy_mls_core::{MAX_COMMUNITY_META_BYTES, MAX_GROUP_META_BYTES};
 use tls_codec::{DeserializeBytes, Serialize};
 
 fuzz_target!(|data: &[u8]| {
@@ -49,9 +51,14 @@ fuzz_target!(|data: &[u8]| {
 
     // `rest` as the new value.
     let value = rest;
+    let long = || {
+        serde_json::from_slice::<serde_json::Value>(value).is_ok_and(|meta| long_directory(&meta))
+    };
     assert_eq!(
         check_group_meta_value(value).is_ok(),
-        !value.is_empty() && value.len() <= MAX_GROUP_META_BYTES
+        !value.is_empty()
+            && (value.len() <= MAX_GROUP_META_BYTES
+                || (value.len() <= MAX_COMMUNITY_META_BYTES && long()))
     );
     let Ok(next) = group_context_extensions_with_meta(&current, value) else {
         return;

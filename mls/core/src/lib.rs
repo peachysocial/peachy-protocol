@@ -67,7 +67,10 @@ compile_error!(
 
 pub mod account_identity;
 pub mod account_store;
+pub mod anchors;
+pub mod bot_approval;
 pub mod call;
+pub mod capabilities;
 pub mod carried_commit;
 pub mod client_refusals;
 mod commit_padding;
@@ -79,19 +82,30 @@ pub mod error;
 pub mod founding;
 pub mod group;
 pub mod group_meta;
+pub mod guest_host;
+pub mod guest_orders;
+pub mod guest_sent;
 pub mod hint;
 pub mod identity;
 pub mod join_request;
 pub mod key_package_lifetime;
+pub mod keytrans;
+pub mod listing_inbox;
+pub mod orders;
 pub mod own_devices;
+mod past_leaves;
 pub mod policy;
 pub mod recovery;
+pub mod rejoin;
+pub mod remote_flags;
 pub mod revocation;
+pub mod roots;
 pub mod rules;
 pub mod secret;
 pub mod server_key_pins;
-pub mod steward;
+pub mod stamps;
 pub mod storage;
+pub mod stranger_adds;
 pub mod typing;
 pub mod welcome_frame;
 
@@ -115,8 +129,10 @@ pub mod issuer;
 pub mod fixture;
 
 pub use account_identity::{
-    account_device_statement, account_identity_public_key, sign_account_device,
-    verify_account_device, ACCOUNT_DEVICE_DOMAIN, ACCOUNT_IDENTITY_DOMAIN, ACCOUNT_SIGNATURE_BYTES,
+    account_device_statement, account_identity_public_key, account_identity_root,
+    guest_signer_statement, sign_account_device, sign_guest_signer, verify_account_device,
+    verify_guest_signer, ACCOUNT_DEVICE_DOMAIN, ACCOUNT_GUEST_SIGNER_DOMAIN,
+    ACCOUNT_IDENTITY_DOMAIN, ACCOUNT_SIGNATURE_BYTES,
 };
 // The unvouched version-1 box opener: for tests and tools only, never a
 // client's door (docs/identity.md §Pairing a device with no screen).
@@ -126,14 +142,16 @@ pub use account_store::account_key_open;
 #[cfg(feature = "fixture")]
 pub use account_store::account_key_seal_linked;
 pub use account_store::{
-    account_key_accept_hybrid, account_key_seal, account_key_seal_hybrid, generate_account_key,
-    note_open_signed, note_seal_signed, note_sender, store_open, store_seal, transfer_key_open,
-    transfer_key_seal, ACCOUNT_KEY_BOX_BYTES, ACCOUNT_KEY_BOX_HYBRID_BYTES,
+    account_key_accept_hybrid, account_key_seal, account_key_seal_hybrid, account_store_key,
+    generate_account_key, note_open_signed, note_seal_signed, note_sender, store_open, store_seal,
+    transfer_key_open, transfer_key_seal, ACCOUNT_KEYS_BOX_BYTES, ACCOUNT_KEYS_BOX_HYBRID_BYTES,
+    ACCOUNT_KEYS_BYTES, ACCOUNT_KEY_BOX_BYTES, ACCOUNT_KEY_BOX_HYBRID_BYTES,
     ACCOUNT_KEY_BOX_HYBRID_VERSION, ACCOUNT_KEY_BOX_LINKED_VERSION, ACCOUNT_KEY_BYTES,
     LINK_KEY_BYTES, MANIFEST_ID, MAX_MANIFEST_PLAINTEXT_BYTES, MAX_NOTE_SENDER_BYTES,
     MAX_STORE_PLAINTEXT_BYTES, NOTE_MAX_AGE_MS, NOTE_MAX_AHEAD_MS, NOTE_SIGNED_VERSION,
     STORE_ID_BYTES, TRANSFER_KEY_BOX_BYTES, TRANSFER_KEY_BYTES,
 };
+pub use capabilities::{key_packages_support, CapabilityDrift};
 pub use client_refusals::{ClientRefusal, ClientRefusals, CLIENT_REFUSALS};
 pub use credential::{is_valid_id, CredentialPayload, DeviceCredential, MAX_ID_BYTES};
 pub use device_link::{
@@ -158,16 +176,21 @@ pub use device_seal::{
 };
 pub use error::{CredentialRejection, Error, Result};
 pub use group::{
-    Client, ClientConfig, CommitBundle, CommitOutcome, HeldDisposition, HeldFate, HoldAnswer,
-    Incoming, RejoinReport, RosterEntry, SavedCommit, APPLICATION_PADDING_BLOCK,
-    ENVELOPE_PAST_EPOCHS, HELD_ENVELOPES_KEPT, HELD_ENVELOPE_MAX_AGE_MS,
-    LAST_RESORT_ARCHIVE_AGE_SECONDS, LAST_RESORT_ROTATION_INTERVAL_SECONDS,
-    LEAF_ROTATION_FRAME_BUDGET, LEAF_ROTATION_INTERVAL_SECONDS, MAXIMUM_FORWARD_DISTANCE,
-    OUT_OF_ORDER_TOLERANCE, PEACHY_CIPHERSUITE, PEACHY_READS_EPOCH_ENVELOPES, RETAINED_PAST_EPOCHS,
+    leaf_extension_types, Client, ClientConfig, CommitBundle, CommitOutcome, HeldDisposition,
+    HeldFate, HoldAnswer, Incoming, RefusedCommitter, RejoinReport, ResyncJoin, RosterEntry,
+    SavedCommit, APPLICATION_PADDING_BLOCK, ENVELOPE_PAST_EPOCHS, HELD_ENVELOPES_KEPT,
+    HELD_ENVELOPE_MAX_AGE_MS, LAST_RESORT_ARCHIVE_AGE_SECONDS,
+    LAST_RESORT_ROTATION_INTERVAL_SECONDS, LEAF_ROTATION_FRAME_BUDGET,
+    LEAF_ROTATION_INTERVAL_SECONDS, MAXIMUM_FORWARD_DISTANCE, OUT_OF_ORDER_TOLERANCE,
+    PEACHY_CIPHERSUITE, PEACHY_READS_EPOCH_ENVELOPES, RESYNC_CONFIRM_WIRE, RETAINED_PAST_EPOCHS,
     ROUND_TRIP_ROTATION_MIN_SECONDS, SEALED_HELD_BUDGET_BYTES, SEALED_HELD_MAX,
-    SEALED_HELD_MAX_BYTES, SEND_KEY_LABEL,
+    SEALED_HELD_MAX_BYTES, SEND_KEY_LABEL, WIDE_TREE_LEAF_ROTATION_INTERVAL_SECONDS,
 };
-pub use group_meta::{MAX_GROUP_META_BYTES, PEACHY_GROUP_META_EXTENSION_TYPE};
+pub use group_meta::{
+    MAX_COMMUNITY_META_BYTES, MAX_GROUP_META_BYTES, PEACHY_GROUP_META_EXTENSION_TYPE,
+};
+pub use guest_host::evaluate_guest_host;
+pub use guest_sent::evaluate_guest_sent;
 pub use identity::{
     generate_signing_key_seed, judge_message_sender, server_clock_offset_ms,
     set_server_clock_offset_ms, signing_key_public_key, Clock, FixedClock, MessageSenderVerdict,
@@ -181,14 +204,20 @@ pub use join_request::{
     JOIN_REQUEST_FUTURE_SKEW_SECONDS, JOIN_REQUEST_MAX_AGE_SECONDS, JOIN_REQUEST_NONCE_BYTES,
     JOIN_REQUEST_PROOF_BYTES,
 };
+pub use listing_inbox::{
+    listing_inbox, listing_inbox_json, ListingInbox, ListingReader, LISTING_APPROVAL_LABEL,
+    LISTING_HEAD_LABEL, LISTING_ID_LABEL,
+};
 pub use own_devices::{OwnDeviceStanding, OwnDeviceVerdict, OWN_DEVICE_TRUST_VERSION};
 pub use recovery::{HeadReadKind, HeadReading, RecoveryStep};
+pub use remote_flags::{evaluate_remote_flags, AdoptedRemoteFlags};
 pub use revocation::{
     device_revocation_statement, install_revocation_targets, sign_device_revocation,
     stale_leaf_removable, stale_leaf_removable_when, verify_device_revocation,
     InstallRevocationRequest, InstallRevocationRow, StaleLeafClock, DEVICE_REVOCATION_BYTES,
     DEVICE_REVOCATION_DOMAIN, RESTORE_SIGN_OUT_SECONDS, SIGNED_REVOCATIONS_ENFORCED,
 };
+pub use roots::evaluate_roots;
 pub use rules::{
     DenyReason, PeachyMlsRules, PolicyDecision, ProposalContext, ProposalKind, SenderKind,
 };
@@ -241,6 +270,7 @@ mod derivation_labels {
                     ACCOUNT_KEY_BOX_LINKED_DOMAIN.as_bytes(),
                     ACCOUNT_KEY_BOX_HYBRID_DOMAIN.as_bytes(),
                     TRANSFER_KEY_DOMAIN.as_bytes(),
+                    crate::stamps::STAMP_KEY_DOMAIN.as_bytes(),
                     // The registration lock's token, which the clients derive
                     // themselves (docs/account-store.md §Key
                     // derivation domains).
@@ -249,6 +279,20 @@ mod derivation_labels {
             ),
             // SHA-256 over the label, then the group id with no separator.
             ("group id", &[HANDLE_LABEL, ENVELOPE_LABEL, ROUTE_LABEL]),
+            // HMAC-SHA256 keyed with a listing's join key `k`
+            // (listing_inbox.rs).
+            (
+                "listing join key",
+                &[
+                    crate::listing_inbox::LISTING_ID_LABEL,
+                    crate::listing_inbox::LISTING_APPROVAL_LABEL,
+                ],
+            ),
+            // HMAC-SHA256 keyed with a listing's reader key `lr`.
+            (
+                "listing reader key",
+                &[crate::listing_inbox::LISTING_HEAD_LABEL],
+            ),
             // SHA-256 over the label, then an epoch's envelope secret.
             (
                 "epoch envelope secret",
@@ -323,29 +367,14 @@ mod derivation_labels {
                 ],
             ),
             // Statements the account identity key signs: the domain, then
-            // 0x00 and the device key.
+            // 0x00 and the device key, or (a guest signer) the group, the
+            // actor and the stamp key.
             (
                 "account identity key signature",
                 &[
                     crate::account_identity::ACCOUNT_DEVICE_DOMAIN.as_bytes(),
                     crate::revocation::DEVICE_REVOCATION_DOMAIN.as_bytes(),
-                ],
-            ),
-            // HKDF-SHA256 infos over an epoch's send key.
-            (
-                "send key",
-                &[
-                    crate::steward::COMMIT_STAMP_INFO.as_bytes(),
-                    crate::steward::COMMIT_LOG_INFO.as_bytes(),
-                ],
-            ),
-            // Statements the steward key signs: the domain, then the fields.
-            (
-                "steward key signature",
-                &[
-                    crate::steward::STEWARD_REPAIR_DOMAIN.as_bytes(),
-                    crate::steward::STEWARD_VETO_DOMAIN.as_bytes(),
-                    crate::steward::STEWARD_CHANGE_DOMAIN.as_bytes(),
+                    crate::account_identity::ACCOUNT_GUEST_SIGNER_DOMAIN.as_bytes(),
                 ],
             ),
         ];
@@ -368,7 +397,6 @@ mod derivation_labels {
             crate::call::CALL_EXPORTER_LABEL_V2,
             crate::call::CALL_LIVE_EXPORTER_LABEL,
             crate::envelope::EPOCH_ENVELOPE_EXPORTER_LABEL,
-            crate::steward::COMMIT_MAC_LABEL,
             crate::typing::TYPING_EXPORTER_LABEL,
             crate::welcome_frame::WELCOME_GAP_EXPORTER_LABEL,
         ];

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "about": "The one-way client refusals (mls/core/src/client_refusals.rs). `refusals` is every name this build can be told to switch on, its compiled default, and the constant it ORs into. A client holds what it held plus every name the server lists that it knows; it never drops one. Replayed through the fixture door by every binding, and natively by each app.",
+  "about": "The one-way client refusals (mls/core/src/client_refusals.rs). `refusals` is every name this build can be told to switch on, its compiled default, and the constant it ORs into. A client holds what it held plus every name the server lists that it knows; it never drops one. A build with remote flags hands the ratchet, as served, the union of the GetMinSupportedVersion names and the legacyRatchet one-way flags it holds; a case that shows both lists them as `fromMinSupportedVersion` and `fromRemoteFlags`, which each app checks its union against. Replayed through the fixture door by every binding, and natively by each app.",
   "refusals": [
     {
       "name": "own_seat_check",
@@ -88,6 +88,28 @@
       "held": ["refuses_something_new"],
       "served": [],
       "expect": { "held": ["refuses_something_new"] }
+    },
+    {
+      "id": "served-by-the-remote-flags",
+      "kind": "client_refusals",
+      "call": "ratchet",
+      "why": "A build with remote flags hears a name from two sources: the GetMinSupportedVersion answer and the one-way remote flags of the same name it holds. `served` is their union, so a name the flags hold is held here though the minimum-version answer is silent.",
+      "fromMinSupportedVersion": [],
+      "fromRemoteFlags": ["signed_revocations"],
+      "held": [],
+      "served": ["signed_revocations"],
+      "expect": { "held": ["signed_revocations"] }
+    },
+    {
+      "id": "either-source-turns-a-name-on-neither-turns-it-off",
+      "kind": "client_refusals",
+      "call": "ratchet",
+      "why": "The minimum-version answer switched own_seat_check on and no longer lists it; the flags hold signed_revocations. The first stays held and the second joins it: neither source can take a name back.",
+      "fromMinSupportedVersion": [],
+      "fromRemoteFlags": ["signed_revocations"],
+      "held": ["own_seat_check"],
+      "served": ["signed_revocations"],
+      "expect": { "held": ["own_seat_check", "signed_revocations"] }
     },
     {
       "id": "off-when-not-held",

@@ -1,0 +1,2015 @@
+{
+  "version": 1,
+  "about": "Remote flag evaluation: mls/core/src/remote_flags.rs, and the server's TypeScript twin of it. A device evaluates the served document against ITS OWN compiled registry: per flag, a held one-way name is on; otherwise a served rule whose name and kind match the registry decides (on, and the platform is listed, and the build is at or above that platform's min_builds entry, and not one of except_builds, and the channel is listed when channels is non-empty, and server time is at or after not_before, and the share selects); anything else takes the compiled default (`kill` on, `rollout` and `one_way` off). A one-way flag that evaluates on joins the held set, which never shrinks. The share: d = SHA-256(prefix || name || 0x00 || userId as UTF-8) with prefix \"peachy flag\\u0000\" (\"peachy client refusal\\u0000\" for a legacyRatchet entry); word = big-endian u32 of d[0..4]; bucket = (word * 1000000) >> 32; selected when parts_per_million >= 1000000, or when signed in and bucket < parts_per_million. Native builds compare as integers, web stamps as strings. Rules are in RemoteFlag's JSON shape; channels and kinds are the proto enum names, lowercased and without their prefix. Replayed through the fixture door by every binding, and by the server's twin. Each evaluate case also carries documentHex, its rules as the protobuf RemoteConfig bytes a client hands the core unchanged (the door refuses a case whose two spellings disagree); decode cases pin the protobuf reader. Both are generated from the rules.",
+  "registry": [
+    {
+      "name": "probe.kill",
+      "kind": "kill",
+      "platforms": [
+        "ios",
+        "mac",
+        "android",
+        "web"
+      ]
+    },
+    {
+      "name": "writer.new",
+      "kind": "rollout",
+      "platforms": [
+        "ios",
+        "mac",
+        "android",
+        "web"
+      ]
+    },
+    {
+      "name": "web.feature",
+      "kind": "rollout",
+      "platforms": [
+        "web"
+      ]
+    },
+    {
+      "name": "format.floor",
+      "kind": "one_way",
+      "platforms": [
+        "ios",
+        "mac",
+        "android",
+        "web"
+      ]
+    },
+    {
+      "name": "legacy_refusal",
+      "kind": "one_way",
+      "platforms": [
+        "ios",
+        "mac",
+        "android",
+        "web"
+      ],
+      "legacyRatchet": true
+    }
+  ],
+  "cases": [
+    {
+      "id": "bucket-writer.new-00000000",
+      "kind": "remote_flags",
+      "call": "bucket",
+      "why": "The flag hash.",
+      "name": "writer.new",
+      "userId": "00000000-0000-4000-8000-000000000001",
+      "legacyRatchet": false,
+      "expect": {
+        "word": 3561672840,
+        "ppm": 829266
+      }
+    },
+    {
+      "id": "bucket-writer.new-7c9e6679",
+      "kind": "remote_flags",
+      "call": "bucket",
+      "why": "The flag hash.",
+      "name": "writer.new",
+      "userId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+      "legacyRatchet": false,
+      "expect": {
+        "word": 1103827624,
+        "ppm": 257004
+      }
+    },
+    {
+      "id": "bucket-writer.new-a3bb189e",
+      "kind": "remote_flags",
+      "call": "bucket",
+      "why": "The flag hash.",
+      "name": "writer.new",
+      "userId": "a3bb189e-8bf9-4888-9912-ace4e6543002",
+      "legacyRatchet": false,
+      "expect": {
+        "word": 523993826,
+        "ppm": 122001
+      }
+    },
+    {
+      "id": "bucket-writer.new-f47ac10b",
+      "kind": "remote_flags",
+      "call": "bucket",
+      "why": "The flag hash.",
+      "name": "writer.new",
+      "userId": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+      "legacyRatchet": false,
+      "expect": {
+        "word": 3186689021,
+        "ppm": 741958
+      }
+    },
+    {
+      "id": "bucket-writer.new-00000000-legacy",
+      "kind": "remote_flags",
+      "call": "bucket",
+      "why": "The ratchet's hash, for a legacyRatchet entry.",
+      "name": "writer.new",
+      "userId": "00000000-0000-4000-8000-000000000001",
+      "legacyRatchet": true,
+      "expect": {
+        "word": 883265542,
+        "ppm": 205651
+      }
+    },
+    {
+      "id": "bucket-legacy_refusal-00000000",
+      "kind": "remote_flags",
+      "call": "bucket",
+      "why": "The flag hash.",
+      "name": "legacy_refusal",
+      "userId": "00000000-0000-4000-8000-000000000001",
+      "legacyRatchet": false,
+      "expect": {
+        "word": 3068820438,
+        "ppm": 714515
+      }
+    },
+    {
+      "id": "bucket-legacy_refusal-00000000-legacy",
+      "kind": "remote_flags",
+      "call": "bucket",
+      "why": "The ratchet's hash, for a legacyRatchet entry.",
+      "name": "legacy_refusal",
+      "userId": "00000000-0000-4000-8000-000000000001",
+      "legacyRatchet": true,
+      "expect": {
+        "word": 1983921816,
+        "ppm": 461917
+      }
+    },
+    {
+      "id": "bucket-legacy_refusal-a3bb189e",
+      "kind": "remote_flags",
+      "call": "bucket",
+      "why": "The flag hash.",
+      "name": "legacy_refusal",
+      "userId": "a3bb189e-8bf9-4888-9912-ace4e6543002",
+      "legacyRatchet": false,
+      "expect": {
+        "word": 28486253,
+        "ppm": 6632
+      }
+    },
+    {
+      "id": "bucket-legacy_refusal-a3bb189e-legacy",
+      "kind": "remote_flags",
+      "call": "bucket",
+      "why": "The ratchet's hash, for a legacyRatchet entry.",
+      "name": "legacy_refusal",
+      "userId": "a3bb189e-8bf9-4888-9912-ace4e6543002",
+      "legacyRatchet": true,
+      "expect": {
+        "word": 1982129332,
+        "ppm": 461500
+      }
+    },
+    {
+      "id": "bucket-own_seat_check-00000000-legacy",
+      "kind": "remote_flags",
+      "call": "bucket",
+      "why": "The ratchet's hash, for a legacyRatchet entry.",
+      "name": "own_seat_check",
+      "userId": "00000000-0000-4000-8000-000000000001",
+      "legacyRatchet": true,
+      "expect": {
+        "word": 3388333062,
+        "ppm": 788907
+      }
+    },
+    {
+      "id": "bucket-own_seat_check-a3bb189e-legacy",
+      "kind": "remote_flags",
+      "call": "bucket",
+      "why": "The ratchet's hash, for a legacyRatchet entry.",
+      "name": "own_seat_check",
+      "userId": "a3bb189e-8bf9-4888-9912-ace4e6543002",
+      "legacyRatchet": true,
+      "expect": {
+        "word": 654618658,
+        "ppm": 152415
+      }
+    },
+    {
+      "id": "never-fetched",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "No document: every flag takes its compiled default (`kill` on, `rollout` and `one_way` off).",
+      "rules": [],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": ""
+    },
+    {
+      "id": "kill-flipped",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "A kill flag served off is off.",
+      "rules": [
+        {
+          "name": "probe.kill",
+          "kind": "kill",
+          "on": false,
+          "partsPerMillion": 1000000
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": false,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12120a0a70726f62652e6b696c6c100220c0843d"
+    },
+    {
+      "id": "kill-served-on",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "A kill flag served on for everyone stays on.",
+      "rules": [
+        {
+          "name": "probe.kill",
+          "kind": "kill",
+          "on": true,
+          "partsPerMillion": 1000000
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12140a0a70726f62652e6b696c6c1002180120c0843d"
+    },
+    {
+      "id": "gradual-everyone",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "A `rollout` flag served on at 1000000 parts per million is on.",
+      "rules": [
+        {
+          "name": "writer.new",
+          "kind": "rollout",
+          "on": true,
+          "partsPerMillion": 1000000
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": true,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12140a0a7772697465722e6e65771001180120c0843d"
+    },
+    {
+      "id": "gradual-served-off",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "A `rollout` flag served off is off.",
+      "rules": [
+        {
+          "name": "writer.new",
+          "kind": "rollout",
+          "on": false,
+          "partsPerMillion": 1000000
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12120a0a7772697465722e6e6577100120c0843d"
+    },
+    {
+      "id": "share-just-above-bucket",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "The account's bucket for writer.new is 122001: a share of 122002 selects it.",
+      "rules": [
+        {
+          "name": "writer.new",
+          "kind": "rollout",
+          "on": true,
+          "partsPerMillion": 122002
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "a3bb189e-8bf9-4888-9912-ace4e6543002",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": true,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12140a0a7772697465722e6e6577100118012092b907"
+    },
+    {
+      "id": "share-at-bucket",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "A share equal to the bucket (122001) does not: selected means bucket < share.",
+      "rules": [
+        {
+          "name": "writer.new",
+          "kind": "rollout",
+          "on": true,
+          "partsPerMillion": 122001
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "a3bb189e-8bf9-4888-9912-ace4e6543002",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12140a0a7772697465722e6e6577100118012091b907"
+    },
+    {
+      "id": "share-zero",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "A share of 0 selects nobody, signed in or not.",
+      "rules": [
+        {
+          "name": "writer.new",
+          "kind": "rollout",
+          "on": true,
+          "partsPerMillion": 0
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "a3bb189e-8bf9-4888-9912-ace4e6543002",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12100a0a7772697465722e6e657710011801"
+    },
+    {
+      "id": "share-above-everyone",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "A share above 1000000 counts as everyone.",
+      "rules": [
+        {
+          "name": "writer.new",
+          "kind": "rollout",
+          "on": true,
+          "partsPerMillion": 2000000
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": true,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12140a0a7772697465722e6e6577100118012080897a"
+    },
+    {
+      "id": "signed-out-share",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "Signed out there is no account to bucket, so only a share of everyone selects.",
+      "rules": [
+        {
+          "name": "writer.new",
+          "kind": "rollout",
+          "on": true,
+          "partsPerMillion": 999999
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12140a0a7772697465722e6e65771001180120bf843d"
+    },
+    {
+      "id": "signed-out-everyone",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "Signed out, a share of everyone still selects.",
+      "rules": [
+        {
+          "name": "writer.new",
+          "kind": "rollout",
+          "on": true,
+          "partsPerMillion": 1000000
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": true,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12140a0a7772697465722e6e65771001180120c0843d"
+    },
+    {
+      "id": "platform-not-compiled",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "web.feature lists only the web: on iOS it stays off however it is served.",
+      "rules": [
+        {
+          "name": "web.feature",
+          "kind": "rollout",
+          "on": true,
+          "partsPerMillion": 1000000
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12150a0b7765622e666561747572651001180120c0843d"
+    },
+    {
+      "id": "platform-compiled",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "The same rule on the web is on.",
+      "rules": [
+        {
+          "name": "web.feature",
+          "kind": "rollout",
+          "on": true,
+          "partsPerMillion": 1000000
+        }
+      ],
+      "context": {
+        "platform": "web",
+        "build": "20261120.1300",
+        "channel": "web",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": true,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12150a0b7765622e666561747572651001180120c0843d"
+    },
+    {
+      "id": "min-build-below",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "Native builds compare as integers: 999 is below a floor of 1000 (as strings it would not be).",
+      "rules": [
+        {
+          "name": "writer.new",
+          "kind": "rollout",
+          "on": true,
+          "partsPerMillion": 1000000,
+          "minBuilds": [
+            {
+              "platform": "ios",
+              "build": "1000"
+            }
+          ]
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "999",
+        "channel": "app_store",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12210a0a7772697465722e6e65771001180120c0843d2a0b0a03696f73120431303030"
+    },
+    {
+      "id": "min-build-at",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "A build at its platform's floor is in.",
+      "rules": [
+        {
+          "name": "writer.new",
+          "kind": "rollout",
+          "on": true,
+          "partsPerMillion": 1000000,
+          "minBuilds": [
+            {
+              "platform": "ios",
+              "build": "1000"
+            }
+          ]
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "1000",
+        "channel": "app_store",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": true,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12210a0a7772697465722e6e65771001180120c0843d2a0b0a03696f73120431303030"
+    },
+    {
+      "id": "min-build-other-platform",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "A floor for Android says nothing about iOS: no iOS floor, so any iOS build is in.",
+      "rules": [
+        {
+          "name": "writer.new",
+          "kind": "rollout",
+          "on": true,
+          "partsPerMillion": 1000000,
+          "minBuilds": [
+            {
+              "platform": "android",
+              "build": "5000"
+            }
+          ]
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "10",
+        "channel": "app_store",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": true,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12250a0a7772697465722e6e65771001180120c0843d2a0f0a07616e64726f6964120435303030"
+    },
+    {
+      "id": "min-build-not-a-number",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "A native build that is not a number is below every floor.",
+      "rules": [
+        {
+          "name": "writer.new",
+          "kind": "rollout",
+          "on": true,
+          "partsPerMillion": 1000000,
+          "minBuilds": [
+            {
+              "platform": "ios",
+              "build": "1000"
+            }
+          ]
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "unknown",
+        "channel": "app_store",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12210a0a7772697465722e6e65771001180120c0843d2a0b0a03696f73120431303030"
+    },
+    {
+      "id": "web-stamp-below",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "The web compares its stamp as a string: 20261120.1259 is below 20261120.1300.",
+      "rules": [
+        {
+          "name": "writer.new",
+          "kind": "rollout",
+          "on": true,
+          "partsPerMillion": 1000000,
+          "minBuilds": [
+            {
+              "platform": "web",
+              "build": "20261120.1300"
+            }
+          ]
+        }
+      ],
+      "context": {
+        "platform": "web",
+        "build": "20261120.1259",
+        "channel": "web",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "122a0a0a7772697465722e6e65771001180120c0843d2a140a03776562120d32303236313132302e31333030"
+    },
+    {
+      "id": "web-stamp-above",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "20261121.0000 is above it.",
+      "rules": [
+        {
+          "name": "writer.new",
+          "kind": "rollout",
+          "on": true,
+          "partsPerMillion": 1000000,
+          "minBuilds": [
+            {
+              "platform": "web",
+              "build": "20261120.1300"
+            }
+          ]
+        }
+      ],
+      "context": {
+        "platform": "web",
+        "build": "20261121.0000",
+        "channel": "web",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": true,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "122a0a0a7772697465722e6e65771001180120c0843d2a140a03776562120d32303236313132302e31333030"
+    },
+    {
+      "id": "except-build-hit",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "except_builds turns a flag off on exactly that build: a kill on one bad build.",
+      "rules": [
+        {
+          "name": "probe.kill",
+          "kind": "kill",
+          "on": true,
+          "partsPerMillion": 1000000,
+          "exceptBuilds": [
+            {
+              "platform": "ios",
+              "build": "2412"
+            }
+          ]
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2412",
+        "channel": "app_store",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": false,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12210a0a70726f62652e6b696c6c1002180120c0843d320b0a03696f73120432343132"
+    },
+    {
+      "id": "except-build-miss",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "The next build is untouched.",
+      "rules": [
+        {
+          "name": "probe.kill",
+          "kind": "kill",
+          "on": true,
+          "partsPerMillion": 1000000,
+          "exceptBuilds": [
+            {
+              "platform": "ios",
+              "build": "2412"
+            }
+          ]
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2413",
+        "channel": "app_store",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12210a0a70726f62652e6b696c6c1002180120c0843d320b0a03696f73120432343132"
+    },
+    {
+      "id": "except-build-other-platform",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "Android 2412 is not iOS 2412.",
+      "rules": [
+        {
+          "name": "probe.kill",
+          "kind": "kill",
+          "on": true,
+          "partsPerMillion": 1000000,
+          "exceptBuilds": [
+            {
+              "platform": "android",
+              "build": "2412"
+            }
+          ]
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2412",
+        "channel": "app_store",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12250a0a70726f62652e6b696c6c1002180120c0843d320f0a07616e64726f6964120432343132"
+    },
+    {
+      "id": "channel-miss",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "A rule naming channels leaves every other channel out.",
+      "rules": [
+        {
+          "name": "writer.new",
+          "kind": "rollout",
+          "on": true,
+          "partsPerMillion": 1000000,
+          "channels": [
+            "debug",
+            "testflight"
+          ]
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12180a0a7772697465722e6e65771001180120c0843d3a020102"
+    },
+    {
+      "id": "channel-hit",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "The testflight channel is named, so a build on that channel is in.",
+      "rules": [
+        {
+          "name": "writer.new",
+          "kind": "rollout",
+          "on": true,
+          "partsPerMillion": 1000000,
+          "channels": [
+            "debug",
+            "testflight"
+          ]
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "testflight",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": true,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12180a0a7772697465722e6e65771001180120c0843d3a020102"
+    },
+    {
+      "id": "not-before-early",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "Before not_before by server time (the device's clock plus its kept skew), off.",
+      "rules": [
+        {
+          "name": "writer.new",
+          "kind": "rollout",
+          "on": true,
+          "partsPerMillion": 1000000,
+          "notBefore": "2026-11-21T00:00:00Z"
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T23:59:59Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "121c0a0a7772697465722e6e65771001180120c0843d42060880be83d806"
+    },
+    {
+      "id": "not-before-reached",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "At not_before, on.",
+      "rules": [
+        {
+          "name": "writer.new",
+          "kind": "rollout",
+          "on": true,
+          "partsPerMillion": 1000000,
+          "notBefore": "2026-11-21T00:00:00Z"
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-21T00:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": true,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "121c0a0a7772697465722e6e65771001180120c0843d42060880be83d806"
+    },
+    {
+      "id": "kind-mismatch-gradual",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "writer.new is a `rollout` flag here; a rule serving it as a kill is ignored and the compiled default stands.",
+      "rules": [
+        {
+          "name": "writer.new",
+          "kind": "kill",
+          "on": true,
+          "partsPerMillion": 1000000
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12140a0a7772697465722e6e65771002180120c0843d"
+    },
+    {
+      "id": "kind-mismatch-kill",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "probe.kill served as a `rollout` flag, off: ignored, so the kill stays on.",
+      "rules": [
+        {
+          "name": "probe.kill",
+          "kind": "rollout",
+          "on": false,
+          "partsPerMillion": 1000000
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12120a0a70726f62652e6b696c6c100120c0843d"
+    },
+    {
+      "id": "kind-unspecified",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "A rule of no kind matches no registry entry.",
+      "rules": [
+        {
+          "name": "probe.kill",
+          "kind": "unspecified",
+          "on": false,
+          "partsPerMillion": 1000000
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12100a0a70726f62652e6b696c6c20c0843d"
+    },
+    {
+      "id": "unknown-name",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "A name this build does not compile is ignored and gets no value.",
+      "rules": [
+        {
+          "name": "not.compiled",
+          "kind": "rollout",
+          "on": true,
+          "partsPerMillion": 1000000
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12160a0c6e6f742e636f6d70696c65641001180120c0843d"
+    },
+    {
+      "id": "one-way-turns-on",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "A one-way flag that evaluates on is on, and is held from then on.",
+      "rules": [
+        {
+          "name": "format.floor",
+          "kind": "one_way",
+          "on": true,
+          "partsPerMillion": 1000000
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": true,
+          "legacy_refusal": false
+        },
+        "held": [
+          "format.floor"
+        ]
+      },
+      "documentHex": "12160a0c666f726d61742e666c6f6f721003180120c0843d"
+    },
+    {
+      "id": "one-way-held-after-drop",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "The server stops serving a held one-way flag: it stays on.",
+      "rules": [],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [
+        "format.floor"
+      ],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": true,
+          "legacy_refusal": false
+        },
+        "held": [
+          "format.floor"
+        ]
+      },
+      "documentHex": ""
+    },
+    {
+      "id": "one-way-held-served-off",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "Served off, a held one-way flag stays on: the server cannot lower it.",
+      "rules": [
+        {
+          "name": "format.floor",
+          "kind": "one_way",
+          "on": false,
+          "partsPerMillion": 1000000
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [
+        "format.floor"
+      ],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": true,
+          "legacy_refusal": false
+        },
+        "held": [
+          "format.floor"
+        ]
+      },
+      "documentHex": "12140a0c666f726d61742e666c6f6f72100320c0843d"
+    },
+    {
+      "id": "one-way-not-held-off",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "Served off and never held, it is off and nothing is held.",
+      "rules": [
+        {
+          "name": "format.floor",
+          "kind": "one_way",
+          "on": false,
+          "partsPerMillion": 1000000
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12140a0c666f726d61742e666c6f6f72100320c0843d"
+    },
+    {
+      "id": "one-way-out-of-population",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "Below its floor a one-way flag is off and not held.",
+      "rules": [
+        {
+          "name": "format.floor",
+          "kind": "one_way",
+          "on": true,
+          "partsPerMillion": 1000000,
+          "minBuilds": [
+            {
+              "platform": "ios",
+              "build": "3000"
+            }
+          ]
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12230a0c666f726d61742e666c6f6f721003180120c0843d2a0b0a03696f73120433303030"
+    },
+    {
+      "id": "held-grows-and-keeps-unknown",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "A new hold joins the old ones, sorted; a held name this build does not know is kept.",
+      "rules": [
+        {
+          "name": "format.floor",
+          "kind": "one_way",
+          "on": true,
+          "partsPerMillion": 1000000
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [
+        "zz.later",
+        "legacy_refusal"
+      ],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": true,
+          "legacy_refusal": true
+        },
+        "held": [
+          "format.floor",
+          "legacy_refusal",
+          "zz.later"
+        ]
+      },
+      "documentHex": "12160a0c666f726d61742e666c6f6f721003180120c0843d"
+    },
+    {
+      "id": "legacy-hash-selects",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "legacy_refusal buckets with the client-refusal ratchet's hash: its bucket there is 461917, under a share of 500000 (it would be 714515 under the flag hash, and not selected). An account the ratchet chose at 50% stays chosen.",
+      "rules": [
+        {
+          "name": "legacy_refusal",
+          "kind": "one_way",
+          "on": true,
+          "partsPerMillion": 500000
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": true
+        },
+        "held": [
+          "legacy_refusal"
+        ]
+      },
+      "documentHex": "12180a0e6c65676163795f7265667573616c1003180120a0c21e"
+    },
+    {
+      "id": "legacy-hash-leaves-out",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "The other way round: 461500 under the ratchet's hash is not under 400000 (6632 under the flag hash would be).",
+      "rules": [
+        {
+          "name": "legacy_refusal",
+          "kind": "one_way",
+          "on": true,
+          "partsPerMillion": 400000
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "a3bb189e-8bf9-4888-9912-ace4e6543002",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12180a0e6c65676163795f7265667573616c100318012080b518"
+    },
+    {
+      "id": "monotone-0",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "The account's bucket for writer.new is 741958; at a share of 0 it is out. Raising the share only adds accounts.",
+      "rules": [
+        {
+          "name": "writer.new",
+          "kind": "rollout",
+          "on": true,
+          "partsPerMillion": 0
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12100a0a7772697465722e6e657710011801"
+    },
+    {
+      "id": "monotone-500000",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "The account's bucket for writer.new is 741958; at a share of 500000 it is out. Raising the share only adds accounts.",
+      "rules": [
+        {
+          "name": "writer.new",
+          "kind": "rollout",
+          "on": true,
+          "partsPerMillion": 500000
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12140a0a7772697465722e6e65771001180120a0c21e"
+    },
+    {
+      "id": "monotone-741958",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "The account's bucket for writer.new is 741958; at a share of 741958 it is out. Raising the share only adds accounts.",
+      "rules": [
+        {
+          "name": "writer.new",
+          "kind": "rollout",
+          "on": true,
+          "partsPerMillion": 741958
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12140a0a7772697465722e6e65771001180120c6a42d"
+    },
+    {
+      "id": "monotone-741959",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "The account's bucket for writer.new is 741958; at a share of 741959 it is in. Raising the share only adds accounts.",
+      "rules": [
+        {
+          "name": "writer.new",
+          "kind": "rollout",
+          "on": true,
+          "partsPerMillion": 741959
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": true,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12140a0a7772697465722e6e65771001180120c7a42d"
+    },
+    {
+      "id": "monotone-999999",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "The account's bucket for writer.new is 741958; at a share of 999999 it is in. Raising the share only adds accounts.",
+      "rules": [
+        {
+          "name": "writer.new",
+          "kind": "rollout",
+          "on": true,
+          "partsPerMillion": 999999
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": true,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12140a0a7772697465722e6e65771001180120bf843d"
+    },
+    {
+      "id": "monotone-1000000",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "The account's bucket for writer.new is 741958; at a share of 1000000 it is in. Raising the share only adds accounts.",
+      "rules": [
+        {
+          "name": "writer.new",
+          "kind": "rollout",
+          "on": true,
+          "partsPerMillion": 1000000
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": true,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12140a0a7772697465722e6e65771001180120c0843d"
+    },
+    {
+      "id": "kill-partial-share-signed-out",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "A kill served on for a partial share is off for a signed-out device: signed out, only the share of everyone selects, for a `kill` flag as for a `rollout` one.",
+      "rules": [
+        {
+          "name": "probe.kill",
+          "kind": "kill",
+          "on": true,
+          "partsPerMillion": 500000
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [],
+      "expect": {
+        "values": {
+          "probe.kill": false,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": false,
+          "legacy_refusal": false
+        },
+        "held": []
+      },
+      "documentHex": "12140a0a70726f62652e6b696c6c1002180120a0c21e"
+    },
+    {
+      "id": "one-way-held-kind-mismatch",
+      "kind": "remote_flags",
+      "call": "evaluate",
+      "why": "A held one-way flag stays on when the document serves its name under another kind: the held set is read before the kind is compared.",
+      "rules": [
+        {
+          "name": "format.floor",
+          "kind": "rollout",
+          "on": false,
+          "partsPerMillion": 0
+        }
+      ],
+      "context": {
+        "platform": "ios",
+        "build": "2400",
+        "channel": "app_store",
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "serverNow": "2026-11-20T12:00:00Z"
+      },
+      "held": [
+        "format.floor"
+      ],
+      "expect": {
+        "values": {
+          "probe.kill": true,
+          "writer.new": false,
+          "web.feature": false,
+          "format.floor": true,
+          "legacy_refusal": false
+        },
+        "held": [
+          "format.floor"
+        ]
+      },
+      "documentHex": "12100a0c666f726d61742e666c6f6f721001"
+    },
+    {
+      "id": "decode-empty",
+      "kind": "remote_flags",
+      "call": "decode",
+      "why": "Empty bytes are the empty document: what a device that never fetched one evaluates.",
+      "documentHex": "",
+      "expect": {
+        "rules": [],
+        "refreshSeconds": 0,
+        "digestHex": ""
+      }
+    },
+    {
+      "id": "decode-every-field",
+      "kind": "remote_flags",
+      "call": "decode",
+      "why": "Every field of RemoteConfig and RemoteFlag, the channels packed as proto3 writes them, not_before to the millisecond.",
+      "documentHex": "0a2001080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3da12500a0a7772697465722e6e65771001180120d086032a0f0a07616e64726f69641204313830302a0b0a03696f73120432343030320b0a03696f731204323431323a020102420b0880be83d8061080e59a7712120a0a70726f62652e6b696c6c100220c0843d18e0a801",
+      "expect": {
+        "rules": [
+          {
+            "name": "writer.new",
+            "kind": "rollout",
+            "on": true,
+            "partsPerMillion": 50000,
+            "minBuilds": [
+              {
+                "platform": "android",
+                "build": "1800"
+              },
+              {
+                "platform": "ios",
+                "build": "2400"
+              }
+            ],
+            "exceptBuilds": [
+              {
+                "platform": "ios",
+                "build": "2412"
+              }
+            ],
+            "channels": [
+              "debug",
+              "testflight"
+            ],
+            "notBeforeMs": 1795219200250
+          },
+          {
+            "name": "probe.kill",
+            "kind": "kill",
+            "on": false,
+            "partsPerMillion": 1000000,
+            "minBuilds": [],
+            "exceptBuilds": [],
+            "channels": [],
+            "notBeforeMs": null
+          }
+        ],
+        "refreshSeconds": 21600,
+        "digestHex": "01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3da"
+      }
+    },
+    {
+      "id": "decode-unpacked-channels",
+      "kind": "remote_flags",
+      "call": "decode",
+      "why": "Channels written one varint each (a writer that does not pack) read the same.",
+      "documentHex": "12180a0a7772697465722e6e65771001180120c0843d38023805",
+      "expect": {
+        "rules": [
+          {
+            "name": "writer.new",
+            "kind": "rollout",
+            "on": true,
+            "partsPerMillion": 1000000,
+            "minBuilds": [],
+            "exceptBuilds": [],
+            "channels": [
+              "testflight",
+              "web"
+            ],
+            "notBeforeMs": null
+          }
+        ],
+        "refreshSeconds": 0,
+        "digestHex": ""
+      }
+    },
+    {
+      "id": "decode-unknown-fields-skipped",
+      "kind": "remote_flags",
+      "call": "decode",
+      "why": "Fields a later server adds, of every wire type, are skipped in the flag and in the document.",
+      "documentHex": "122d0a0a70726f62652e6b696c6c1002180120c0843d9806b960a1060102030405060708ad0609090909b20602dead4a0301020318d804",
+      "expect": {
+        "rules": [
+          {
+            "name": "probe.kill",
+            "kind": "kill",
+            "on": true,
+            "partsPerMillion": 1000000,
+            "minBuilds": [],
+            "exceptBuilds": [],
+            "channels": [],
+            "notBeforeMs": null
+          }
+        ],
+        "refreshSeconds": 600,
+        "digestHex": ""
+      }
+    },
+    {
+      "id": "decode-unknown-enum-values",
+      "kind": "remote_flags",
+      "call": "decode",
+      "why": "A kind or channel this build does not know is kept as unknown: the kind then matches no registry entry and the channel no device.",
+      "documentHex": "12180a0a7772697465722e6e65771007180120c0843d3a020904",
+      "expect": {
+        "rules": [
+          {
+            "name": "writer.new",
+            "kind": "unknown:7",
+            "on": true,
+            "partsPerMillion": 1000000,
+            "minBuilds": [],
+            "exceptBuilds": [],
+            "channels": [
+              "unknown",
+              "play"
+            ],
+            "notBeforeMs": null
+          }
+        ],
+        "refreshSeconds": 0,
+        "digestHex": ""
+      }
+    },
+    {
+      "id": "decode-negative-kind",
+      "kind": "remote_flags",
+      "call": "decode",
+      "why": "An enum is an int32 on the wire, so a negative one is ten bytes; it reads as an unknown kind.",
+      "documentHex": "12170a0a7772697465722e6e657710ffffffffffffffffff01",
+      "expect": {
+        "rules": [
+          {
+            "name": "writer.new",
+            "kind": "unknown:-1",
+            "on": false,
+            "partsPerMillion": 0,
+            "minBuilds": [],
+            "exceptBuilds": [],
+            "channels": [],
+            "notBeforeMs": null
+          }
+        ],
+        "refreshSeconds": 0,
+        "digestHex": ""
+      }
+    },
+    {
+      "id": "decode-last-scalar-wins",
+      "kind": "remote_flags",
+      "call": "decode",
+      "why": "A scalar written twice takes its last value, as protobuf reads it.",
+      "documentHex": "12210a0a66697273742e6e616d650a0b7365636f6e642e6e616d651002180120c0843d",
+      "expect": {
+        "rules": [
+          {
+            "name": "second.name",
+            "kind": "kill",
+            "on": true,
+            "partsPerMillion": 1000000,
+            "minBuilds": [],
+            "exceptBuilds": [],
+            "channels": [],
+            "notBeforeMs": null
+          }
+        ],
+        "refreshSeconds": 0,
+        "digestHex": ""
+      }
+    },
+    {
+      "id": "decode-truncated",
+      "kind": "remote_flags",
+      "call": "decode",
+      "why": "A document cut short is refused whole; the device keeps evaluating the last one that decoded.",
+      "documentHex": "12140a0a70726f62652e6b696c6c1002180120c084",
+      "expect": {
+        "refused": true
+      }
+    },
+    {
+      "id": "decode-bad-utf8",
+      "kind": "remote_flags",
+      "call": "decode",
+      "why": "A name that is not UTF-8 is refused whole.",
+      "documentHex": "12040a02c328",
+      "expect": {
+        "refused": true
+      }
+    },
+    {
+      "id": "decode-group-wire-type",
+      "kind": "remote_flags",
+      "call": "decode",
+      "why": "The deprecated group wire types are refused, not guessed at.",
+      "documentHex": "4b4c",
+      "expect": {
+        "refused": true
+      }
+    },
+    {
+      "id": "decode-wrong-wire-type",
+      "kind": "remote_flags",
+      "call": "decode",
+      "why": "A known field with the wrong wire type is refused.",
+      "documentHex": "12020805",
+      "expect": {
+        "refused": true
+      }
+    }
+  ]
+}

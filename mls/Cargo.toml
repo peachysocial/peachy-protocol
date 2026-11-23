@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 [workspace]
 resolver = "2"
-members = ["core", "cabi", "wasm", "keytrans"]
+members = ["core", "cabi", "wasm", "keytrans", "keytrans-node", "keytrans-auditor"]
 
 # Every third-party version is pinned EXACTLY, here, once. Two reasons beyond
 # the usual reproducibility argument:
@@ -99,9 +99,16 @@ serde_bytes = "=0.11.19"
 # different opt-in on wasm32; it is spelled inline in `wasm/Cargo.toml`,
 # because two versions of one crate cannot both live under this key.
 getrandom = "=0.4.3"
+# The reference key transparency auditor's one HTTPS client (keytrans-auditor/),
+# and the only crate here that is not already in a client's graph: blocking,
+# no async runtime, TLS by rustls with the ring provider and Mozilla's root
+# store compiled in (`rustls-webpki-roots`), so the auditor's image needs no
+# CA bundle. Gzip is off: the feed is binary and small. No crate that ships to
+# a client depends on it, and `deny.toml` refuses it anywhere else.
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.91"
 license = "MIT"

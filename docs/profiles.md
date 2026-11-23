@@ -2,10 +2,10 @@
 # Profiles
 
 **Status:** describes the protocol as implemented by the `peachy-protocol`
-0.2.0 release. **Revision:** 1, 2026-11-19. **Editor:** Peachy Social, Inc.
+0.3.0 release. **Revision:** 2, 2026-11-22. **Editor:** Peachy Social, Inc.
 
-The server keeps a person's name, photo and About you in plaintext, and
-shows them where a profile is public
+The server keeps a person's name, photo, cover and About you in plaintext,
+and shows them where a profile is public
 ([What stays public](#what-stays-public)). Beside that copy, the person's
 device seals the profile (name, About you, photo and cover) under a
 **profile key** the server never holds (except for Peachy's own store-review
@@ -128,9 +128,10 @@ The server sees that an access key changed
 
 ## What stays public
 
-The handle, the public id, the name and photo in plaintext
-(`User.display_name` and the avatar) beside the sealed copy, and, when the
-person chooses one, a **public name** (`User.public_name`): an explicit field
+The handle, the public id, the name, photo and cover in plaintext
+(`User.display_name`, the avatar and `User.cover_url`) beside the sealed
+copy, and, when the person chooses one, a **public name**
+(`User.public_name`): an explicit field
 for the surfaces that are public by design, such as an event page, never a
 copy of the sealed name.
 
@@ -142,13 +143,14 @@ kept by the server beside the handle.
 
 `GetUserByHandle` takes only
 `handle_hash` (32 bytes) and matches it exactly. A hash of any other length
-answers what an unknown handle answers. `SearchPeople` takes the text the
+answers what an unknown handle answers. Search (not in the published proto)
+takes the text the
 person types.
 
 ## Security considerations
 
 - **The sealed profile is about integrity, not secrecy from the server.** The
-  server keeps the name, photo and About you in plaintext too
+  server keeps the name, photo, cover and About you in plaintext too
   ([What stays public](#what-stays-public)).
 - **The profile key is the access key** ([Format](#format)): whoever holds it
   can reach the person on the sessionless doors.

@@ -243,13 +243,6 @@ doc = false
 bench = false
 
 [[bin]]
-name = "steward_frames"
-path = "fuzz_targets/steward_frames.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "welcome_gap_block"
 path = "fuzz_targets/welcome_gap_block.rs"
 test = false

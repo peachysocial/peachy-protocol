@@ -102,12 +102,17 @@ aes = { workspace = true, features = ["zeroize"] }
 ghash = { workspace = true, features = ["zeroize"] }
 polyval = { workspace = true, features = ["zeroize"] }
 hkdf = { workspace = true }
-# The commit MAC (src/steward.rs).
+# The listing inbox keys (src/listing_inbox.rs).
 hmac = { workspace = true }
 curve25519-dalek = { workspace = true }
 # Constant-time comparison of the envelope route tag and the device link
 # commitment (src/envelope.rs, src/device_link.rs).
 subtle = { workspace = true }
+# Key transparency's verifier (src/keytrans/, the key transparency design):
+# the client half only. Neither `prover` nor `auditor` is on in any
+# build that ships; the dev-dependency below turns `prover` on for tests, to
+# stand up a log.
+peachy-keytrans = { path = "../keytrans" }
 # Wiping the device-seal secret a client keeps (src/device_seal.rs).
 zeroize = { workspace = true }
 
@@ -129,6 +134,8 @@ hex = { workspace = true }
 # The X-Wing known-answer test (tests/xwing_vectors.rs) calls the KEM through
 # the crates OpenMLS' provider uses for ciphersuite 0x004F.
 hpke-rs-crypto = { workspace = true }
+# A log to verify against, for tests/keytrans_*.rs.
+peachy-keytrans = { path = "../keytrans", features = ["prover"] }
 hpke-rs-rust-crypto = { workspace = true }
 x-wing = { workspace = true }
 # The crate's own tests turn the issuer on. Integration tests are separate

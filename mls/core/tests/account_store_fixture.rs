@@ -40,10 +40,10 @@ use peachy_mls_core::account_store::{
     account_key_seal_linked_with, account_key_seal_with, generate_account_key, note_key,
     note_open_signed, note_seal_signed, note_seal_signed_with, note_seal_with, note_sender,
     record_key, store_open, store_seal, store_seal_with, transfer_key_open, transfer_key_seal,
-    transfer_key_seal_with, ACCOUNT_KEY_BOX_DOMAIN, ACCOUNT_KEY_BOX_HYBRID_BYTES,
-    ACCOUNT_KEY_BOX_LINKED_DOMAIN, MANIFEST_ID, NOTE_KEY_DOMAIN, NOTE_MAX_AGE_MS,
-    NOTE_MAX_AHEAD_MS, NOTE_SIGNATURE_DOMAIN, NOTE_SIGNED_KEY_DOMAIN, STORE_RECORD_KEY_DOMAIN,
-    TRANSFER_KEY_DOMAIN,
+    transfer_key_seal_with, ACCOUNT_KEYS_BOX_BYTES, ACCOUNT_KEY_BOX_DOMAIN,
+    ACCOUNT_KEY_BOX_HYBRID_BYTES, ACCOUNT_KEY_BOX_LINKED_DOMAIN, MANIFEST_ID, NOTE_KEY_DOMAIN,
+    NOTE_MAX_AGE_MS, NOTE_MAX_AHEAD_MS, NOTE_SIGNATURE_DOMAIN, NOTE_SIGNED_KEY_DOMAIN,
+    STORE_RECORD_KEY_DOMAIN, TRANSFER_KEY_DOMAIN,
 };
 use peachy_mls_core::fixture::{evaluate_case_json, FORMAT_VERSION};
 use peachy_mls_core::signing_key_public_key;
@@ -71,6 +71,8 @@ const CALLS: [&str; 8] = [
 // ---- The generator's inputs: repeated bytes, never real key material --------
 
 const ACCOUNT_KEY: [u8; 32] = [0xa1; 32];
+/// The identity root of Ada's account in the two-key form ([`two_key`]).
+const IDENTITY_ROOT: [u8; 32] = [0xb1; 32];
 const OTHER_ACCOUNT_KEY: [u8; 32] = [0xa2; 32];
 const CONTACT_ID: [u8; 16] = [0x11; 16];
 const CHAT_ID: [u8; 16] = [0x22; 16];
@@ -157,6 +159,12 @@ struct Fixture {
     version: u32,
     about: Vec<&'static str>,
     cases: Vec<Case>,
+}
+
+/// Ada's account key in the two-key form: the store key, then the identity
+/// root (`account_store`, "The two forms of a held account key").
+fn two_key() -> Vec<u8> {
+    [ACCOUNT_KEY, IDENTITY_ROOT].concat()
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -440,10 +448,10 @@ fn generate() -> String {
         id: "record-key/account-key-of-31-bytes".into(),
         kind: "account_store",
         call: "recordKey",
-        why: "An account key is exactly 32 bytes.".into(),
+        why: "An account key is 32 bytes, or 64 in the two-key form.".into(),
         account_key_hex: Some(hex(&ACCOUNT_KEY[..31])),
         id_hex: Some(hex(&CONTACT_ID)),
-        expect_error: Some("an account_key must be exactly 32 bytes, got 31"),
+        expect_error: Some("an account_key must be 32 or 64 bytes, got 31"),
         ..Case::default()
     });
 
@@ -704,12 +712,12 @@ fn generate() -> String {
     ));
     cases.push(box_open_case(
         "box-open/truncated",
-        "A box is exactly 93 bytes.",
+        "A box is 93 bytes, or 125 carrying the two-key form.",
         &RECIPIENT_SEED,
         &approver,
         DEVICE_ID,
         &sealed[..92],
-        Err("an account key box must be exactly 93 bytes, got 92"),
+        Err("an account key box must be exactly 93 or 125 bytes, got 92"),
     ));
     cases.push(box_open_case(
         "box-open/empty-device-id",
@@ -953,11 +961,11 @@ fn generate() -> String {
     ));
     cases.push(box_accept_hybrid_case(
         "box-accept-hybrid/one-byte-short",
-        "A version-3 box is exactly 1213 bytes.",
+        "A version-3 box is 1213 bytes, or 1245 carrying the two-key form.",
         &approver,
         &hybrid[..hybrid.len() - 1],
         posted,
-        Err("a version-3 account key box must be exactly 1213 bytes, got 1212"),
+        Err("a version-3 account key box must be exactly 1213 or 1245 bytes, got 1212"),
     ));
     cases.push(box_accept_hybrid_case(
         "box-accept-hybrid/an-x25519-only-box",
@@ -1200,6 +1208,74 @@ fn generate() -> String {
         NOTE_ISSUED_AT,
         Err("does not verify"),
     ));
+
+    // ---- The two-key form: store key || identity root ----------------------
+    let two = two_key();
+    cases.push(record_key_case(
+        "record-key/two-key-form",
+        "The two-key form (store key || identity root): a record's key comes from the store key alone, so it is record-key/contact-id's.",
+        &two,
+        &CONTACT_ID,
+    ));
+    let empty_again = store_seal_with(&ACCOUNT_KEY, &CONTACT_ID, &[], &nonce(1)).unwrap();
+    cases.push(store_open_case(
+        "store-open/two-key-form",
+        "A value sealed under the store key opens under the two-key form: the identity root never touches the store, so a PIN restore that mints a new root keeps the store.",
+        &two,
+        &CONTACT_ID,
+        &empty_again,
+        Ok(&[]),
+    ));
+    cases.push(store_open_case(
+        "store-open/account-key-of-63-bytes",
+        "A held account key is 32 or 64 bytes; anything else is refused.",
+        &two[..63],
+        &CONTACT_ID,
+        &empty_again,
+        Err("an account_key must be 32 or 64 bytes, got 63"),
+    ));
+    let two_box = account_key_seal_with(
+        &APPROVER_SEED,
+        &public(&RECIPIENT_SEED),
+        DEVICE_ID,
+        &two,
+        &EPHEMERAL,
+        &BOX_NONCE,
+    )
+    .unwrap();
+    assert_eq!(two_box.len(), ACCOUNT_KEYS_BOX_BYTES);
+    cases.push(box_open_case(
+        "box-open/two-key-form",
+        "A box carries the held key whole: 125 bytes for the two-key form, opening to all 64, so a linked device holds the identity root too.",
+        &RECIPIENT_SEED,
+        &public(&APPROVER_SEED),
+        DEVICE_ID,
+        &two_box,
+        Ok(two.as_slice()),
+    ));
+    cases.push(box_open_case(
+        "box-open/two-key-form-cut-short",
+        "A box is 93 or 125 bytes; one byte short of the two-key box is refused by its length.",
+        &RECIPIENT_SEED,
+        &public(&APPROVER_SEED),
+        DEVICE_ID,
+        &two_box[..124],
+        Err("an account key box must be exactly 93 or 125 bytes, got 124"),
+    ));
+    cases.push(box_accept_hybrid_case(
+        "box-accept-hybrid/two-key-form-under-the-switch",
+        "The door a client calls opens the two-key box under the device's own switch, to all 64 bytes.",
+        &public(&APPROVER_SEED),
+        &two_box,
+        Hybrid {
+            vouched: Vouched {
+                server_approval_allowed: true,
+                ..Vouched::default()
+            },
+            link_key_seed: None,
+        },
+        Ok(two.as_slice()),
+    ));
     let fixture = Fixture {
         version: FORMAT_VERSION,
         about: vec![
@@ -1256,6 +1332,11 @@ fn generate() -> String {
             "that device's seed and its own device id; the account key is no help, and an",
             "account-key box never opens as a transfer box nor the reverse. 7c7c..7c is",
             "the attachment key.",
+            "",
+            "The two-key form: a held account key is 32 bytes (the store key, which is also",
+            "the identity root) or 64 (the store key, then an identity root of its own;",
+            "b1b1..b1 here). Records and values use the store key alone; a box carries all",
+            "64 bytes (125 for a version-1 box), so linking moves the identity root.",
             "expectError is a substring of the refusal's message.",
         ],
         cases,

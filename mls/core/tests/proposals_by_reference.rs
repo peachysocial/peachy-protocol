@@ -291,6 +291,6 @@ fn the_message_door_takes_no_proposal_but_a_leave() {
             Err(Error::WrongDoor(_))
         ));
     }
-    assert!(ada.commit_proposed_leaves(GROUP).unwrap().is_none());
+    assert!(ada.commit_proposals(GROUP).unwrap().is_none());
     assert!(ada.leaf_of_device(GROUP, "device-cy").is_ok());
 }

@@ -9,11 +9,11 @@
 //! [`crate::device_link`]. Two jobs:
 //!
 //! 1. **Sealing a record.** Every record, and the one manifest that lists them,
-//!    is sealed under a key derived from ONE 32-byte account key and the
-//!    record's own 16-byte id ([`store_seal`] / [`store_open`]).
+//!    is sealed under a key derived from the account key's ONE 32-byte store
+//!    key and the record's own 16-byte id ([`store_seal`] / [`store_open`]).
 //! 2. **Carrying the account key to a new device.** When a device the person
 //!    already has approves a new one, it seals the account key to the new
-//!    device's keys in a box ([`account_key_seal_hybrid`]; the 93-byte
+//!    device's keys in a box ([`account_key_seal_hybrid`]; the X25519-only
 //!    [`account_key_seal`] for a server-run device's approvals: test servers
 //!    and the store-review login), which the
 //!    server stores and hands over and cannot open, and the new device takes it only through
@@ -27,7 +27,7 @@
 //! ## A record
 //!
 //! ```text
-//! k(id)  = HKDF-SHA256(ikm = account_key, salt = <empty>,
+//! k(id)  = HKDF-SHA256(ikm = store_key, salt = <empty>,
 //!                      info = "peachy store v1" || 0x00 || id, L = 32)
 //! value  = 0x01 || nonce(12) || AES-256-GCM(k(id), nonce, pad(plaintext), aad = id)
 //! pad(p) = p || 0x80 || 0x00 * n      (to the next multiple of 256 bytes)
@@ -59,6 +59,24 @@
 //! refuses any id that is not exactly 16 bytes, so an id cannot quietly become
 //! a string somebody chose.
 //!
+//! ## The two forms of a held account key
+//!
+//! What a device holds, and what an approval carries, is one of:
+//!
+//! - **the one-key form**, 32 bytes: the store key, which is also the root the
+//!   account identity key derives from ([`crate::account_identity`]). Every
+//!   account made before the two-key form.
+//! - **the two-key form**, 64 bytes: the store key, then an identity root of
+//!   32 random bytes that the store key derives nothing about.
+//!
+//! Every function here that takes an `account_key` takes either form. A
+//! record, a self-note, a stamp key and the registration lock token use the
+//! store key ([`account_store_key`]); the identity uses the root. A box
+//! carries the held key whole, so linking moves the identity root with the
+//! store key, and a box opens to 32 or 64 bytes. The PIN vault is given the
+//! store key alone: a device that restores from it holds the store, and mints
+//! a new root before it certifies, so its identity is new.
+//!
 //! ## The account-key box, and why it authenticates the SENDER
 //!
 //! ```text
@@ -68,7 +86,8 @@
 //! ikm = X25519(e, R) || X25519(a, R)
 //! key = HKDF-SHA256(ikm, salt = <empty>, info = "peachy account key v1" || 0x00
 //!                   || A_ed || recipient_signing_key || device_id, L = 32)
-//! box = 0x01 || E || nonce(12) || AES-256-GCM(key, nonce, account_key, aad = E)   = 93 bytes
+//! box = 0x01 || E || nonce(12) || AES-256-GCM(key, nonce, account_key, aad = E)
+//!       = 93 bytes (one-key form) or 125 (two-key form)
 //! ```
 //!
 //! The first half of the input keying material is ordinary ephemeral-static
@@ -136,7 +155,8 @@
 //! ikm  = X25519(e, R) || X25519(a, R) || s
 //! key  = HKDF-SHA256(ikm, salt = <empty>, info, L = 32)
 //! box  = 0x03 || E || enc(1120) || nonce(12)
-//!        || AES-256-GCM(key, nonce, account_key, aad = 0x03 || E || enc)   = 1213 bytes
+//!        || AES-256-GCM(key, nonce, account_key, aad = 0x03 || E || enc)
+//!      = 1213 bytes (one-key form) or 1245 (two-key form)
 //! ```
 //!
 //! Breaking the box now takes breaking both X25519 and ML-KEM-768. The link
@@ -203,8 +223,13 @@ use crate::error::{Error, Result};
 use crate::identity::{signing_key_public_key, ED25519_SEED_BYTES};
 use crate::secret::Secret;
 
-/// An account key: 32 random bytes, one per account.
+/// An account key: 32 random bytes, one per account. The one-key form of a
+/// held key, and the store key of either form.
 pub const ACCOUNT_KEY_BYTES: usize = 32;
+
+/// The two-key form of a held account key: the store key, then the identity
+/// root (module docs, "The two forms of a held account key").
+pub const ACCOUNT_KEYS_BYTES: usize = 2 * ACCOUNT_KEY_BYTES;
 
 /// A record id: exactly 16 bytes, random, minted by a client.
 pub const STORE_ID_BYTES: usize = 16;
@@ -235,6 +260,9 @@ pub const STORE_PADDING_BLOCK: usize = 256;
 
 /// The exact length of an account-key box: version, `E`, nonce, key, tag.
 pub const ACCOUNT_KEY_BOX_BYTES: usize = 1 + 32 + NONCE_BYTES + ACCOUNT_KEY_BYTES + TAG_BYTES;
+
+/// The same box carrying the two-key form: 125 bytes.
+pub const ACCOUNT_KEYS_BOX_BYTES: usize = ACCOUNT_KEY_BOX_BYTES + ACCOUNT_KEY_BYTES;
 
 /// The HKDF `info` prefix for a record key.
 pub const STORE_RECORD_KEY_DOMAIN: &str = "peachy store v1";
@@ -267,6 +295,9 @@ const XWING_ENC_BYTES: usize = 1120;
 pub const ACCOUNT_KEY_BOX_HYBRID_BYTES: usize =
     1 + X25519_BYTES + XWING_ENC_BYTES + NONCE_BYTES + ACCOUNT_KEY_BYTES + TAG_BYTES;
 
+/// The hybrid box carrying the two-key form: 1,245 bytes.
+pub const ACCOUNT_KEYS_BOX_HYBRID_BYTES: usize = ACCOUNT_KEY_BOX_HYBRID_BYTES + ACCOUNT_KEY_BYTES;
+
 const NONCE_BYTES: usize = 12;
 const TAG_BYTES: usize = 16;
 const X25519_BYTES: usize = 32;
@@ -287,6 +318,19 @@ pub fn generate_account_key() -> Result<[u8; ACCOUNT_KEY_BYTES]> {
     Ok(key)
 }
 
+/// The store key of a held account key: the key itself in the one-key form,
+/// its first half in the two-key form. What records, self-notes, stamps and
+/// the registration lock token derive from, and the only part a PIN backup
+/// carries. Any length but 32 or 64 is refused.
+pub fn account_store_key(account_key: &[u8]) -> Result<&[u8]> {
+    match account_key.len() {
+        ACCOUNT_KEY_BYTES | ACCOUNT_KEYS_BYTES => Ok(&account_key[..ACCOUNT_KEY_BYTES]),
+        other => Err(Error::invalid(format!(
+            "an account_key must be {ACCOUNT_KEY_BYTES} or {ACCOUNT_KEYS_BYTES} bytes, got {other}"
+        ))),
+    }
+}
+
 fn fill_random(out: &mut [u8]) -> Result<()> {
     getrandom::fill(out)
         .map_err(|err| Error::invalid(format!("no system randomness available: {err}")))
@@ -302,10 +346,10 @@ pub fn record_key(account_key: &[u8], id: &[u8]) -> Result<[u8; 32]> {
     domain_key(STORE_RECORD_KEY_DOMAIN, account_key, id).map(|key| *key)
 }
 
-/// `HKDF-SHA256(account_key, info = domain || 0x00 || id)`: the one derivation
+/// `HKDF-SHA256(store_key, info = domain || 0x00 || id)`: the one derivation
 /// behind a record's key and a self-note's key, told apart by `domain`.
 fn domain_key(domain: &str, account_key: &[u8], id: &[u8]) -> Result<Zeroizing<[u8; 32]>> {
-    let account_key = account_key_arg(account_key)?;
+    let account_key = account_key_arg(account_store_key(account_key)?)?;
     let id = id_arg(id)?;
     let mut info = Vec::with_capacity(domain.len() + 1 + STORE_ID_BYTES);
     info.extend_from_slice(domain.as_bytes());
@@ -468,7 +512,7 @@ fn open_record(
 // note, even under the same 16-byte id.
 //
 // ```text
-// k(id) = HKDF-SHA256(ikm = account_key, salt = <empty>,
+// k(id) = HKDF-SHA256(ikm = store_key, salt = <empty>,
 //                     info = "peachy self note v1" || 0x00 || id, L = 32)
 // note  = 0x01 || nonce(12) || AES-256-GCM(k(id), nonce, pad(plaintext), aad = id)
 // ```
@@ -522,7 +566,7 @@ pub fn note_seal_with(
 // that device signs it with its own Ed25519 key, the one its MLS leaf carries:
 //
 // ```text
-// k2(id) = HKDF-SHA256(ikm = account_key, salt = <empty>,
+// k2(id) = HKDF-SHA256(ikm = store_key, salt = <empty>,
 //                      info = "peachy self note v2" || 0x00 || id, L = 32)
 // body   = u8(len(sender)) || sender || BE64(issued_at_ms) || plaintext
 // sig    = Ed25519(sender's device seed,
@@ -847,7 +891,8 @@ fn unpad(padded: &mut Vec<u8>) -> Result<()> {
 /// `approver_seed` is THIS device's 32-byte Ed25519 seed (the one it signs
 /// approvals with); `recipient_signing_key` is the new device's 32-byte
 /// Ed25519 public key — the one the person scanned or matched; `device_id` is
-/// the new device's `devices.id`. Returns the 93-byte box. Read the module
+/// the new device's `devices.id`; `account_key` is 32 or 64 bytes. Returns
+/// the box: 93 bytes for a 32-byte key, 125 for a 64-byte one. Read the module
 /// header for why the approver's own key goes into the agreement.
 pub fn account_key_seal(
     approver_seed: &[u8],
@@ -875,7 +920,8 @@ pub fn account_key_seal(
 /// Seal `account_key` for a new device whose QR code this device scanned: the
 /// version-2 box, keyed with the `link_secret` the code carried
 /// ([`crate::device_link::device_link_qr_secret`]). The arguments are
-/// [`account_key_seal`]'s and the 32-byte secret. Returns 93 bytes.
+/// [`account_key_seal`]'s and the 32-byte secret. Returns 93 bytes, or 125
+/// for a 64-byte key.
 ///
 /// For the golden fixture and Rust tests ONLY: no client seals this box any
 /// more, no binding exports it, and the new device's door refuses it.
@@ -962,7 +1008,7 @@ fn seal_box(
 ) -> Result<Vec<u8>> {
     let approver_seed = seed_arg(approver_seed, "approver_seed")?;
     let recipient_signing_key = public_key_arg(recipient_signing_key, "recipient_signing_key")?;
-    let account_key = account_key_arg(account_key)?;
+    let account_key = held_key_arg(account_key)?;
     device_id_arg(device_id)?;
 
     let approver_signing_key = signing_key_public_key(&approver_seed[..])?;
@@ -988,12 +1034,12 @@ fn seal_box(
         .encrypt(
             Nonce::from_slice(nonce),
             Payload {
-                msg: &account_key[..],
+                msg: account_key,
                 aad: &ephemeral_public,
             },
         )
         .map_err(|_| Error::invalid("the account key box could not be sealed"))?;
-    let mut sealed_box = Vec::with_capacity(ACCOUNT_KEY_BOX_BYTES);
+    let mut sealed_box = Vec::with_capacity(ACCOUNT_KEY_BOX_BYTES + account_key.len());
     sealed_box.push(if link_secret.is_some() {
         ACCOUNT_KEY_BOX_LINKED_VERSION
     } else {
@@ -1011,7 +1057,8 @@ fn seal_box(
 /// `approver_signing_key` is the approving device's public key — which the
 /// caller must take from a device on its own approver list,
 /// never from the same response that carried the box; `device_id` is this
-/// device's own `devices.id`. Returns the 32-byte account key.
+/// device's own `devices.id`. Returns the account key: 32 bytes, or 64 in the
+/// two-key form.
 ///
 /// A box made by a different approver, for a different device row, or altered
 /// in transit, "does not open" — one answer for all three.
@@ -1028,7 +1075,7 @@ pub fn account_key_open(
     approver_signing_key: &[u8],
     device_id: &str,
     sealed_box: &[u8],
-) -> Result<[u8; ACCOUNT_KEY_BYTES]> {
+) -> Result<Vec<u8>> {
     open_box(
         recipient_seed,
         approver_signing_key,
@@ -1065,7 +1112,7 @@ pub(crate) fn account_key_accept(
     link_secret: &[u8],
     confirmed_approver_key: &[u8],
     server_approval_allowed: bool,
-) -> Result<[u8; ACCOUNT_KEY_BYTES]> {
+) -> Result<Vec<u8>> {
     match sealed_box.first() {
         Some(&ACCOUNT_KEY_BOX_LINKED_VERSION) => {
             if link_secret.is_empty() {
@@ -1108,13 +1155,14 @@ fn open_box(
     device_id: &str,
     sealed_box: &[u8],
     link_secret: Option<&[u8; LINK_KEY_BYTES]>,
-) -> Result<[u8; ACCOUNT_KEY_BYTES]> {
+) -> Result<Vec<u8>> {
     let recipient_seed = seed_arg(recipient_seed, "recipient_seed")?;
     let approver_signing_key = public_key_arg(approver_signing_key, "approver_signing_key")?;
     device_id_arg(device_id)?;
-    if sealed_box.len() != ACCOUNT_KEY_BOX_BYTES {
+    if sealed_box.len() != ACCOUNT_KEY_BOX_BYTES && sealed_box.len() != ACCOUNT_KEYS_BOX_BYTES {
         return Err(Error::invalid(format!(
-            "an account key box must be exactly {ACCOUNT_KEY_BOX_BYTES} bytes, got {}",
+            "an account key box must be exactly {ACCOUNT_KEY_BOX_BYTES} or \
+             {ACCOUNT_KEYS_BOX_BYTES} bytes, got {}",
             sealed_box.len()
         )));
     }
@@ -1186,9 +1234,10 @@ fn open_box(
                 )
             })?,
     );
-    <[u8; ACCOUNT_KEY_BYTES]>::try_from(opened.as_slice()).map_err(|_| {
+    held_key_arg(&opened).map(<[u8]>::to_vec).map_err(|_| {
         Error::invalid(format!(
-            "an account key box opened to {} bytes, not {ACCOUNT_KEY_BYTES}",
+            "an account key box opened to {} bytes, not {ACCOUNT_KEY_BYTES} or \
+                 {ACCOUNT_KEYS_BYTES}",
             opened.len()
         ))
     })
@@ -1202,7 +1251,8 @@ fn open_box(
 /// the caller MUST have checked with
 /// [`crate::device_link::verify_device_link_kem`] under the key the number was
 /// derived over. The other arguments are [`account_key_seal`]'s. Returns
-/// [`ACCOUNT_KEY_BOX_HYBRID_BYTES`] bytes.
+/// [`ACCOUNT_KEY_BOX_HYBRID_BYTES`] bytes for a 32-byte key, or
+/// [`ACCOUNT_KEYS_BOX_HYBRID_BYTES`] for a 64-byte one.
 pub fn account_key_seal_hybrid(
     approver_seed: &[u8],
     recipient_signing_key: &[u8],
@@ -1212,7 +1262,7 @@ pub fn account_key_seal_hybrid(
 ) -> Result<Vec<u8>> {
     let approver_seed = seed_arg(approver_seed, "approver_seed")?;
     let recipient_signing_key = public_key_arg(recipient_signing_key, "recipient_signing_key")?;
-    let account_key = account_key_arg(account_key)?;
+    let account_key = held_key_arg(account_key)?;
     device_id_arg(device_id)?;
     link_key_arg(recipient_link_key)?;
 
@@ -1264,7 +1314,7 @@ pub fn account_key_seal_hybrid(
         .encrypt(
             Nonce::from_slice(&nonce),
             Payload {
-                msg: &account_key[..],
+                msg: account_key,
                 aad: &aad,
             },
         )
@@ -1273,7 +1323,10 @@ pub fn account_key_seal_hybrid(
     let mut sealed_box = aad;
     sealed_box.extend_from_slice(&nonce);
     sealed_box.extend_from_slice(&sealed);
-    debug_assert_eq!(sealed_box.len(), ACCOUNT_KEY_BOX_HYBRID_BYTES);
+    debug_assert_eq!(
+        sealed_box.len(),
+        ACCOUNT_KEY_BOX_HYBRID_BYTES - ACCOUNT_KEY_BYTES + account_key.len()
+    );
     Ok(sealed_box)
 }
 
@@ -1308,7 +1361,7 @@ pub fn account_key_accept_hybrid(
     link_key_seed: &[u8],
     confirmed_approver_key: &[u8],
     server_approval_allowed: bool,
-) -> Result<[u8; ACCOUNT_KEY_BYTES]> {
+) -> Result<Vec<u8>> {
     let confirmed = !confirmed_approver_key.is_empty()
         && confirmed_approver_key.len() == ED25519_PUBLIC_KEY_BYTES
         && confirmed_approver_key == approver_signing_key;
@@ -1368,13 +1421,16 @@ fn open_hybrid_box(
     device_id: &str,
     sealed_box: &[u8],
     link_key_seed: &[u8],
-) -> Result<[u8; ACCOUNT_KEY_BYTES]> {
+) -> Result<Vec<u8>> {
     let recipient_seed = seed_arg(recipient_seed, "recipient_seed")?;
     let approver_signing_key = public_key_arg(approver_signing_key, "approver_signing_key")?;
     device_id_arg(device_id)?;
-    if sealed_box.len() != ACCOUNT_KEY_BOX_HYBRID_BYTES {
+    if sealed_box.len() != ACCOUNT_KEY_BOX_HYBRID_BYTES
+        && sealed_box.len() != ACCOUNT_KEYS_BOX_HYBRID_BYTES
+    {
         return Err(Error::invalid(format!(
-            "a version-3 account key box must be exactly {ACCOUNT_KEY_BOX_HYBRID_BYTES} bytes, got {}",
+            "a version-3 account key box must be exactly {ACCOUNT_KEY_BOX_HYBRID_BYTES} or \
+             {ACCOUNT_KEYS_BOX_HYBRID_BYTES} bytes, got {}",
             sealed_box.len()
         )));
     }
@@ -1428,9 +1484,10 @@ fn open_hybrid_box(
             .decrypt(Nonce::from_slice(nonce), Payload { msg: sealed, aad })
             .map_err(|_| does_not_open())?,
     );
-    <[u8; ACCOUNT_KEY_BYTES]>::try_from(opened.as_slice()).map_err(|_| {
+    held_key_arg(&opened).map(<[u8]>::to_vec).map_err(|_| {
         Error::invalid(format!(
-            "an account key box opened to {} bytes, not {ACCOUNT_KEY_BYTES}",
+            "an account key box opened to {} bytes, not {ACCOUNT_KEY_BYTES} or \
+                 {ACCOUNT_KEYS_BYTES}",
             opened.len()
         ))
     })
@@ -1752,15 +1809,16 @@ fn transfer_key_arg(key: &[u8]) -> Result<[u8; TRANSFER_KEY_BYTES]> {
 ///
 /// | input key | `info` | derives |
 /// | --- | --- | --- |
-/// | account key | `"peachy account identity v1"` (nothing after) | the account identity key's seed |
-/// | account key | `"peachy store v1" ‖ 0x00 ‖ id(16)` | a record's key |
-/// | account key | `"peachy self note v1" ‖ 0x00 ‖ id(16)` | a self-note's key |
-/// | account key | `"peachy self note v2" ‖ 0x00 ‖ id(16)` | a signed self-note's key |
+/// | identity root | `"peachy account identity v1"` (nothing after) | the account identity key's seed |
+/// | store key | `"peachy store v1" ‖ 0x00 ‖ id(16)` | a record's key |
+/// | store key | `"peachy self note v1" ‖ 0x00 ‖ id(16)` | a self-note's key |
+/// | store key | `"peachy self note v2" ‖ 0x00 ‖ id(16)` | a signed self-note's key |
 /// | box agreement | `"peachy account key v1" ‖ 0x00 ‖ A ‖ B ‖ device id` | an account-key box's key |
 /// | box agreement, link secret | `"peachy account key v2" ‖ 0x00 ‖ A ‖ B ‖ device id` | a linked box's key |
 /// | box agreement, X-Wing secret | `"peachy account key v3" ‖ 0x00 ‖ A ‖ B ‖ SHA-256(K) ‖ device id` | a hybrid box's key |
 /// | X25519(e, R) | `"peachy transfer key v1" ‖ 0x00 ‖ E ‖ R ‖ device id` | a transfer-key box's key |
-/// | account key | `"peachy registration lock v1"` (nothing after; the clients derive it) | the registration lock's token |
+/// | store key | `"peachy stamp key v2" ‖ 0x00 ‖ group id` | an admin's stamp key's seed for a group (`crate::stamps`) |
+/// | store key | `"peachy registration lock v1"` (nothing after; the clients derive it) | the registration lock's token |
 ///
 /// A new domain is a new row here and in the test
 /// `no_derivation_domain_is_a_prefix_of_another` (src/lib.rs, which checks
@@ -1777,6 +1835,16 @@ pub(crate) fn hkdf32(ikm: &[u8], info: &[u8]) -> Result<Zeroizing<[u8; 32]>> {
 
 fn aes(key: &[u8; 32]) -> Result<Aes256Gcm> {
     Aes256Gcm::new_from_slice(key).map_err(|_| Error::invalid("an AES-256 key must be 32 bytes"))
+}
+
+/// A held account key in either form (module docs), as a box carries it.
+fn held_key_arg(key: &[u8]) -> Result<&[u8]> {
+    match key.len() {
+        ACCOUNT_KEY_BYTES | ACCOUNT_KEYS_BYTES => Ok(key),
+        other => Err(Error::invalid(format!(
+            "an account_key must be {ACCOUNT_KEY_BYTES} or {ACCOUNT_KEYS_BYTES} bytes, got {other}"
+        ))),
+    }
 }
 
 fn account_key_arg(key: &[u8]) -> Result<Zeroizing<[u8; ACCOUNT_KEY_BYTES]>> {
@@ -2071,7 +2139,7 @@ mod tests {
             &sealed[..92],
         )
         .expect_err("short");
-        assert!(err.to_string().contains("exactly 93 bytes"), "{err}");
+        assert!(err.to_string().contains("exactly 93 or 125 bytes"), "{err}");
 
         let err = account_key_open(&RECIPIENT_SEED, &public(&APPROVER_SEED), "", &sealed)
             .expect_err("empty id");

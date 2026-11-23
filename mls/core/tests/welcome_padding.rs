@@ -1,8 +1,23 @@
 // SPDX-License-Identifier: MIT
-//! A framed Welcome is one length whichever member makes the add
-//! (`mls/core/src/welcome_frame.rs`): in fresh groups, after every leaf has
-//! rotated, around a removed leaf, on a reseat, and whichever members
-//! committed since the last add.
+//! A framed Welcome's length must not say which member made the add
+//! (`mls/core/src/welcome_frame.rs`).
+//!
+//! An unpadded Welcome carries the ratchet tree after the commit, with the
+//! adder's filtered direct path filled with fresh parent nodes of over a
+//! kilobyte each, so its length tells which part of the tree the adder sits
+//! in. These tests compare the framed Welcome every adder sends
+//! with the raw Welcome inside it, and hold that every member, adding the
+//! same joiner from the same epoch, sends a Welcome of ONE length: in fresh groups, after
+//! every leaf has rotated, around a removed leaf, and on a reseat. That
+//! length is a bound from the tree's width, its members and their leaves, so
+//! it is also the same whichever members committed since the last add: a
+//! framed Welcome's length says nothing of where earlier committers sat.
+//!
+//! The raw Welcome inside the frame is one length too, and a test says so:
+//! the server reads the frame's `len` and the encrypted GroupInfo's own
+//! length, so the padding that hides the adder from it is the GroupInfo's
+//! pad, inside the encryption (`mls/core/tests/welcome_inner_length.rs` holds
+//! the group state's size to its block).
 
 #![cfg(feature = "test-forgery")]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -78,6 +93,12 @@ fn remove(m: &mut Vec<Client>, by: usize, leaf: u32, gone: usize) {
     m.remove(gone);
 }
 
+/// Each member in turn, from the same epoch, adds a fresh key package of
+/// `joiner` and drops the commit again. The Welcome each one sends.
+fn welcomes(m: &mut [Client], joiner: &Client) -> Vec<Vec<u8>> {
+    welcomes_and_bounds(m, joiner).0
+}
+
 /// The raw Welcome inside each of `framed`.
 fn unframed(framed: &[Vec<u8>]) -> Vec<Vec<u8>> {
     framed
@@ -86,9 +107,7 @@ fn unframed(framed: &[Vec<u8>]) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// Each member in turn, from the same epoch, adds a fresh key package of
-/// `joiner` and drops the commit again: the Welcome each one sends, and the
-/// bound it padded to.
+/// [`welcomes`], with the raw Welcome bound each adder padded to.
 fn welcomes_and_bounds(m: &mut [Client], joiner: &Client) -> (Vec<Vec<u8>>, Vec<Option<usize>>) {
     m.iter_mut()
         .map(|x| {
@@ -129,11 +148,11 @@ fn assert_one_length(label: &str, m: &mut [Client], joiner: &Client) -> usize {
     let bound = bounds.into_iter().next().unwrap().unwrap();
     let raw_lens: Vec<usize> = raw.iter().map(Vec::len).collect();
     assert!(
-        raw_lens.iter().all(|&len| len <= bound),
-        "{label}: a raw Welcome {raw_lens:?} is past the bound {bound}"
+        raw_lens.iter().all(|&len| len == bound),
+        "{label}: a raw Welcome {raw_lens:?} is not the bound {bound}"
     );
     let lens: BTreeSet<usize> = framed.iter().map(Vec::len).collect();
-    eprintln!("{label}: bound {bound}, framed {lens:?}");
+    eprintln!("{label}: raw by adder {raw_lens:?}, bound {bound}, framed {lens:?}");
     assert_eq!(
         lens.len(),
         1,
@@ -154,9 +173,9 @@ fn assert_one_length(label: &str, m: &mut [Client], joiner: &Client) -> usize {
 }
 
 #[test]
-fn a_three_leaf_dm_framed_welcome_is_one_length() {
+fn a_three_leaf_dm_welcome_no_longer_names_the_adder() {
     let s = issuer();
-    // Ada's phone, Bo, Ada's laptop.
+    // Ada's phone, Bo, Ada's laptop: leaf 2 is a class of one unpadded.
     let mut m = group(&s, &[(1, 1), (2, 2), (3, 1)]);
     let joiner = client(&s, 4, &actor(2), &device(4));
     assert_one_length("3-leaf DM, fresh", &mut m, &joiner);
@@ -219,6 +238,7 @@ fn a_reseat_sends_one_length_whoever_answers() {
     // Ada's laptop could each answer.
     let mut returning = client(&s, 2, &actor(2), &device(2));
     let mut framed_lens = BTreeSet::new();
+    let mut raw_lens = BTreeSet::new();
     let mut raw = Vec::new();
     for adder in [0usize, 2] {
         let kp = returning.generate_key_package().unwrap();
@@ -227,10 +247,16 @@ fn a_reseat_sends_one_length_whoever_answers() {
         let welcome = b.welcome.unwrap();
         framed_lens.insert(welcome.len());
         let inner = unframe_welcome(&welcome).unwrap().to_vec();
+        raw_lens.insert(inner.len());
         raw.push(inner);
     }
-    eprintln!("reseat in a 3-leaf DM: framed {framed_lens:?}");
+    eprintln!("reseat in a 3-leaf DM: raw {raw_lens:?}, framed {framed_lens:?}");
     assert_eq!(framed_lens.len(), 1, "{framed_lens:?}");
+    assert_eq!(
+        raw_lens.len(),
+        1,
+        "the raw Welcome names the answerer: {raw_lens:?}"
+    );
     assert!(*framed_lens.iter().next().unwrap() >= tightest_with_gap(&raw));
 
     // And the returning device takes its seat from a frame.
@@ -243,6 +269,26 @@ fn a_reseat_sends_one_length_whoever_answers() {
     returning.join_from_welcome(&welcome).unwrap();
     let sent = m[0].encrypt(G, b"back").unwrap();
     assert!(returning.process_message(G, &sent).is_ok());
+}
+
+#[test]
+fn inside_the_frame_the_raw_welcome_is_one_length_too() {
+    let s = issuer();
+    let mut m = group(&s, &[(1, 1), (2, 2), (3, 1)]);
+    rotate_all(&mut m);
+    let joiner = client(&s, 4, &actor(2), &device(4));
+    let raw = unframed(&welcomes(&mut m, &joiner));
+    for welcome in &raw {
+        assert_eq!(welcome[..4], [0x00, 0x01, 0x00, 0x03], "a raw MLS Welcome");
+        assert!(
+            unframe_welcome(welcome).is_err(),
+            "a raw Welcome is refused"
+        );
+    }
+    let lens: BTreeSet<usize> = raw.iter().map(Vec::len).collect();
+    // Unpadded, leaf 2's Welcome was a length of its own, to the server
+    // too; the GroupInfo's pad makes every adder's one.
+    assert_eq!(lens.len(), 1, "{lens:?}");
 }
 
 /// `m[by]` makes one sessionless leaf rotation, and everybody follows.
@@ -265,9 +311,12 @@ fn framed_len(m: &mut [Client], joiner: &Client) -> usize {
     lens.into_iter().next().unwrap()
 }
 
-/// A commit between two adds leaves the next framed Welcome's length as it was.
+/// A commit between two adds leaves the next Welcome's length as it was:
+/// the filled parents and re-signed leaf a rotation leaves behind are counted
+/// in the bound whoever made it, so the length cannot place the committer
+/// (and at leaf 0, a founded group's first leaf, name the founder's device).
 #[test]
-fn the_next_framed_welcome_is_one_length_whoever_committed_before() {
+fn the_next_welcome_says_nothing_of_who_committed_before() {
     let s = issuer();
     for n in 3u8..=9 {
         let people: Vec<(u8, u8)> = (1..=n).map(|i| (i, i)).collect();
@@ -297,5 +346,37 @@ fn the_next_framed_welcome_is_one_length_whoever_committed_before() {
                 "n=8: rotations by leaves {a} and {b} show in the next Welcome"
             );
         }
+    }
+}
+
+/// A pad due at 16,388 or 16,389 bytes, which no single extension takes, is
+/// split across `peachy_welcome_pad` and `peachy_welcome_pad_split`
+/// (forced here: a small group's bound never leaves that much slack). The
+/// joiner opens the GroupInfo carrying both, and the two exchange a message
+/// each way after.
+#[test]
+fn a_split_pad_joins_and_both_sides_talk_after() {
+    let s = issuer();
+    for (due, body) in [(16_388, 16_316), (16_389, 16_317)] {
+        let mut founder = client(&s, 1, &actor(1), &device(1));
+        let mut joiner = client(&s, 2, &actor(2), &device(2));
+        founder.create_group(G).unwrap();
+        founder.force_welcome_pad_due(Some(due));
+        let kp = joiner.generate_key_package().unwrap();
+        let added = founder.add_member(G, &kp).unwrap();
+        founder.merge_pending_commit(G).unwrap();
+        assert_eq!(founder.welcome_pad_seen(), Some(body), "due {due}");
+        assert_eq!(founder.welcome_pad_split_seen(), Some(64), "due {due}");
+        joiner.join_from_welcome(&added.welcome.unwrap()).unwrap();
+        let sent = founder.encrypt(G, b"to the joiner").unwrap();
+        assert!(matches!(
+            joiner.process_message(G, &sent).unwrap(),
+            peachy_mls_core::Incoming::Application { plaintext, .. } if plaintext == b"to the joiner"
+        ));
+        let reply = joiner.encrypt(G, b"to the founder").unwrap();
+        assert!(matches!(
+            founder.process_message(G, &reply).unwrap(),
+            peachy_mls_core::Incoming::Application { plaintext, .. } if plaintext == b"to the founder"
+        ));
     }
 }

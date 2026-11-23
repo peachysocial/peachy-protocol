@@ -128,6 +128,51 @@ final class TestIssuer {
         return Data(bytes: bytes, count: Int(token.len))
     }
 
+    /// A bot's credential: a `pdc3`.
+    func botCredential(actorId: String, deviceId: String, deviceSeed: Data) throws -> Data {
+        var token = PeachyMlsBuffer()
+        let status: Int32 = deviceSeed.withUnsafeBytes { raw in
+            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return Int32(-1) }
+            return actorId.withCString { actor in
+                deviceId.withCString { device in
+                    peachy_mls_test_issuer_issue_bot(
+                        handle, actor, device, base, UInt(deviceSeed.count),
+                        TestIssuer.now - 3_600, TestIssuer.now + 30 * 24 * 3_600, &token)
+                }
+            }
+        }
+        guard status == PEACHY_MLS_OK else {
+            throw Failure.issuer(status, lastErrorMessage())
+        }
+        defer { peachy_mls_buffer_free(&token) }
+        guard let bytes = token.data, token.len > 0 else {
+            throw Failure.issuer(status, "the issuer returned an empty credential")
+        }
+        return Data(bytes: bytes, count: Int(token.len))
+    }
+
+    /// A ready bot client, its credential a `pdc3`.
+    func botClient(actorId: String, deviceId: String, tag: UInt8) throws -> MLSClient {
+        try botClientAndToken(actorId: actorId, deviceId: deviceId, tag: tag).client
+    }
+
+    /// ``botClient(actorId:deviceId:tag:)``, with the `pdc3` it was opened on.
+    func botClientAndToken(
+        actorId: String, deviceId: String, tag: UInt8
+    ) throws -> (client: MLSClient, token: Data) {
+        let seed = TestIssuer.deviceSeed(tag)
+        let token = try botCredential(actorId: actorId, deviceId: deviceId, deviceSeed: seed)
+        let client = try MLSClient(
+            credential: token,
+            signatureSeed: seed,
+            trustedKeysJSON: trustedKeysJSON,
+            storePath: nil,
+            storeKey: nil,
+            ownAccountIdentity: try TestIssuer.heldIdentity(actorId: actorId)
+        )
+        return (client, token)
+    }
+
     /// A ready client: a credential, its seed, and the trusted keys that
     /// verify it.
     ///

@@ -3,10 +3,10 @@
     "Golden cases for what a device does when SubmitCommit refuses its commit, or fails without an answer.",
     "Normative: docs/delivery.md §A commit the server refuses.",
     "A lost answer: docs/delivery.md §SubmitCommit (A submit whose answer was lost).",
-    "`verdicts`: one refusal each. `code` is the Connect code in its wire spelling. `localEpoch` is this device's epoch after clearing the refused commit; `headEpoch` the server's head epoch from FetchConversationHead, or null for no head; `verifierMatches` whether SHA-256 of this device's send key equals the head's verifier, or null when the head carried none. `headPassedThrough` (absent: false) is whether the head, below this device's epoch, is one its copy came through (`head_rolled_back` in mls/core): the group's own head once stood above it on this copy (a head read naming the copy there, a seat at such a head, or a merge of the device's own commit, never a commit merely placed for it), it names the send key the copy had there when that epoch is among the copy's last 64, and below them the copy has kept 64 epochs since its seat and opened a stamp since then, every stamp it opened named no steward key, and it counts and keeps none. `verdict` is `retry`, `behind`, `forked` or `rolledBack` (keep the copy: neither forget the group nor ask back in).",
+    "`verdicts`: one refusal each. `code` is the Connect code in its wire spelling. `localEpoch` is this device's epoch after clearing the refused commit; `headEpoch` the server's head epoch from FetchConversationHead, or null for no head; `verifierMatches` whether SHA-256 of this device's send key equals the head's verifier, or null when the head carried none. `headPassedThrough` (absent: false) is whether the head, below this device's epoch, is one its copy came through (`head_rolled_back` in mls/core): the group's own head once stood above it on this copy (a head read naming the copy there, a seat at such a head, or a merge of the device's own commit, never a commit merely placed for it), it names the send key the copy had there when that epoch is among the copy's last 64, and below them the copy has kept 64 epochs since its seat. `verdict` is `retry`, `behind`, `forked` or `rolledBack` (keep the copy: neither forget the group nor ask back in).",
     "Only `checkedCodes` are worth reading the head for; any other code is `retry`.",
     "`commitsTaken`: a submit that failed without an answer, and whether the server took it anyway. `commitEpoch` is the epoch the commit was built at, `headEpoch` the head's afterwards (null for none), and `headVerifierIsNext` whether the head's verifier is the one this commit would have set (null when the head carried none). `taken` true means merge the staged commit instead of clearing it.",
-    "`stuckBehind`: one group's `behind` verdicts in order, each at `atMs` with this device's `localEpoch`; `stuck` is whether that verdict strands the device. A `clear` event resets the count, as any other verdict or a rejoin does. `lastDrainStartedAtMs`, when present, is when the last complete mailbox drain began. `stuckBehindMs`, `stuckBehindChecks` and `stuckBehindWindowMs` are the constants.",
+    "`stuckBehind`: one group's `behind` verdicts in order, each at `atMs` with this device's `localEpoch`; `stuck` is whether that verdict strands the device. A `clear` event resets the count, as any other verdict or a rejoin does. `lastDrainStartedAtMs`, when present, is when the last complete mailbox drain began. `stuckBehindMs`, `stuckBehindChecks` and `stuckBehindWindowMs` are the constants. A case with `governed` true is a governed group's twin: there a stuck verdict on a settled copy holds it (`step` \"hold\": keep the copy, answer from it and ask) instead of forgetting it (`rejoin_stuck`, the step when `step` is absent).",
     "`forkRejoinDelays`: how long a group rejoined over a fork waits before another fork may rejoin it, by rejoins so far. `forkRejoins`: one group's events in order; `rejoinedAt` records a rejoin and `checkAt` asks whether one may go ahead then (`may`). `forkRejoinFirstMs` and `forkRejoinCapMs` are the constants.",
     "To replay: run each case through your own implementation of the format and compare the result with the case's expectation, field by field."
   ],
@@ -536,7 +536,7 @@
       ]
     },
     {
-      "name": "a copy seated on a vetoed branch, the head past it: read again after a whole drain, and stranded",
+      "name": "a copy seated on a dead branch, the head past it: read again after a whole drain, and stranded",
       "events": [
         {
           "atMs": 1000,
@@ -638,6 +638,172 @@
           "recheck": false
         }
       ]
+    },
+    {
+      "name": "three checks over five minutes at one epoch strand it, in a governed group: held",
+      "events": [
+        {
+          "atMs": 0,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 60000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 300000,
+          "localEpoch": 4,
+          "stuck": true,
+          "step": "hold"
+        }
+      ],
+      "governed": true
+    },
+    {
+      "name": "many checks inside five minutes are not enough, in a governed group: held",
+      "events": [
+        {
+          "atMs": 0,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 1000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 2000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 299999,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 300000,
+          "localEpoch": 4,
+          "stuck": true,
+          "step": "hold"
+        }
+      ],
+      "governed": true
+    },
+    {
+      "name": "an old reading does not count toward a new run, in a governed group: held",
+      "events": [
+        {
+          "atMs": 0,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 1800001,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 1860000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 2100001,
+          "localEpoch": 4,
+          "stuck": true,
+          "step": "hold"
+        }
+      ],
+      "governed": true
+    },
+    {
+      "name": "the head at N+1, a whole drain since, and still at N, in a governed group: held",
+      "events": [
+        {
+          "atMs": 0,
+          "localEpoch": 8,
+          "stuck": false
+        },
+        {
+          "atMs": 2000,
+          "localEpoch": 8,
+          "lastDrainStartedAtMs": 1000,
+          "stuck": true,
+          "step": "hold"
+        }
+      ],
+      "governed": true
+    },
+    {
+      "name": "a drain since the first reading, not since the last, proves nothing, in a governed group: held",
+      "events": [
+        {
+          "atMs": 0,
+          "localEpoch": 8,
+          "stuck": false
+        },
+        {
+          "atMs": 2000,
+          "localEpoch": 8,
+          "lastDrainStartedAtMs": 1000,
+          "stuck": true,
+          "step": "hold"
+        },
+        {
+          "clear": true
+        },
+        {
+          "atMs": 3000,
+          "localEpoch": 8,
+          "lastDrainStartedAtMs": 1000,
+          "stuck": false
+        },
+        {
+          "atMs": 4000,
+          "localEpoch": 8,
+          "lastDrainStartedAtMs": 1000,
+          "stuck": false
+        }
+      ],
+      "governed": true
+    },
+    {
+      "name": "a copy seated on a dead branch, the head past it: read again after a whole drain, and stranded, in a governed group: held",
+      "events": [
+        {
+          "atMs": 1000,
+          "localEpoch": 11,
+          "stuck": false
+        },
+        {
+          "drainCompleteStartedAtMs": 1000,
+          "recheck": false
+        },
+        {
+          "drainCompleteStartedAtMs": 60000,
+          "recheck": true
+        },
+        {
+          "drainCompleteStartedAtMs": 90000,
+          "recheck": false
+        },
+        {
+          "atMs": 120000,
+          "localEpoch": 11,
+          "lastDrainStartedAtMs": 90000,
+          "stuck": true,
+          "step": "hold"
+        },
+        {
+          "drainCompleteStartedAtMs": 150000,
+          "recheck": false
+        }
+      ],
+      "governed": true
     }
   ],
   "forkRejoinDelays": [

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MIT
+#
+# What the image's build context (mls/) leaves out: build output, which would
+# make the build depend on whatever the machine built before.
+**/target
+**/pkg
+**/pkg-node
+**/.build
+**/build
+**/node_modules
+**/.DS_Store

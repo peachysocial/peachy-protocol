@@ -57,6 +57,9 @@ peachy-mls-core = { path = "../core", features = ["sqlite"] }
 # and every buffer `peachy_mls_buffer_free` takes back. Already in the graph
 # through the core.
 zeroize = { workspace = true }
+# The JSON a few doors answer in (`peachy_mls_group_staged_joiners`). Already
+# in the graph through the core.
+serde_json = { workspace = true }
 
 [build-dependencies]
 cbindgen = "=0.29.4"
@@ -75,3 +78,11 @@ base64 = { workspace = true }
 [[test]]
 name = "abi"
 required-features = ["test-issuer"]
+
+[[test]]
+name = "keytrans"
+required-features = ["test-issuer"]
+
+[[test]]
+name = "keytrans_fixture"
+required-features = ["fixture"]

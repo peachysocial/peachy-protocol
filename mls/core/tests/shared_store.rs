@@ -23,10 +23,18 @@ use support::RemoveLeaf;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use peachy_mls_core::envelope::group_handle;
+use peachy_mls_core::issuer::TestIssuer;
+use peachy_mls_core::stamps::{key_set, stamp_message, stamp_verifies};
 use peachy_mls_core::{
-    storage_key, Client, Incoming, KvEntry, KvError, KvStore, PeachyStorage, RejoinReport, SqliteKv,
+    storage_key, Client, ClientConfig, Incoming, KvEntry, KvError, KvStore, PeachyStorage,
+    RejoinReport, SqliteKv,
 };
-use support::{client, client_on, head_of, issuer, past_the_mark};
+use serde_json::json;
+use support::{
+    advance_ms, client, client_on, device_seed, head_of, held_identity, issuer, past_the_mark,
+    TestClock, DAY, HOUR, NOW,
+};
 
 const G1: &[u8] = b"77777777-7777-4777-8777-777777777771";
 const G2: &[u8] = b"77777777-7777-4777-8777-777777777772";
@@ -811,4 +819,457 @@ fn control_an_asks_add_seats_a_member_with_no_removal() {
     assert!(bundle.welcome.is_some(), "the ask's add staged no Welcome");
     app.merge_pending_commit(G1).unwrap();
     assert!(app.leaf_of_device(G1, "device-bo-tablet").is_ok());
+}
+
+// ---- A commit lease between two processes ----------------------------------
+//
+// The share extension may make this device's leaf rotation in a group, under
+// a lease the app honors (§A store two processes share). These hold the
+// core's half of it: a stage is a client's own only while it is the very one
+// it made, so a process that comes back after its lease ran out cannot merge
+// or clear what the other process staged in its place; and a member's plain
+// rotation, and nothing more, can be taken by the second process for the
+// group.
+
+fn rotation_door(client: &mut Client, group: &[u8], commit: &[u8]) -> Option<Incoming> {
+    client
+        .process_peer_rotation(
+            group,
+            peachy_mls_core::envelope::MAILBOX_KIND_COMMIT,
+            peachy_mls_core::envelope::ENVELOPE_KIND_COMMIT,
+            commit,
+        )
+        .expect("the rotation door")
+}
+
+/// The extension stages, and its lease runs out while it waits. The app
+/// settles that stage as not taken and stages its own. When the extension
+/// comes back, its merge is refused and its clear leaves the app's stage,
+/// which the app then merges.
+#[test]
+fn a_late_holder_neither_merges_nor_clears_the_stage_made_in_its_place() {
+    let server = issuer();
+    let path = fresh_path("late-holder");
+    let mut app = ada_on(&server, &path);
+    let mut bo = client(&server, 2, "actor-bo", "device-bo");
+    app.create_group(G1).unwrap();
+    seat(&mut app, &mut bo, G1);
+    let before = app.epoch(G1).unwrap();
+
+    let mut extension = ada_on(&server, &path);
+    extension.self_update(G1).unwrap();
+
+    app.catch_up_with_store().unwrap();
+    assert!(
+        app.has_saved_commit(G1).unwrap(),
+        "the app reads the extension's stage as saved"
+    );
+    let (head_epoch, head_verifier) = head_of(&bo, G1);
+    assert_eq!(
+        app.settle_saved_commit(G1, head_epoch, &head_verifier)
+            .unwrap(),
+        peachy_mls_core::SavedCommit::Cleared
+    );
+    app.self_update(G1).unwrap();
+
+    assert!(
+        matches!(
+            extension.merge_pending_commit(G1),
+            Err(peachy_mls_core::Error::SettleFirst)
+        ),
+        "the late holder merged a stage it did not make"
+    );
+    assert!(extension.has_saved_commit(G1).unwrap());
+    extension.clear_pending_commit(G1).unwrap();
+
+    assert!(
+        app.has_pending_commit(G1).unwrap(),
+        "the late holder cleared the app's stage"
+    );
+    assert_eq!(app.merge_pending_commit(G1).unwrap(), before + 1);
+}
+
+/// Control: with nobody acting in its place, the holder's own stage stays
+/// its own across the other process's writes, and it merges.
+#[test]
+fn control_a_holder_merges_its_own_stage_after_the_other_process_wrote() {
+    let server = issuer();
+    let path = fresh_path("own-holder");
+    let mut app = ada_on(&server, &path);
+    let mut bo = client(&server, 2, "actor-bo", "device-bo");
+    app.create_group(G1).unwrap();
+    seat(&mut app, &mut bo, G1);
+    app.create_group(G2).unwrap();
+    let before = app.epoch(G1).unwrap();
+
+    let mut extension = ada_on(&server, &path);
+    let rotation = extension.self_update(G1).unwrap();
+    // The app writes in another group meanwhile, so the extension reloads.
+    let message = app.encrypt(G2, b"elsewhere").unwrap();
+    assert!(!message.is_empty());
+
+    assert_eq!(extension.merge_pending_commit(G1).unwrap(), before + 1);
+    bo.process_commit(G1, &rotation.commit).unwrap();
+    // The app follows from the store, and its later echo of the commit
+    // moves nothing.
+    app.catch_up_with_store().unwrap();
+    assert_eq!(app.epoch(G1).unwrap(), before + 1);
+    assert!(!app.has_saved_commit(G1).unwrap());
+    let echo = app.process_commit(G1, &rotation.commit);
+    assert!(
+        !matches!(echo, Ok(Incoming::Commit(_))),
+        "the extension's own commit applied again: {echo:?}"
+    );
+    assert_eq!(app.epoch(G1).unwrap(), before + 1);
+    let sent = app.encrypt(G1, b"after the extension's rotation").unwrap();
+    assert!(opens(&bo.process_message(G1, &sent)));
+}
+
+/// A member's plain rotation is taken by the second process; the app meets
+/// it later as a commit from an epoch already left, and both go on. Bo's is
+/// his first in the group, so his new leaf carries the stamp key the leaf
+/// his key package seated did not: a key, not something the leaf reads.
+#[test]
+fn a_members_plain_rotation_is_taken_and_the_app_meets_it_as_left_behind() {
+    let server = issuer();
+    let path = fresh_path("peer-rotation");
+    let mut app = ada_on(&server, &path);
+    let mut bo = client(&server, 2, "actor-bo", "device-bo");
+    app.create_group(G1).unwrap();
+    seat(&mut app, &mut bo, G1);
+    let before = app.epoch(G1).unwrap();
+
+    let rotation = bo.self_update(G1).unwrap();
+    bo.merge_pending_commit(G1).unwrap();
+
+    let mut extension = ada_on(&server, &path);
+    let taken = rotation_door(&mut extension, G1, &rotation.commit);
+    assert!(matches!(taken, Some(Incoming::Commit(_))), "{taken:?}");
+    assert_eq!(extension.epoch(G1).unwrap(), before + 1);
+
+    let again = app.process_commit(G1, &rotation.commit);
+    assert!(
+        again.is_err(),
+        "the app applied the rotation twice: {again:?}"
+    );
+    assert_eq!(app.epoch(G1).unwrap(), before + 1);
+    let from_bo = bo.encrypt(G1, b"after my rotation").unwrap();
+    assert!(opens(&app.process_message(G1, &from_bo)));
+    let sent = extension.encrypt(G1, b"sealed at the new epoch").unwrap();
+    assert!(opens(&bo.process_message(G1, &sent)));
+}
+
+/// Anything more than a plain rotation is not taken, spends nothing, and is
+/// applied by the app as ever. So is a rotation while a stage waits.
+#[test]
+fn a_commit_that_adds_somebody_is_left_untouched_for_the_app() {
+    let server = issuer();
+    let path = fresh_path("peer-add");
+    let mut app = ada_on(&server, &path);
+    let mut bo = client(&server, 2, "actor-bo", "device-bo");
+    let cy = client(&server, 3, "actor-cy", "device-cy");
+    app.create_group(G1).unwrap();
+    seat(&mut app, &mut bo, G1);
+    let before = app.epoch(G1).unwrap();
+
+    let package = cy.generate_key_package().unwrap();
+    let add = bo.add_member(G1, &package).unwrap();
+    bo.merge_pending_commit(G1).unwrap();
+
+    let mut extension = ada_on(&server, &path);
+    assert!(rotation_door(&mut extension, G1, &add.commit).is_none());
+    assert_eq!(extension.epoch(G1).unwrap(), before);
+    drop(extension);
+
+    let applied = app.process_commit(G1, &add.commit);
+    assert!(matches!(applied, Ok(Incoming::Commit(_))), "{applied:?}");
+    assert_eq!(app.epoch(G1).unwrap(), before + 1);
+
+    // A rotation while this device's own stage waits is not taken either.
+    let rotation = bo.self_update(G1).unwrap();
+    bo.merge_pending_commit(G1).unwrap();
+    app.self_update(G1).unwrap();
+    let mut extension = ada_on(&server, &path);
+    assert!(rotation_door(&mut extension, G1, &rotation.commit).is_none());
+    assert!(
+        extension.has_saved_commit(G1).unwrap(),
+        "the waiting stage was replaced"
+    );
+}
+
+// A GOVERNED GROUP (its state names its admins' stamp keys, `stk`): what a
+// second process renewing this device's leaf there leans on, as the share
+// extension is to. Its renewal carries what `commit_stamp` answers:
+// own-scope for a member, a stamp for an admin, never a set. Its client must
+// hold the account key, as the app's does: without it the renewal's leaf
+// would carry no stamp key, which the last test pins.
+
+// (The policy reads actors as the server issues them, UUIDs.)
+const ADA: &str = "aaaaaaaa-0000-4000-8000-000000000000";
+const BO: &str = "bbbbbbbb-0000-4000-8000-000000000000";
+const CY: &str = "cccccccc-0000-4000-8000-000000000000";
+
+/// Ada founds G1 governed, naming her stamp key, and seats Bo and Cy. The
+/// founding is the one commit at epoch 0, the only kind that enrolls a set.
+fn governed(
+    server: &TestIssuer,
+    ada: PeachyStorage,
+    bo: PeachyStorage,
+) -> (Client, Client, Client) {
+    let mut ada = client_on(server, 1, ADA, "device-ada", ada);
+    let mut bo = client_on(server, 2, BO, "device-bo", bo);
+    let mut cy = client(server, 3, CY, "device-cy");
+    ada.create_group(G1).unwrap();
+    let state = json!({
+        "v": 1,
+        "n": "Hikers",
+        "adm": [ADA],
+        "pol": {"meta": "adm", "rm": "adm"},
+        "stk": [ada.stamp_key_entry(G1).unwrap().to_json()],
+    });
+    let founding = ada
+        .set_group_meta(G1, &serde_json::to_vec(&state).unwrap())
+        .unwrap();
+    let enrolls = ada.commit_stamp(G1, &founding.commit).unwrap();
+    assert!(
+        enrolls.stamp.is_some() && !enrolls.own,
+        "the founding is stamped: {enrolls:?}"
+    );
+    assert_eq!(
+        enrolls.set,
+        Some(key_set(&[ada.stamp_key_entry(G1).unwrap()])),
+        "the founding enrolls the handle's set"
+    );
+    ada.merge_pending_commit(G1).unwrap();
+    seat(&mut ada, &mut bo, G1);
+    let package = cy.generate_key_package().unwrap();
+    let add = ada.add_member(G1, &package).unwrap();
+    ada.merge_pending_commit(G1).unwrap();
+    bo.process_commit(G1, &add.commit).unwrap();
+    cy.join_from_welcome(&add.welcome.unwrap()).unwrap();
+    (ada, bo, cy)
+}
+
+/// A client of `actor` on `storage` that was never handed its account key,
+/// as the share extension's was before it took the key from the keychain.
+fn keyless_on(
+    server: &TestIssuer,
+    tag: u8,
+    actor: &str,
+    device: &str,
+    storage: PeachyStorage,
+) -> Client {
+    let seed = device_seed(tag);
+    let (_, public) = peachy_mls_core::issuer::device_key_pair(&seed);
+    let token = server
+        .issue(actor, device, &public, NOW - HOUR, NOW + 30 * DAY)
+        .unwrap();
+    let mut config = ClientConfig::new(token, seed, server.trusted_keys().unwrap())
+        .with_storage(storage)
+        .with_own_account_identity(Some(held_identity(actor)));
+    config.clock = Some(Box::new(TestClock));
+    Client::new(config).unwrap()
+}
+
+/// A week on: every leaf is due its periodic rotation.
+fn a_week_on() {
+    advance_ms(u64::try_from(8 * DAY * 1000).unwrap());
+}
+
+/// Only the founding at epoch 0 answers a set (`governed` asserts it): the
+/// one commit that enrolls the handle's stamp set, signed in. A renewal
+/// never does, and the extension's submit refuses any commit that would.
+#[test]
+fn the_founding_at_epoch_zero_is_the_commit_that_answers_a_set() {
+    let server = issuer();
+    let (mut ada, _bo, _cy) = governed(
+        &server,
+        PeachyStorage::in_memory(),
+        PeachyStorage::in_memory(),
+    );
+    let renewal = ada.self_update(G1).unwrap();
+    assert!(ada.commit_stamp(G1, &renewal.commit).unwrap().set.is_none());
+}
+
+/// A member's second process, holding the account key, renews his leaf
+/// (seated from a key package, so it carries no stamp key yet, and is due
+/// for that alone): own-scope, unstamped, no set. Every member takes it, and
+/// the new leaf carries his stamp key.
+#[test]
+fn a_keyed_second_process_renews_a_members_leaf_own_scope_with_its_stamp_key() {
+    let server = issuer();
+    let path = fresh_path("governed-member");
+    let (mut ada, mut app, mut cy) = governed(&server, PeachyStorage::in_memory(), store(&path));
+    let before = app.epoch(G1).unwrap();
+
+    let mut extension = client_on(&server, 2, BO, "device-bo", store(&path));
+    assert!(extension.leaf_capabilities_stale(G1).unwrap());
+    assert!(extension.credential_refresh_due(G1).unwrap());
+    let renewal = extension.refresh_credential(G1).unwrap();
+    let stamp = extension.commit_stamp(G1, &renewal.commit).unwrap();
+    assert!(
+        stamp.own && stamp.stamp.is_none() && stamp.set.is_none(),
+        "{stamp:?}"
+    );
+    assert_eq!(extension.merge_pending_commit(G1).unwrap(), before + 1);
+    assert!(!extension.leaf_capabilities_stale(G1).unwrap());
+
+    for peer in [&mut ada, &mut cy] {
+        let taken = peer.process_commit(G1, &renewal.commit);
+        assert!(matches!(taken, Ok(Incoming::Commit(_))), "{taken:?}");
+        assert_eq!(peer.epoch(G1).unwrap(), before + 1);
+    }
+    app.catch_up_with_store().unwrap();
+    assert_eq!(app.epoch(G1).unwrap(), before + 1);
+    assert_eq!(app.governance_facts(G1).unwrap()["keyOnLeaf"], json!(true));
+    let sent = extension.encrypt(G1, b"after the renewal").unwrap();
+    assert!(opens(&ada.process_message(G1, &sent)));
+}
+
+/// An admin's second process, holding the account key, renews her leaf a
+/// week on: stamped, no set, the stamp a signature by a key of the
+/// handle's set over the handle, the epoch it was built in and the bytes
+/// submitted, and over nothing else. Her leaf keeps her stamp key, so she
+/// is still the group's committer.
+#[test]
+fn a_keyed_second_process_stamps_an_admins_renewal_against_the_handles_set() {
+    let server = issuer();
+    let path = fresh_path("governed-admin");
+    let (mut app, mut bo, _cy) = governed(&server, store(&path), PeachyStorage::in_memory());
+    let set = key_set(&[app.stamp_key_entry(G1).unwrap()]);
+    a_week_on();
+
+    let mut extension = client_on(&server, 1, ADA, "device-ada", store(&path));
+    assert!(extension.credential_refresh_due(G1).unwrap());
+    let epoch = extension.epoch(G1).unwrap();
+    let renewal = extension.refresh_credential(G1).unwrap();
+    let stamp = extension.commit_stamp(G1, &renewal.commit).unwrap();
+    assert!(!stamp.own && stamp.set.is_none(), "{stamp:?}");
+    let signed = stamp.stamp.expect("an admin's renewal is stamped");
+    let handle = group_handle(G1).unwrap();
+    assert!(stamp_verifies(
+        &set,
+        &stamp_message(&handle, epoch, &renewal.commit, None),
+        &signed
+    ));
+    assert!(
+        !stamp_verifies(
+            &set,
+            &stamp_message(&handle, epoch + 1, &renewal.commit, None),
+            &signed
+        ),
+        "the stamp holds at another epoch"
+    );
+    assert!(
+        !stamp_verifies(
+            &set,
+            &stamp_message(&handle, epoch, b"another commit", None),
+            &signed
+        ),
+        "the stamp holds for other bytes"
+    );
+    assert!(
+        !stamp_verifies(
+            &set,
+            &stamp_message(&group_handle(G2).unwrap(), epoch, &renewal.commit, None),
+            &signed
+        ),
+        "the stamp holds on another handle"
+    );
+    assert!(
+        !stamp_verifies(
+            &set,
+            &stamp_message(&handle, epoch, &renewal.commit, Some(set.as_slice())),
+            &signed
+        ),
+        "the stamp holds as a change of the set"
+    );
+
+    assert_eq!(extension.merge_pending_commit(G1).unwrap(), epoch + 1);
+    let taken = bo.process_commit(G1, &renewal.commit);
+    assert!(matches!(taken, Ok(Incoming::Commit(_))), "{taken:?}");
+    app.catch_up_with_store().unwrap();
+    assert_eq!(app.epoch(G1).unwrap(), epoch + 1);
+    assert_eq!(app.governance_facts(G1).unwrap()["keyOnLeaf"], json!(true));
+    assert_eq!(bo.governance_facts(G1).unwrap()["committers"], json!([ADA]));
+}
+
+/// The rotation door takes a member's own-scope renewal in a governed
+/// group, his first, which puts on the stamp key his seated leaf lacked.
+#[test]
+fn the_rotation_door_takes_a_members_own_scope_renewal_in_a_governed_group() {
+    let server = issuer();
+    let path = fresh_path("governed-peer-member");
+    let (app, mut bo, _cy) = governed(&server, store(&path), PeachyStorage::in_memory());
+    let before = app.epoch(G1).unwrap();
+    let renewal = bo.self_update(G1).unwrap();
+    assert!(bo.commit_stamp(G1, &renewal.commit).unwrap().own);
+    bo.merge_pending_commit(G1).unwrap();
+
+    let mut extension = client_on(&server, 1, ADA, "device-ada", store(&path));
+    let taken = rotation_door(&mut extension, G1, &renewal.commit);
+    assert!(matches!(taken, Some(Incoming::Commit(_))), "{taken:?}");
+    assert_eq!(extension.epoch(G1).unwrap(), before + 1);
+    assert_eq!(bo.governance_facts(G1).unwrap()["keyOnLeaf"], json!(true));
+    let sent = extension.encrypt(G1, b"sealed at the new epoch").unwrap();
+    assert!(opens(&bo.process_message(G1, &sent)));
+}
+
+/// The rotation door takes an admin's stamped renewal, which keeps the
+/// stamp key her leaf carried, and the admin stays the committer.
+#[test]
+fn the_rotation_door_takes_an_admins_stamped_renewal_in_a_governed_group() {
+    let server = issuer();
+    let path = fresh_path("governed-peer-admin");
+    let (mut ada, app, _cy) = governed(&server, PeachyStorage::in_memory(), store(&path));
+    let before = app.epoch(G1).unwrap();
+    let renewal = ada.self_update(G1).unwrap();
+    assert!(ada
+        .commit_stamp(G1, &renewal.commit)
+        .unwrap()
+        .stamp
+        .is_some());
+    ada.merge_pending_commit(G1).unwrap();
+
+    let mut extension = client_on(&server, 2, BO, "device-bo", store(&path));
+    let taken = rotation_door(&mut extension, G1, &renewal.commit);
+    assert!(matches!(taken, Some(Incoming::Commit(_))), "{taken:?}");
+    assert_eq!(extension.epoch(G1).unwrap(), before + 1);
+    assert_eq!(
+        extension.governance_facts(G1).unwrap()["committers"],
+        json!([ADA])
+    );
+}
+
+/// THE HAZARD the account key closes: a second process WITHOUT it renews
+/// an admin's leaf a week on, and its core answers own-scope (it holds no
+/// key to stamp with) and builds a leaf with no stamp key, which every
+/// member takes: a path-only commit is no state change. The admin then is
+/// nobody's committer until her app renews again. So the extension renews
+/// only once its client holds the key.
+#[test]
+fn a_keyless_second_process_renews_an_admins_leaf_without_her_stamp_key() {
+    let server = issuer();
+    let path = fresh_path("governed-keyless");
+    let (mut app, mut bo, mut cy) = governed(&server, store(&path), PeachyStorage::in_memory());
+    a_week_on();
+
+    let mut extension = keyless_on(&server, 1, ADA, "device-ada", store(&path));
+    let epoch = extension.epoch(G1).unwrap();
+    let renewal = extension.refresh_credential(G1).unwrap();
+    let stamp = extension.commit_stamp(G1, &renewal.commit).unwrap();
+    assert!(stamp.own && stamp.stamp.is_none(), "{stamp:?}");
+    assert_eq!(extension.merge_pending_commit(G1).unwrap(), epoch + 1);
+    for peer in [&mut bo, &mut cy] {
+        let taken = peer.process_commit(G1, &renewal.commit);
+        assert!(matches!(taken, Ok(Incoming::Commit(_))), "{taken:?}");
+    }
+
+    app.catch_up_with_store().unwrap();
+    assert_eq!(app.governance_facts(G1).unwrap()["keyOnLeaf"], json!(false));
+    assert!(
+        app.leaf_capabilities_stale(G1).unwrap(),
+        "the app renews again to put the key back"
+    );
+    assert_eq!(bo.governance_facts(G1).unwrap()["committers"], json!([]));
 }

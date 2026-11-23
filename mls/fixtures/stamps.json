@@ -1,0 +1,293 @@
+{
+  "about": "Commit stamps (docs/delivery.md §Commit stamps; mls/core/src/stamps.rs): the key an admin stamps a governed group's commits with, the conversation's handle, the stamp set's digest, the message a stamp signs and the server's check. An admin's stamp key for a group is the Ed25519 key whose seed is HKDF-SHA256(the admin's store key, salt = empty, info = \"peachy stamp key v2\" || 0x00 || group id), so every device of the account derives the same key. The store key is the account key itself in the one-key form (32 bytes) and its first 32 bytes in the two-key form (64 bytes: the store key, then an identity root); stamp/two-key-form pins the second; handle = SHA-256(\"peachy handle v1\" || group id); set_digest = SHA-256(\"peachy stamp set v1\" || k1 || ... || kn) over 1 to 64 keys, strictly ascending (the caller sorts; the door refuses a set out of order); stamp = Ed25519(key, \"peachy commit stamp v1\" || handle || BE64(epoch) || SHA-256(commit) || new_set_digest), new_set_digest being 32 zero bytes when the commit leaves the set as it is. A stamp verifies when a key of the set signed the message. groupId is a string whose UTF-8 bytes are the group id; keys, digests and stamps are base64url without padding, other bytes hex. Ed25519 is deterministic, so every binding computes the same bytes. The account keys, group ids and commit are test values, not real ones: no account or group holds them. A `link` case is the statement a governed group's link change is stamped over, in a commit's place and with no set: \"peachy link stamp v1\" || u8 len || join key hash || u8 closed || u8 len || reader key hash || SHA-256(preview), each hash empty or 32 bytes. Replayed through the fixture door by every binding; written by mls/core/tests/stamps_fixture_gen.rs.",
+  "cases": [
+    {
+      "accountKeyHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "call": "key",
+      "expect": {
+        "k": "kGuQmcb4pnWKFLLwKLGOkPL4vjcC6bxK9gD84rp90nA"
+      },
+      "groupId": "fixture-group-one",
+      "id": "key/a-one",
+      "kind": "stamp",
+      "why": "Account A's stamp key for group one."
+    },
+    {
+      "accountKeyHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "call": "key",
+      "expect": {
+        "k": "WQAPVi5IzU39sOd2nTb8gNJ1PDbS_rKRloRiqNUBJdY"
+      },
+      "groupId": "fixture-group-two",
+      "id": "key/a-two",
+      "kind": "stamp",
+      "why": "The same account's key for another group differs."
+    },
+    {
+      "accountKeyHex": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "call": "key",
+      "expect": {
+        "k": "MM7xCRgmeQ67p7CDU0WaNujm9nrCpLpalWS-SeiX4Ng"
+      },
+      "groupId": "fixture-group-one",
+      "id": "key/b-one",
+      "kind": "stamp",
+      "why": "Another account's key for group one differs."
+    },
+    {
+      "accountKeyHex": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "call": "key",
+      "expect": {
+        "k": "-GP1p0nLWxAjlE0m5VBz4yMhuXEw4L7JJRMxRCxfCmM"
+      },
+      "groupId": "fixture-group-two",
+      "id": "key/b-two",
+      "kind": "stamp",
+      "why": "Account B's key for group two."
+    },
+    {
+      "accountKeyHex": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+      "call": "key",
+      "expect": {
+        "k": "gzASAovqgCxZa-70wkUS2dEx_zMSEtKL-XMcKjslrHY"
+      },
+      "groupId": "fixture-group-one",
+      "id": "key/c-one",
+      "kind": "stamp",
+      "why": "A third account's key for group one, for the three-key set."
+    },
+    {
+      "call": "handle",
+      "expect": {
+        "handleHex": "cfb9f09c916c2e2628b05ad512a5bfd2def16f6e486507a3d540c7e4634a3c2a"
+      },
+      "groupId": "fixture-group-one",
+      "id": "handle/one",
+      "kind": "stamp",
+      "why": "Group one's handle at the server."
+    },
+    {
+      "call": "setDigest",
+      "expect": {
+        "digest": "n_CtzxZaT3GltSErHVB04sI8MWy1eiSyb31ikxbsxDM"
+      },
+      "id": "set-digest/one",
+      "keys": [
+        "kGuQmcb4pnWKFLLwKLGOkPL4vjcC6bxK9gD84rp90nA"
+      ],
+      "kind": "stamp",
+      "why": "A set of one key."
+    },
+    {
+      "call": "setDigest",
+      "expect": {
+        "digest": "pR8JldnAI5c01l-l45fZrkDQSF_0NPEp2hAGiGZak44"
+      },
+      "id": "set-digest/three",
+      "keys": [
+        "MM7xCRgmeQ67p7CDU0WaNujm9nrCpLpalWS-SeiX4Ng",
+        "gzASAovqgCxZa-70wkUS2dEx_zMSEtKL-XMcKjslrHY",
+        "kGuQmcb4pnWKFLLwKLGOkPL4vjcC6bxK9gD84rp90nA"
+      ],
+      "kind": "stamp",
+      "why": "A set of three keys, ascending by their bytes."
+    },
+    {
+      "accountKeyHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "call": "stamp",
+      "epoch": 7,
+      "expect": {
+        "messageHex": "70656163687920636f6d6d6974207374616d70207631cfb9f09c916c2e2628b05ad512a5bfd2def16f6e486507a3d540c7e4634a3c2a0000000000000007f7e21a7538a50128d49fcd5eaf0ad9b1c6ce2b77bdd59de4d01c68f53d723c5b0000000000000000000000000000000000000000000000000000000000000000",
+        "stamp": "MpvIKrwpzo2sH6_aJtSnu-ZzT5nwGA3Si27UNrBoyA4jn0ia2ZF22TFKE4mfw68SZIfMpiYe9-01zYgqY-VrDQ"
+      },
+      "groupId": "fixture-group-one",
+      "id": "stamp/unchanged",
+      "kind": "stamp",
+      "newSet": null,
+      "submittedHex": "00016e6f742061207265616c20636f6d6d6974",
+      "why": "Account A stamps a commit at epoch 7 that leaves the set as it is: the message ends in 32 zero bytes."
+    },
+    {
+      "accountKeyHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+      "call": "stamp",
+      "epoch": 7,
+      "expect": {
+        "messageHex": "70656163687920636f6d6d6974207374616d70207631cfb9f09c916c2e2628b05ad512a5bfd2def16f6e486507a3d540c7e4634a3c2a0000000000000007f7e21a7538a50128d49fcd5eaf0ad9b1c6ce2b77bdd59de4d01c68f53d723c5b0000000000000000000000000000000000000000000000000000000000000000",
+        "stamp": "MpvIKrwpzo2sH6_aJtSnu-ZzT5nwGA3Si27UNrBoyA4jn0ia2ZF22TFKE4mfw68SZIfMpiYe9-01zYgqY-VrDQ"
+      },
+      "groupId": "fixture-group-one",
+      "id": "stamp/two-key-form",
+      "kind": "stamp",
+      "newSet": null,
+      "submittedHex": "00016e6f742061207265616c20636f6d6d6974",
+      "why": "Account A in the two-key form: its store key (A's 32 bytes), then an identity root. The stamp key derives from the store key alone, so the stamp is stamp/unchanged's."
+    },
+    {
+      "accountKeyHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "call": "stamp",
+      "epoch": 0,
+      "expect": {
+        "messageHex": "70656163687920636f6d6d6974207374616d70207631cfb9f09c916c2e2628b05ad512a5bfd2def16f6e486507a3d540c7e4634a3c2a0000000000000000f7e21a7538a50128d49fcd5eaf0ad9b1c6ce2b77bdd59de4d01c68f53d723c5ba51f0995d9c0239734d65fa5e397d9ae40d0485ff434f129da100688665a938e",
+        "stamp": "ub2-WPTMCTRrot_p8-knDFFIC4oBpyt2NrXFj5Hndi4psJcFrtyR5_cwyc6Mc-JWDW2le5LLfgLBJiaGcN9pBQ"
+      },
+      "groupId": "fixture-group-one",
+      "id": "stamp/enrollment",
+      "kind": "stamp",
+      "newSet": [
+        "MM7xCRgmeQ67p7CDU0WaNujm9nrCpLpalWS-SeiX4Ng",
+        "gzASAovqgCxZa-70wkUS2dEx_zMSEtKL-XMcKjslrHY",
+        "kGuQmcb4pnWKFLLwKLGOkPL4vjcC6bxK9gD84rp90nA"
+      ],
+      "submittedHex": "00016e6f742061207265616c20636f6d6d6974",
+      "why": "Account A stamps the commit that enrolls the three-key set at epoch 0: the message ends in that set's digest."
+    },
+    {
+      "accountKeyHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "call": "stamp",
+      "epoch": 7,
+      "expect": {
+        "messageHex": "70656163687920636f6d6d6974207374616d70207631cfb9f09c916c2e2628b05ad512a5bfd2def16f6e486507a3d540c7e4634a3c2a0000000000000007c1850fba434847040576e8d82bc6df3e20d8b1d7479f45a8658521be750be4970000000000000000000000000000000000000000000000000000000000000000",
+        "stamp": "lVuVMoeypMGGFcaqmh05ECG09JGKwdjZT2hCRPwq895N9RK05iI5eOza-H4qxq9OuB0TcUAEymiDqJCWJyEeAA"
+      },
+      "groupId": "fixture-group-one",
+      "id": "stamp/flipped-commit",
+      "kind": "stamp",
+      "newSet": null,
+      "submittedHex": "00016e6f742061207265616c20636f6d6d6975",
+      "why": "The same commit as stamp/unchanged with the last bit of its last byte flipped: a different message."
+    },
+    {
+      "call": "verify",
+      "expect": {
+        "verifies": true
+      },
+      "id": "verify/in-set",
+      "kind": "stamp",
+      "messageHex": "70656163687920636f6d6d6974207374616d70207631cfb9f09c916c2e2628b05ad512a5bfd2def16f6e486507a3d540c7e4634a3c2a0000000000000007f7e21a7538a50128d49fcd5eaf0ad9b1c6ce2b77bdd59de4d01c68f53d723c5b0000000000000000000000000000000000000000000000000000000000000000",
+      "set": [
+        "MM7xCRgmeQ67p7CDU0WaNujm9nrCpLpalWS-SeiX4Ng",
+        "gzASAovqgCxZa-70wkUS2dEx_zMSEtKL-XMcKjslrHY",
+        "kGuQmcb4pnWKFLLwKLGOkPL4vjcC6bxK9gD84rp90nA"
+      ],
+      "stamp": "MpvIKrwpzo2sH6_aJtSnu-ZzT5nwGA3Si27UNrBoyA4jn0ia2ZF22TFKE4mfw68SZIfMpiYe9-01zYgqY-VrDQ",
+      "why": "stamp/unchanged under the three-key set, which holds account A's key."
+    },
+    {
+      "call": "verify",
+      "expect": {
+        "verifies": true
+      },
+      "id": "verify/enrollment",
+      "kind": "stamp",
+      "messageHex": "70656163687920636f6d6d6974207374616d70207631cfb9f09c916c2e2628b05ad512a5bfd2def16f6e486507a3d540c7e4634a3c2a0000000000000000f7e21a7538a50128d49fcd5eaf0ad9b1c6ce2b77bdd59de4d01c68f53d723c5ba51f0995d9c0239734d65fa5e397d9ae40d0485ff434f129da100688665a938e",
+      "set": [
+        "MM7xCRgmeQ67p7CDU0WaNujm9nrCpLpalWS-SeiX4Ng",
+        "gzASAovqgCxZa-70wkUS2dEx_zMSEtKL-XMcKjslrHY",
+        "kGuQmcb4pnWKFLLwKLGOkPL4vjcC6bxK9gD84rp90nA"
+      ],
+      "stamp": "ub2-WPTMCTRrot_p8-knDFFIC4oBpyt2NrXFj5Hndi4psJcFrtyR5_cwyc6Mc-JWDW2le5LLfgLBJiaGcN9pBQ",
+      "why": "The enrollment's stamp under the set it enrolls."
+    },
+    {
+      "call": "verify",
+      "expect": {
+        "verifies": false
+      },
+      "id": "verify/key-outside-set",
+      "kind": "stamp",
+      "messageHex": "70656163687920636f6d6d6974207374616d70207631cfb9f09c916c2e2628b05ad512a5bfd2def16f6e486507a3d540c7e4634a3c2a0000000000000007f7e21a7538a50128d49fcd5eaf0ad9b1c6ce2b77bdd59de4d01c68f53d723c5b0000000000000000000000000000000000000000000000000000000000000000",
+      "set": [
+        "MM7xCRgmeQ67p7CDU0WaNujm9nrCpLpalWS-SeiX4Ng",
+        "gzASAovqgCxZa-70wkUS2dEx_zMSEtKL-XMcKjslrHY"
+      ],
+      "stamp": "MpvIKrwpzo2sH6_aJtSnu-ZzT5nwGA3Si27UNrBoyA4jn0ia2ZF22TFKE4mfw68SZIfMpiYe9-01zYgqY-VrDQ",
+      "why": "stamp/unchanged under a set without account A's key: refused."
+    },
+    {
+      "call": "verify",
+      "expect": {
+        "verifies": false
+      },
+      "id": "verify/other-group-key",
+      "kind": "stamp",
+      "messageHex": "70656163687920636f6d6d6974207374616d70207631cfb9f09c916c2e2628b05ad512a5bfd2def16f6e486507a3d540c7e4634a3c2a0000000000000007f7e21a7538a50128d49fcd5eaf0ad9b1c6ce2b77bdd59de4d01c68f53d723c5b0000000000000000000000000000000000000000000000000000000000000000",
+      "set": [
+        "WQAPVi5IzU39sOd2nTb8gNJ1PDbS_rKRloRiqNUBJdY"
+      ],
+      "stamp": "MpvIKrwpzo2sH6_aJtSnu-ZzT5nwGA3Si27UNrBoyA4jn0ia2ZF22TFKE4mfw68SZIfMpiYe9-01zYgqY-VrDQ",
+      "why": "stamp/unchanged under account A's key for group two: a key for another group is outside the set."
+    },
+    {
+      "call": "verify",
+      "expect": {
+        "verifies": false
+      },
+      "id": "verify/flipped-commit",
+      "kind": "stamp",
+      "messageHex": "70656163687920636f6d6d6974207374616d70207631cfb9f09c916c2e2628b05ad512a5bfd2def16f6e486507a3d540c7e4634a3c2a0000000000000007c1850fba434847040576e8d82bc6df3e20d8b1d7479f45a8658521be750be4970000000000000000000000000000000000000000000000000000000000000000",
+      "set": [
+        "MM7xCRgmeQ67p7CDU0WaNujm9nrCpLpalWS-SeiX4Ng",
+        "gzASAovqgCxZa-70wkUS2dEx_zMSEtKL-XMcKjslrHY",
+        "kGuQmcb4pnWKFLLwKLGOkPL4vjcC6bxK9gD84rp90nA"
+      ],
+      "stamp": "MpvIKrwpzo2sH6_aJtSnu-ZzT5nwGA3Si27UNrBoyA4jn0ia2ZF22TFKE4mfw68SZIfMpiYe9-01zYgqY-VrDQ",
+      "why": "stamp/unchanged over the message of stamp/flipped-commit (one bit of the commit flipped): refused."
+    },
+    {
+      "call": "link",
+      "closed": false,
+      "expect": {
+        "statementHex": "706561636879206c696e6b207374616d702076312011111111111111111111111111111111111111111111111111111111111111110020222222222222222222222222222222222222222222222222222222222222222252532125f08a54856e328e3076551b73e2eac77f4c7c8065a57cb3aad654a751"
+      },
+      "id": "link/on",
+      "joinKeyHashHex": "1111111111111111111111111111111111111111111111111111111111111111",
+      "kind": "stamp",
+      "previewHex": "0501020304",
+      "readerKeyHashHex": "2222222222222222222222222222222222222222222222222222222222222222",
+      "why": "A link on: the join key's hash, open, a preview, the reader key's hash."
+    },
+    {
+      "call": "link",
+      "closed": false,
+      "expect": {
+        "statementHex": "706561636879206c696e6b207374616d70207631000000e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "id": "link/off",
+      "joinKeyHashHex": "",
+      "kind": "stamp",
+      "previewHex": "",
+      "readerKeyHashHex": "",
+      "why": "No link: both hashes empty, no preview."
+    },
+    {
+      "call": "link",
+      "closed": true,
+      "expect": {
+        "statementHex": "706561636879206c696e6b207374616d702076312011111111111111111111111111111111111111111111111111111111111111110120222222222222222222222222222222222222222222222222222222222222222252532125f08a54856e328e3076551b73e2eac77f4c7c8065a57cb3aad654a751"
+      },
+      "id": "link/closed",
+      "joinKeyHashHex": "1111111111111111111111111111111111111111111111111111111111111111",
+      "kind": "stamp",
+      "previewHex": "0501020304",
+      "readerKeyHashHex": "2222222222222222222222222222222222222222222222222222222222222222",
+      "why": "The same link, closed: one byte differs."
+    },
+    {
+      "call": "verify",
+      "expect": {
+        "verifies": true
+      },
+      "id": "link/stamped",
+      "kind": "stamp",
+      "messageHex": "70656163687920636f6d6d6974207374616d70207631cfb9f09c916c2e2628b05ad512a5bfd2def16f6e486507a3d540c7e4634a3c2a0000000000000007da17d5398722d0991f2075fd73687dd3e5eae483ef3d0aeca644d574e53c23a20000000000000000000000000000000000000000000000000000000000000000",
+      "set": [
+        "MM7xCRgmeQ67p7CDU0WaNujm9nrCpLpalWS-SeiX4Ng",
+        "gzASAovqgCxZa-70wkUS2dEx_zMSEtKL-XMcKjslrHY",
+        "kGuQmcb4pnWKFLLwKLGOkPL4vjcC6bxK9gD84rp90nA"
+      ],
+      "stamp": "DvMr9w14-TH5w6PknCpcaqJIFLdKrlBk-D1OCC5aNpEazDWuB76JHRScX_1BbYL_dXUSBgV_s52noE64fW7GAQ",
+      "why": "An admin's stamp over `link/on`'s statement in a commit's place, at epoch 7 with no set: the server takes the link change."
+    }
+  ],
+  "version": 1
+}

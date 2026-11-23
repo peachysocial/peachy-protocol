@@ -132,7 +132,7 @@ test('the client doors keep a leave proposing until it takes', () => {
   const queued = cy.processMessage(group, again[0]);
   assert.equal(queued.kind, 'proposal');
   assert.equal(ada.processMessage(group, again[0]).kind, 'proposal');
-  const leave = cy.commitProposedLeaves(group);
+  const leave = cy.commitProposals(group);
   assert.ok(leave);
   cy.mergePendingCommit(group);
   const seen = ada.processCommit(group, leave.commit);
@@ -140,4 +140,143 @@ test('the client doors keep a leave proposing until it takes', () => {
 
   assert.equal(bo.followLeave(group, leave.commit).length, 0);
   assert.equal(bo.isLeaving(group), false, 'the leave took');
+});
+
+test('a key update and an add by proposal are carried by the commit that takes them', () => {
+  const NOW = Math.floor(Date.now() / 1000) - 3_600;
+  const issuer = new TestIssuer(new Uint8Array(32).fill(7));
+  const device = (actorId, deviceId, seedByte) => {
+    const seed = new Uint8Array(32).fill(seedByte);
+    const token = issuer.issue(actorId, deviceId, signingKeyPublicKey(seed), NOW, NOW + 30 * 86_400);
+    return new MlsClient(issuer.publishedJson(), token, seed, accountIdentityPublicKey(testAccountKey(actorId)));
+  };
+  const ada = device('actor-ada', 'device-ada', 0x11);
+  const bo = device('actor-bo', 'device-bo', 0x22);
+  // Bo's new devices: a member proposes no add but its own.
+  const cy = device('actor-bo', 'device-bo-2', 0x33);
+  const group = new TextEncoder().encode('carried-proposals-room');
+  ada.createGroup(group);
+  const added = ada.addMember(group, bo.generateKeyPackage());
+  ada.mergePendingCommit(group);
+  bo.joinFromWelcome(added.welcome);
+
+  // The stamp key entry is the account's, stable, and per group: it comes
+  // from the account key, so it waits for one.
+  assert.throws(() => ada.stampKeyEntry(group));
+  ada.setAccountKey(testAccountKey('actor-ada'));
+  const entry = JSON.parse(ada.stampKeyEntry(group));
+  assert.deepEqual(Object.keys(entry).sort(), ['a', 'k']);
+  assert.equal(entry.a, 'actor-ada');
+  assert.equal(ada.stampKeyEntry(group), JSON.stringify(entry));
+  assert.notEqual(JSON.parse(ada.stampKeyEntry(new TextEncoder().encode('another'))).k, entry.k);
+
+  // Bo's key update, by proposal; Ada commits it, and the group takes no stamp.
+  assert.equal(ada.processMessage(group, bo.proposeUpdate(group)).kind, 'proposal');
+  const update = ada.commitProposals(group);
+  assert.ok(update);
+  assert.equal(update.welcome, null);
+  assert.deepEqual(ada.stagedJoiners(group), []);
+  assert.deepEqual(JSON.parse(ada.commitStamp(group, update.commit)), { stamp: null, set: null, own: false });
+  ada.mergePendingCommit(group);
+  bo.processCommit(group, update.commit);
+  assert.equal(ada.commitProposals(group), undefined, 'nothing is left to commit');
+
+  // Bo proposes adding his new device; Ada's commit carries the Welcome.
+  assert.equal(ada.processMessage(group, bo.proposeAdd(group, cy.generateKeyPackage())).kind, 'proposal');
+  const add = ada.commitProposals(group);
+  assert.ok(add && add.welcome);
+  assert.deepEqual(ada.stagedJoiners(group), [{ actorId: 'actor-bo', deviceId: 'device-bo-2' }]);
+  ada.mergePendingCommit(group);
+  bo.processCommit(group, add.commit);
+  cy.joinFromWelcome(add.welcome);
+  assert.equal(cy.groupIds().length, 1);
+});
+
+test('a commit by proposal leaves out the adds of the devices it is told to', () => {
+  const NOW = Math.floor(Date.now() / 1000) - 3_600;
+  const issuer = new TestIssuer(new Uint8Array(32).fill(7));
+  const device = (actorId, deviceId, seedByte) => {
+    const seed = new Uint8Array(32).fill(seedByte);
+    const token = issuer.issue(actorId, deviceId, signingKeyPublicKey(seed), NOW, NOW + 30 * 86_400);
+    return new MlsClient(issuer.publishedJson(), token, seed, accountIdentityPublicKey(testAccountKey(actorId)));
+  };
+  const ada = device('actor-ada', 'device-ada', 0x11);
+  const bo = device('actor-bo', 'device-bo', 0x22);
+  // Bo's new devices: a member proposes no add but its own.
+  const cy = device('actor-bo', 'device-bo-2', 0x33);
+  const dee = device('actor-bo', 'device-bo-3', 0x44);
+  const group = new TextEncoder().encode('proposals-without-room');
+  ada.createGroup(group);
+  const added = ada.addMember(group, bo.generateKeyPackage());
+  ada.mergePendingCommit(group);
+  bo.joinFromWelcome(added.welcome);
+
+  // Bo's key update and his adds of two new devices of his, queued at Ada's.
+  for (const proposal of [
+    bo.proposeUpdate(group),
+    bo.proposeAdd(group, cy.generateKeyPackage()),
+    bo.proposeAdd(group, dee.generateKeyPackage()),
+  ]) {
+    assert.equal(ada.processMessage(group, proposal).kind, 'proposal');
+  }
+
+  // The first new device's Welcome was refused: the commit is built again without its add,
+  // and keeps everything else.
+  const rebuilt = ada.commitProposalsWithout(group, ['device-bo-2']);
+  assert.ok(rebuilt && rebuilt.welcome);
+  assert.deepEqual(ada.stagedJoiners(group), [{ actorId: 'actor-bo', deviceId: 'device-bo-3' }]);
+  ada.mergePendingCommit(group);
+  bo.processCommit(group, rebuilt.commit);
+  dee.joinFromWelcome(rebuilt.welcome);
+  assert.equal(dee.groupIds().length, 1);
+  assert.equal(ada.commitProposals(group), undefined, "the left-out proposal lapsed with the epoch");
+
+  // Only a left-out add queued: Ada's own update moves the epoch, so the
+  // add lapses and every member holding it sends again.
+  assert.equal(ada.processMessage(group, bo.proposeAdd(group, cy.generateKeyPackage())).kind, 'proposal');
+  const lapse = ada.commitProposalsWithout(group, ['device-bo-2']);
+  assert.ok(lapse && !lapse.welcome);
+  assert.deepEqual(ada.stagedJoiners(group), []);
+  ada.mergePendingCommit(group);
+  bo.processCommit(group, lapse.commit);
+  assert.equal(ada.processMessage(group, bo.encrypt(group, new TextEncoder().encode('again'))).kind, 'application');
+});
+
+test('a batch of devices is added in one commit with one Welcome', () => {
+  const NOW = Math.floor(Date.now() / 1000) - 3_600;
+  const issuer = new TestIssuer(new Uint8Array(32).fill(7));
+  const device = (actorId, deviceId, seedByte) => {
+    const seed = new Uint8Array(32).fill(seedByte);
+    const token = issuer.issue(actorId, deviceId, signingKeyPublicKey(seed), NOW, NOW + 30 * 86_400);
+    return new MlsClient(issuer.publishedJson(), token, seed, accountIdentityPublicKey(testAccountKey(actorId)));
+  };
+  const ada = device('actor-ada', 'device-ada', 0x11);
+  const bo = device('actor-bo', 'device-bo', 0x22);
+  const cy = device('actor-cy', 'device-cy', 0x33);
+  const dee = device('actor-dee', 'device-dee', 0x44);
+  const group = new TextEncoder().encode('add-members-room');
+  ada.createGroup(group);
+  const added = ada.addMember(group, bo.generateKeyPackage());
+  ada.mergePendingCommit(group);
+  bo.joinFromWelcome(added.welcome);
+
+  // A batch naming a seated device is refused whole, and stages nothing.
+  assert.throws(() => ada.addMembers(group, [cy.generateKeyPackage(), bo.generateKeyPackage()]), /key package 1/);
+  assert.deepEqual(ada.stagedJoiners(group), []);
+
+  const batch = ada.addMembers(group, [cy.generateKeyPackage(), dee.generateKeyPackage()]);
+  assert.ok(batch.welcome, 'one Welcome for the batch');
+  assert.deepEqual(
+    ada
+      .stagedJoiners(group)
+      .map((j) => j.deviceId)
+      .sort(),
+    ['device-cy', 'device-dee'],
+  );
+  ada.mergePendingCommit(group);
+  bo.processCommit(group, batch.commit);
+  for (const joiner of [cy, dee]) {
+    joiner.joinFromWelcome(batch.welcome);
+    assert.equal(joiner.groupIds().length, 1);
+  }
 });

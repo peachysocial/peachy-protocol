@@ -34,10 +34,13 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 hex = { workspace = true }
+# tests/fixture_replay.rs reads the golden fixture; already in the workspace
+# graph at this version (mls/core, mls/cabi).
+serde_json = { workspace = true }
 
-# The cross-client golden fixture's writer. It runs the prover, so it needs
-# `prover`.
+# The cross-client golden fixture's writer. It runs the prover and the
+# auditor, so it needs `prover` and `auditor`.
 [[bin]]
 name = "gen_fixture"
 path = "src/bin/gen_fixture.rs"
-required-features = ["prover"]
+required-features = ["prover", "auditor"]

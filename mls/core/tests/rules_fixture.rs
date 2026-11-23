@@ -164,10 +164,13 @@ fn every_deny_reason_is_reached_by_some_case() {
         .filter_map(|case| case["expect"]["reason"].as_str())
         .collect();
 
+    // Retired reasons keep their number so nothing is renumbered, but no rule
+    // returns them, so no case can reach them.
+    let retired = [DenyReason::MemberSetNotOwn.name()];
     let missing: Vec<&str> = DenyReason::ALL
         .iter()
         .map(|reason| reason.name())
-        .filter(|name| !reached.contains(name))
+        .filter(|name| !reached.contains(name) && !retired.contains(name))
         .collect();
 
     assert!(

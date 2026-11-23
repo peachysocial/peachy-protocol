@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 //! THE GROUP AND LEAF SIZE CAPS (docs/delivery.md §SubmitCommit).
 //!
-//! The delivery service takes no send or commit naming more than 1,024
-//! devices or 256 accounts, and every commit names every device in the tree.
-//! So a commit leaving more than that in the tree is one after which no
-//! member could commit again, the commit that would undo it included. A
-//! device refuses to stage one, and a receiver refuses one.
+//! Every commit names every device in the tree, and the delivery service
+//! takes no send or commit naming more than the widest tree a build reads
+//! (`MAX_GROUP_LEAVES` devices, `MAX_GROUP_ACCOUNTS` accounts). A receiver
+//! refuses a commit leaving more. A committer holds itself to the LEGACY
+//! caps (1,024 and 256), which every build before the wide trees refuses
+//! past, unless the `groups.large_trees` flag is on and every leaf the
+//! commit leaves lists `peachy_large_trees`.
 //!
 //! Every member's commit is padded to a bound counting the tree's largest
 //! leaf, so a leaf over [`MAX_LEAF_NODE_BYTES`] is held to the same rule: a
@@ -21,8 +23,12 @@ use openmls::prelude::{
     SignatureScheme,
 };
 use openmls_basic_credential::SignatureKeyPair;
+use peachy_mls_core::capabilities::PEACHY_LARGE_TREES;
 use peachy_mls_core::issuer::{device_key_pair, TestIssuer};
-use peachy_mls_core::policy::{MAX_GROUP_ACCOUNTS, MAX_GROUP_LEAVES, MAX_LEAF_NODE_BYTES};
+use peachy_mls_core::policy::{
+    commit_size_refusal, LARGE_TREES_FLAG, LEGACY_MAX_GROUP_ACCOUNTS, LEGACY_MAX_GROUP_LEAVES,
+    MAX_GROUP_ACCOUNTS, MAX_GROUP_LEAVES, MAX_LEAF_NODE_BYTES,
+};
 use peachy_mls_core::{
     Client, ClientConfig, PeachyProvider, PEACHY_CIPHERSUITE, PEACHY_GROUP_META_EXTENSION_TYPE,
     PEACHY_READS_EPOCH_ENVELOPES,
@@ -131,15 +137,26 @@ fn forge_in(
     bo.process_commit(G, &forged.commit).map(|_| ())
 }
 
-#[test]
-fn a_device_stages_no_commit_past_the_account_cap() {
-    let server = issuer();
-    let (mut ada, mut bo) = ada_and_bo(&server);
-    // Accounts 2 to 255: 256 in all.
-    let packages: Vec<Vec<u8>> = (2..MAX_GROUP_ACCOUNTS as u16)
-        .map(|n| key_package(&server, n, &format!("actor-{n}")))
+fn wide_trees_on(client: &mut Client) {
+    let mut flags = std::collections::BTreeMap::new();
+    flags.insert(LARGE_TREES_FLAG.to_owned(), true);
+    client.adopt_remote_flags(flags).unwrap();
+}
+
+/// Ada and Bo, then accounts 2 to 255: 256 accounts in all.
+fn at_the_legacy_account_cap(server: &TestIssuer) -> (Client, Client) {
+    let (mut ada, mut bo) = ada_and_bo(server);
+    let packages: Vec<Vec<u8>> = (2..LEGACY_MAX_GROUP_ACCOUNTS as u16)
+        .map(|n| key_package(server, n, &format!("actor-{n}")))
         .collect();
     forge_in(&mut ada, &mut bo, &packages).unwrap();
+    (ada, bo)
+}
+
+#[test]
+fn a_device_stages_no_commit_past_the_legacy_account_cap() {
+    let server = issuer();
+    let (mut ada, mut bo) = at_the_legacy_account_cap(&server);
 
     // Another device of an account already in the group still comes in.
     let second = key_package(&server, 1000, "actor-1");
@@ -147,21 +164,47 @@ fn a_device_stages_no_commit_past_the_account_cap() {
     ada.merge_pending_commit(G).unwrap();
     bo.process_commit(G, &added.commit).unwrap();
 
-    // A 257th account does not.
+    // A 257th account does not, with the flag off.
     let outsider = key_package(&server, 1001, "actor-outsider");
     let err = ada.add_member(G, &outsider).unwrap_err().to_string();
     assert!(err.contains("accounts in the group, over 256"), "{err}");
 
-    // A modified member's commit past the cap: refused.
-    assert!(forge_in(&mut ada, &mut bo, &[outsider]).is_err());
+    // A member's commit past the legacy cap is one a build that reads wide
+    // trees takes: the receiver's ceiling is the wide one.
+    forge_in(&mut ada, &mut bo, &[outsider]).unwrap();
 }
 
 #[test]
-fn a_device_stages_no_commit_past_the_device_cap() {
+fn the_flag_and_every_leaf_reading_wide_trees_let_a_tree_grow_past_256() {
+    let server = issuer();
+    let (mut ada, mut bo) = at_the_legacy_account_cap(&server);
+    wide_trees_on(&mut ada);
+    let outsider = key_package(&server, 1001, "actor-outsider");
+    let added = ada.add_member(G, &outsider).unwrap();
+    ada.merge_pending_commit(G).unwrap();
+    bo.process_commit(G, &added.commit).unwrap();
+    assert_eq!(ada.roster(G).unwrap().len(), LEGACY_MAX_GROUP_ACCOUNTS + 1);
+}
+
+#[test]
+fn one_leaf_that_does_not_read_wide_trees_holds_the_legacy_cap() {
+    let server = issuer();
+    let (mut ada, _bo) = at_the_legacy_account_cap(&server);
+    wide_trees_on(&mut ada);
+    // A joiner on a build before the wide trees: its leaf lacks 0xF1B0.
+    let mut old = device(&server, 1002, "actor-old");
+    old.act_as_build_without(PEACHY_LARGE_TREES);
+    let package = old.generate_key_package().unwrap();
+    let err = ada.add_member(G, &package).unwrap_err().to_string();
+    assert!(err.contains("accounts in the group, over 256"), "{err}");
+}
+
+#[test]
+fn a_device_stages_no_commit_past_the_legacy_device_cap() {
     let server = issuer();
     let (mut ada, mut bo) = ada_and_bo(&server);
     // 256 accounts of four devices each: 1,024 leaves.
-    let packages: Vec<Vec<u8>> = (2..MAX_GROUP_LEAVES as u16)
+    let packages: Vec<Vec<u8>> = (2..LEGACY_MAX_GROUP_LEAVES as u16)
         .map(|n| key_package(&server, n, &format!("actor-{}", n % 256)))
         .collect();
     forge_in(&mut ada, &mut bo, &packages).unwrap();
@@ -170,8 +213,17 @@ fn a_device_stages_no_commit_past_the_device_cap() {
     let err = ada.add_member(G, &fifth).unwrap_err().to_string();
     assert!(err.contains("devices in the group, over 1024"), "{err}");
 
-    // A modified member's commit past the cap: refused.
-    assert!(forge_in(&mut ada, &mut bo, &[fifth]).is_err());
+    // Past the legacy cap, a receiver that reads wide trees takes it.
+    forge_in(&mut ada, &mut bo, &[fifth]).unwrap();
+}
+
+#[test]
+fn a_receiver_refuses_a_tree_past_the_wide_caps() {
+    assert!(commit_size_refusal(MAX_GROUP_LEAVES, MAX_GROUP_ACCOUNTS, 2_000).is_none());
+    let err = commit_size_refusal(MAX_GROUP_LEAVES + 1, 2, 2_000).unwrap();
+    assert!(err.contains("over 10240"), "{err}");
+    let err = commit_size_refusal(MAX_GROUP_LEAVES, MAX_GROUP_ACCOUNTS + 1, 2_000).unwrap();
+    assert!(err.contains("over 5120"), "{err}");
 }
 
 #[test]

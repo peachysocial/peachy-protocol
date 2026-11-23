@@ -1,0 +1,1141 @@
+{
+  "version": 1,
+  "about": "Peachy's MLS leaf capabilities: RFC 9420 private-use code points (0xF000-0xFFFF) a leaf lists in capabilities.extensions. A code point names no extension a group or a key package carries unless its entry says so; it is a promise in the leaf, signed by the leaf's own key. Allocated upward from nextFree, never reused, never a GREASE value (0x?A?A). layer: core (the core reads the form and advertises it itself) or app (an app parses the form and declares it at Client open). status: advertised (every current leaf lists it; a sender checks coverage before writing the new form), required (a group-context extension type, so every leaf must list it and a leaf without it is due a renewal), floor (every supported build reads the form; a writer no longer checks coverage), reserved (no leaf lists it: allocated to a branch that has not landed, or a GroupInfo-only extension a build writes but no leaf advertises, as peachy_welcome_pad and peachy_welcome_pad_split are; never reused, whichever) or retired (nothing reads, writes or advertises it; the number stays taken). An entry may name a floorFlag: the one-way remote flag whose adoption makes every writer of the form unconditional, as a later floor status does. peopleOnly: coverage asks people's leaves only, never a bot's (a pdc3 credential), since a bot's device runs none of the readers the form stands for (the community capabilities). The table is replayed through the fixture door by every binding, with the coverage and drift cases.",
+  "privateRange": {
+    "first": "0xF000",
+    "last": "0xFFFF"
+  },
+  "nextFree": "0xF1B9",
+  "capabilities": [
+    {
+      "code": "0xF1A7",
+      "name": "retired_f1a7",
+      "layer": "core",
+      "feature": "A retired feature. A group whose context still requires it can seat no current leaf.",
+      "status": "retired"
+    },
+    {
+      "code": "0xF1A8",
+      "name": "retired_f1a8",
+      "layer": "core",
+      "feature": "A retired feature.",
+      "status": "retired"
+    },
+    {
+      "code": "0xF1A9",
+      "name": "peachy_group_meta",
+      "layer": "core",
+      "feature": "The peachy_group_meta group-context extension (mls/core/src/group_meta.rs).",
+      "status": "required"
+    },
+    {
+      "code": "0xF1AA",
+      "name": "peachy_reads_epoch_envelopes",
+      "layer": "core",
+      "feature": "Reads version 3 envelopes, keyed by the epoch (mls/core/src/envelope.rs).",
+      "status": "floor"
+    },
+    {
+      "code": "0xF1AB",
+      "name": "peachy_bot_aware",
+      "layer": "core",
+      "feature": "Reads bot leaves as bots, and the bot keys of the group's own state (docs/bots.md). Required by a group that seats a bot (its required_capabilities), so OpenMLS refuses any leaf without it there.",
+      "status": "advertised"
+    },
+    {
+      "code": "0xF1AC",
+      "name": "peachy_probe",
+      "layer": "app",
+      "feature": "No form: a test code point. The coverage and drift cases below list it to prove what a sender decides. No product build declares it, and no registry flag names it, so its floor flag can only be adopted by a test.",
+      "status": "advertised",
+      "floorFlag": "peachy_probe.floor"
+    },
+    {
+      "code": "0xF1AD",
+      "name": "peachy_shared_groups",
+      "layer": "app",
+      "feature": "Reads a community's xdir listings and a group's lst and sh keys, and keeps a group of a community its person is not in (a group listed in a community, and a group shared between communities). A seat from a listing adds only devices that list it.",
+      "status": "advertised",
+      "peopleOnly": true
+    },
+    {
+      "code": "0xF1AE",
+      "name": "peachy_posting",
+      "layer": "app",
+      "feature": "Reads pol.post and keeps to it: no main composer, and a dropped post, where only admins send messages.",
+      "status": "advertised",
+      "peopleOnly": true
+    },
+    {
+      "code": "0xF1AF",
+      "name": "peachy_join_rules",
+      "layer": "app",
+      "feature": "Reads a listed group's wj and pol.join, its room preview and its approval inbox key, and keeps them: asks with the approval key and answers asks by the group's rule.",
+      "status": "advertised",
+      "peopleOnly": true
+    },
+    {
+      "code": "0xF1B0",
+      "name": "peachy_large_trees",
+      "layer": "core",
+      "feature": "Reads a tree of up to 10,240 member leaves and 5,120 accounts (mls/core/src/policy.rs MAX_GROUP_LEAVES), where a build without it refuses past 1,024 and 256. A device grows a tree past those only when every leaf the commit leaves lists this, and the groups.large_trees remote flag is on (docs/delivery.md §SubmitCommit).",
+      "status": "advertised"
+    },
+    {
+      "code": "0xF1B1",
+      "name": "peachy_admin_orders",
+      "layer": "app",
+      "feature": "Reads a community's signed admin orders (order and order-done lane frames), the lk of a community's own group, a listed group's lr and the own key, and keeps to them: carries out an order a community admin signed, seats nobody on a server list's word (docs/sealed-messages.md §Lane frames).",
+      "status": "advertised",
+      "peopleOnly": true
+    },
+    {
+      "code": "0xF1B2",
+      "name": "peachy_stamp_key",
+      "layer": "core",
+      "feature": "Carries its person's public stamp key for the group on the leaf, the peachy_stamp_key leaf-node extension (32 bytes), signed with the leaf (mls/core/src/stamps.rs, docs/delivery.md §Commit stamps). A build without it reads the extension as an unknown one its leaf lists, and carries it.",
+      "status": "advertised"
+    },
+    {
+      "code": "0xF1B3",
+      "name": "retired_f1b3",
+      "layer": "core",
+      "feature": "A retired feature. Not a leaf capability: a GroupInfo extension no build writes, and every build ignores.",
+      "status": "retired"
+    },
+    {
+      "code": "0xF1B4",
+      "name": "peachy_welcome_pad",
+      "layer": "core",
+      "feature": "Not a leaf capability: the GroupInfo extension every Welcome carries, its body all zeros, sized so the GroupInfo is one length with its tree at the bound and the group's state rounded up to 256 bytes (mls/core/src/commit_padding.rs, docs/delivery.md §The padded Welcome frame). In the GroupInfo only, never the GroupContext. A build without it reads an unknown GroupInfo extension and ignores it. No leaf lists it.",
+      "status": "reserved"
+    },
+    {
+      "code": "0xF1B5",
+      "name": "peachy_guest_orders",
+      "layer": "app",
+      "feature": "Reads a guest community's signed orders in a shared group (guest-order lane frames) and the share records of its sh entries (gg, sd, p), and keeps to them: writes the record on accepting a share and on seating a guest, carries out a guest admin's removal of the guest's own people, forwards one from the guest's group, and on Stop sharing removes only the stopped guest's people (docs/sealed-messages.md §Guest orders).",
+      "status": "advertised",
+      "peopleOnly": true
+    },
+    {
+      "code": "0xF1B6",
+      "name": "peachy_kt_proofs",
+      "layer": "core",
+      "feature": "Reads key transparency proofs in band: version 3 and 4 Welcome frames (a proofs block sealed to the new epoch, mls/core/src/welcome_frame.rs) and a proof set in a sealed transcript frame's kt key (the key transparency design). A writer writes either form only when every reader lists it, and only while kt.proofs_in_band is on. Not peopleOnly: the bot SDK runs the same core.",
+      "status": "advertised",
+      "floorFlag": "kt.proofs_in_band.floor"
+    },
+    {
+      "code": "0xF1B7",
+      "name": "peachy_long_directory",
+      "layer": "core",
+      "feature": "Carries a community group's long-form state (cg with dl: true) of up to 64 KiB and rewrites it (mls/core/src/group_meta.rs MAX_COMMUNITY_META_BYTES), where a core without it refuses any state past 16 KiB on receipt; and every app built on this core reads a dir of up to 200 entries and keeps to dl: no topic in a new or relisted entry (docs/sealed-messages.md §A long directory), where a build without it refuses a dir past 40. The core lists it itself, so a bot's leaf on this core lists it too. An app writes dl only when every leaf of the community's group lists this, and only while communities.long_directory is on.",
+      "status": "advertised"
+    },
+    {
+      "code": "0xF1B8",
+      "name": "peachy_welcome_pad_split",
+      "layer": "core",
+      "feature": "Not a leaf capability: the second part of peachy_welcome_pad (0xF1B4) when the pad is due at 16,388 or 16,389 bytes, lengths no single extension has; its body is 64 zeros, beside a pad 68 bytes shorter (mls/core/src/commit_padding.rs). In the GroupInfo only, never the GroupContext. A build without it reads an unknown GroupInfo extension and ignores it. No leaf lists it.",
+      "status": "reserved"
+    }
+  ],
+  "cases": [
+    {
+      "id": "table",
+      "kind": "capabilities",
+      "call": "table",
+      "why": "The table as this build's core reads it: what it lists on every leaf, and what every leaf must list.",
+      "expect": {
+        "nextFree": "0xF1B9",
+        "capabilities": [
+          {
+            "code": "0xF1A7",
+            "name": "retired_f1a7",
+            "layer": "core",
+            "status": "retired"
+          },
+          {
+            "code": "0xF1A8",
+            "name": "retired_f1a8",
+            "layer": "core",
+            "status": "retired"
+          },
+          {
+            "code": "0xF1A9",
+            "name": "peachy_group_meta",
+            "layer": "core",
+            "status": "required"
+          },
+          {
+            "code": "0xF1AA",
+            "name": "peachy_reads_epoch_envelopes",
+            "layer": "core",
+            "status": "floor"
+          },
+          {
+            "code": "0xF1AB",
+            "name": "peachy_bot_aware",
+            "layer": "core",
+            "status": "advertised"
+          },
+          {
+            "code": "0xF1AC",
+            "name": "peachy_probe",
+            "layer": "app",
+            "status": "advertised"
+          },
+          {
+            "code": "0xF1AD",
+            "name": "peachy_shared_groups",
+            "layer": "app",
+            "status": "advertised"
+          },
+          {
+            "code": "0xF1AE",
+            "name": "peachy_posting",
+            "layer": "app",
+            "status": "advertised"
+          },
+          {
+            "code": "0xF1AF",
+            "name": "peachy_join_rules",
+            "layer": "app",
+            "status": "advertised"
+          },
+          {
+            "code": "0xF1B0",
+            "name": "peachy_large_trees",
+            "layer": "core",
+            "status": "advertised"
+          },
+          {
+            "code": "0xF1B1",
+            "name": "peachy_admin_orders",
+            "layer": "app",
+            "status": "advertised"
+          },
+          {
+            "code": "0xF1B2",
+            "name": "peachy_stamp_key",
+            "layer": "core",
+            "status": "advertised"
+          },
+          {
+            "code": "0xF1B3",
+            "layer": "core",
+            "name": "retired_f1b3",
+            "status": "retired"
+          },
+          {
+            "code": "0xF1B4",
+            "layer": "core",
+            "name": "peachy_welcome_pad",
+            "status": "reserved"
+          },
+          {
+            "code": "0xF1B5",
+            "name": "peachy_guest_orders",
+            "layer": "app",
+            "status": "advertised"
+          },
+          {
+            "code": "0xF1B6",
+            "name": "peachy_kt_proofs",
+            "layer": "core",
+            "status": "advertised"
+          },
+          {
+            "code": "0xF1B7",
+            "name": "peachy_long_directory",
+            "layer": "core",
+            "status": "advertised"
+          },
+          {
+            "code": "0xF1B8",
+            "layer": "core",
+            "name": "peachy_welcome_pad_split",
+            "status": "reserved"
+          }
+        ],
+        "coreListed": [
+          "0xF1A9",
+          "0xF1AA",
+          "0xF1AB",
+          "0xF1B0",
+          "0xF1B2",
+          "0xF1B6",
+          "0xF1B7"
+        ],
+        "required": [
+          "0xF1A9"
+        ]
+      }
+    },
+    {
+      "id": "declare-none",
+      "kind": "capabilities",
+      "call": "declare",
+      "why": "Declaring nothing leaves the core's own set.",
+      "codes": [],
+      "expect": {
+        "accepted": true,
+        "advertised": [
+          "0xF1A9",
+          "0xF1AA",
+          "0xF1AB",
+          "0xF1B0",
+          "0xF1B2",
+          "0xF1B6",
+          "0xF1B7"
+        ]
+      }
+    },
+    {
+      "id": "declare-app",
+      "kind": "capabilities",
+      "call": "declare",
+      "why": "An app capability in the table joins the set.",
+      "codes": [
+        "0xF1AC"
+      ],
+      "expect": {
+        "accepted": true,
+        "advertised": [
+          "0xF1A9",
+          "0xF1AA",
+          "0xF1AB",
+          "0xF1AC",
+          "0xF1B0",
+          "0xF1B2",
+          "0xF1B6",
+          "0xF1B7"
+        ]
+      }
+    },
+    {
+      "id": "declare-core",
+      "kind": "capabilities",
+      "call": "declare",
+      "why": "A core capability is the core's to list: refused, nothing changed.",
+      "codes": [
+        "0xF1AA"
+      ],
+      "expect": {
+        "accepted": false,
+        "advertised": [
+          "0xF1A9",
+          "0xF1AA",
+          "0xF1AB",
+          "0xF1B0",
+          "0xF1B2",
+          "0xF1B6",
+          "0xF1B7"
+        ]
+      }
+    },
+    {
+      "id": "declare-core-bot-aware",
+      "kind": "capabilities",
+      "call": "declare",
+      "why": "peachy_bot_aware is a core capability: the core lists it itself, and an app may not declare it.",
+      "codes": [
+        "0xF1AB"
+      ],
+      "expect": {
+        "accepted": false,
+        "advertised": [
+          "0xF1A9",
+          "0xF1AA",
+          "0xF1AB",
+          "0xF1B0",
+          "0xF1B2",
+          "0xF1B6",
+          "0xF1B7"
+        ]
+      }
+    },
+    {
+      "id": "declare-retired",
+      "kind": "capabilities",
+      "call": "declare",
+      "why": "A retired code point is refused.",
+      "codes": [
+        "0xF1A7"
+      ],
+      "expect": {
+        "accepted": false,
+        "advertised": [
+          "0xF1A9",
+          "0xF1AA",
+          "0xF1AB",
+          "0xF1B0",
+          "0xF1B2",
+          "0xF1B6",
+          "0xF1B7"
+        ]
+      }
+    },
+    {
+      "id": "declare-unallocated",
+      "kind": "capabilities",
+      "call": "declare",
+      "why": "A private code point not in this build's table is refused.",
+      "codes": [
+        "0xF1FE"
+      ],
+      "expect": {
+        "accepted": false,
+        "advertised": [
+          "0xF1A9",
+          "0xF1AA",
+          "0xF1AB",
+          "0xF1B0",
+          "0xF1B2",
+          "0xF1B6",
+          "0xF1B7"
+        ]
+      }
+    },
+    {
+      "id": "declare-outside-range",
+      "kind": "capabilities",
+      "call": "declare",
+      "why": "A code point outside the private range is refused.",
+      "codes": [
+        "0x1234"
+      ],
+      "expect": {
+        "accepted": false,
+        "advertised": [
+          "0xF1A9",
+          "0xF1AA",
+          "0xF1AB",
+          "0xF1B0",
+          "0xF1B2",
+          "0xF1B6",
+          "0xF1B7"
+        ]
+      }
+    },
+    {
+      "id": "group-every-leaf",
+      "kind": "capabilities",
+      "call": "group",
+      "why": "Every leaf lists it: every member may write the new form.",
+      "members": [
+        {
+          "declare": [
+            "0xF1AC"
+          ]
+        },
+        {
+          "declare": [
+            "0xF1AC"
+          ]
+        },
+        {
+          "declare": [
+            "0xF1AC"
+          ]
+        }
+      ],
+      "cap": "0xF1AC",
+      "expect": {
+        "supports": [
+          true,
+          true,
+          true
+        ]
+      }
+    },
+    {
+      "id": "group-one-leaf-lacks",
+      "kind": "capabilities",
+      "call": "group",
+      "why": "One member's build does not list it: nobody writes the new form, that member included.",
+      "members": [
+        {
+          "declare": [
+            "0xF1AC"
+          ]
+        },
+        {
+          "declare": [
+            "0xF1AC"
+          ]
+        },
+        {
+          "declare": [
+            "0xF1AC"
+          ],
+          "without": [
+            "0xF1AC"
+          ]
+        }
+      ],
+      "cap": "0xF1AC",
+      "expect": {
+        "supports": [
+          false,
+          false,
+          false
+        ]
+      }
+    },
+    {
+      "id": "group-own-leaf-lacks",
+      "kind": "capabilities",
+      "call": "group",
+      "why": "The sender's own leaf counts: a founder whose own build lacks the capability writes the old form.",
+      "members": [
+        {
+          "declare": [
+            "0xF1AC"
+          ],
+          "without": [
+            "0xF1AC"
+          ]
+        },
+        {
+          "declare": [
+            "0xF1AC"
+          ]
+        },
+        {
+          "declare": [
+            "0xF1AC"
+          ]
+        }
+      ],
+      "cap": "0xF1AC",
+      "expect": {
+        "supports": [
+          false,
+          false,
+          false
+        ]
+      }
+    },
+    {
+      "id": "group-renewal-covers",
+      "kind": "capabilities",
+      "call": "group",
+      "why": "After the older member updates and renews its leaf, every member writes the new form.",
+      "members": [
+        {
+          "declare": [
+            "0xF1AC"
+          ]
+        },
+        {
+          "declare": [
+            "0xF1AC"
+          ]
+        },
+        {
+          "declare": [
+            "0xF1AC"
+          ],
+          "without": [
+            "0xF1AC"
+          ]
+        }
+      ],
+      "renewed": [
+        2
+      ],
+      "cap": "0xF1AC",
+      "expect": {
+        "supports": [
+          true,
+          true,
+          true
+        ]
+      }
+    },
+    {
+      "id": "group-floor-held",
+      "kind": "capabilities",
+      "call": "group",
+      "why": "The floor flag adopted on: the new form goes out whatever the leaves say.",
+      "members": [
+        {
+          "declare": [
+            "0xF1AC"
+          ]
+        },
+        {
+          "declare": [
+            "0xF1AC"
+          ]
+        },
+        {
+          "declare": [
+            "0xF1AC"
+          ],
+          "without": [
+            "0xF1AC"
+          ]
+        }
+      ],
+      "floorFlags": {
+        "peachy_probe.floor": true
+      },
+      "cap": "0xF1AC",
+      "expect": {
+        "supports": [
+          true,
+          true,
+          true
+        ]
+      }
+    },
+    {
+      "id": "group-floor-off",
+      "kind": "capabilities",
+      "call": "group",
+      "why": "The floor flag served off changes nothing.",
+      "members": [
+        {
+          "declare": [
+            "0xF1AC"
+          ]
+        },
+        {
+          "declare": [
+            "0xF1AC"
+          ]
+        },
+        {
+          "declare": [
+            "0xF1AC"
+          ],
+          "without": [
+            "0xF1AC"
+          ]
+        }
+      ],
+      "floorFlags": {
+        "peachy_probe.floor": false
+      },
+      "cap": "0xF1AC",
+      "expect": {
+        "supports": [
+          false,
+          false,
+          false
+        ]
+      }
+    },
+    {
+      "id": "group-floor-status",
+      "kind": "capabilities",
+      "call": "group",
+      "why": "A capability whose status is floor needs no leaf: every supported build reads its form.",
+      "members": [
+        {},
+        {
+          "without": [
+            "0xF1AA"
+          ]
+        }
+      ],
+      "cap": "0xF1AA",
+      "expect": {
+        "supports": [
+          true,
+          true
+        ]
+      }
+    },
+    {
+      "id": "group-required",
+      "kind": "capabilities",
+      "call": "group",
+      "why": "A required capability is on every leaf.",
+      "members": [
+        {},
+        {}
+      ],
+      "cap": "0xF1A9",
+      "expect": {
+        "supports": [
+          true,
+          true
+        ]
+      }
+    },
+    {
+      "id": "group-bot-aware",
+      "kind": "capabilities",
+      "call": "group",
+      "why": "Every leaf of this build lists peachy_bot_aware.",
+      "members": [
+        {},
+        {}
+      ],
+      "cap": "0xF1AB",
+      "expect": {
+        "supports": [
+          true,
+          true
+        ]
+      }
+    },
+    {
+      "id": "group-retired",
+      "kind": "capabilities",
+      "call": "group",
+      "why": "A retired code point is written by nobody.",
+      "members": [
+        {}
+      ],
+      "cap": "0xF1A7",
+      "expect": {
+        "supports": [
+          false
+        ]
+      }
+    },
+    {
+      "id": "key-packages-all",
+      "kind": "capabilities",
+      "call": "key_packages",
+      "why": "Every recipient package lists it.",
+      "packages": [
+        {
+          "declare": [
+            "0xF1AC"
+          ]
+        },
+        {
+          "declare": [
+            "0xF1AC"
+          ]
+        }
+      ],
+      "cap": "0xF1AC",
+      "expect": {
+        "supports": true
+      }
+    },
+    {
+      "id": "key-packages-one-lacks",
+      "kind": "capabilities",
+      "call": "key_packages",
+      "why": "One recipient package does not.",
+      "packages": [
+        {
+          "declare": [
+            "0xF1AC"
+          ]
+        },
+        {
+          "declare": [
+            "0xF1AC"
+          ],
+          "without": [
+            "0xF1AC"
+          ]
+        }
+      ],
+      "cap": "0xF1AC",
+      "expect": {
+        "supports": false
+      }
+    },
+    {
+      "id": "key-packages-last-resort-lists",
+      "kind": "capabilities",
+      "call": "key_packages",
+      "why": "A last-resort package counts like any other.",
+      "packages": [
+        {
+          "declare": [
+            "0xF1AC"
+          ]
+        },
+        {
+          "declare": [
+            "0xF1AC"
+          ],
+          "lastResort": true
+        }
+      ],
+      "cap": "0xF1AC",
+      "expect": {
+        "supports": true
+      }
+    },
+    {
+      "id": "key-packages-last-resort-lacks",
+      "kind": "capabilities",
+      "call": "key_packages",
+      "why": "A last-resort package minted by a build that lacks the capability keeps the old form.",
+      "packages": [
+        {
+          "declare": [
+            "0xF1AC"
+          ]
+        },
+        {
+          "declare": [
+            "0xF1AC"
+          ],
+          "without": [
+            "0xF1AC"
+          ],
+          "lastResort": true
+        }
+      ],
+      "cap": "0xF1AC",
+      "expect": {
+        "supports": false
+      }
+    },
+    {
+      "id": "key-packages-none",
+      "kind": "capabilities",
+      "call": "key_packages",
+      "why": "No package is no evidence: the old form.",
+      "packages": [],
+      "cap": "0xF1AC",
+      "expect": {
+        "supports": false
+      }
+    },
+    {
+      "id": "key-packages-floor-status",
+      "kind": "capabilities",
+      "call": "key_packages",
+      "why": "A floor needs no package to list it.",
+      "packages": [
+        {
+          "without": [
+            "0xF1AA"
+          ]
+        }
+      ],
+      "cap": "0xF1AA",
+      "expect": {
+        "supports": true
+      }
+    },
+    {
+      "id": "drift-none",
+      "kind": "capabilities",
+      "call": "drift",
+      "why": "The same build: nothing to renew.",
+      "joinedAs": {},
+      "nowAs": {},
+      "expect": {
+        "missing": [],
+        "unknown": [],
+        "requiredMissing": [],
+        "renewalAtOnce": false,
+        "renewalScheduled": false
+      }
+    },
+    {
+      "id": "drift-new-capability",
+      "kind": "capabilities",
+      "call": "drift",
+      "why": "A build that advertises a capability the leaf lacks schedules one renewal within the spread.",
+      "joinedAs": {},
+      "nowAs": {
+        "declare": [
+          "0xF1AC"
+        ]
+      },
+      "expect": {
+        "missing": [
+          "0xF1AC"
+        ],
+        "unknown": [],
+        "requiredMissing": [],
+        "renewalAtOnce": false,
+        "renewalScheduled": true
+      }
+    },
+    {
+      "id": "drift-required",
+      "kind": "capabilities",
+      "call": "drift",
+      "why": "A leaf without a required capability renews at once.",
+      "joinedAs": {
+        "without": [
+          "0xF1A9"
+        ]
+      },
+      "nowAs": {},
+      "expect": {
+        "missing": [
+          "0xF1A9"
+        ],
+        "unknown": [],
+        "requiredMissing": [
+          "0xF1A9"
+        ],
+        "renewalAtOnce": true,
+        "renewalScheduled": true
+      }
+    },
+    {
+      "id": "drift-downgrade-app",
+      "kind": "capabilities",
+      "call": "drift",
+      "why": "A leaf listing a capability this build does not declare (a build that lacks it, installed over one that has it) renews at once.",
+      "joinedAs": {
+        "declare": [
+          "0xF1AC"
+        ]
+      },
+      "nowAs": {},
+      "expect": {
+        "missing": [],
+        "unknown": [
+          "0xF1AC"
+        ],
+        "requiredMissing": [],
+        "renewalAtOnce": true,
+        "renewalScheduled": true
+      }
+    },
+    {
+      "id": "drift-downgrade-unknown",
+      "kind": "capabilities",
+      "call": "drift",
+      "why": "A leaf listing a code point this build's table lacks renews at once.",
+      "joinedAs": {
+        "with": [
+          "0xF1FE"
+        ]
+      },
+      "nowAs": {},
+      "expect": {
+        "missing": [],
+        "unknown": [
+          "0xF1FE"
+        ],
+        "requiredMissing": [],
+        "renewalAtOnce": true,
+        "renewalScheduled": true
+      }
+    },
+    {
+      "id": "judge-missing-before-jitter",
+      "kind": "capabilities",
+      "call": "judge",
+      "why": "Missing only: due at the anchor plus the jitter, not before.",
+      "listed": [
+        "0xF1A9",
+        "0xF1AA"
+      ],
+      "advertised": [
+        "0xF1A9",
+        "0xF1AA",
+        "0xF1AC"
+      ],
+      "groupRequired": [],
+      "anchor": 1000,
+      "jitter": 500,
+      "now": 1499,
+      "expect": {
+        "missing": [
+          "0xF1AC"
+        ],
+        "unknown": [],
+        "requiredMissing": [],
+        "renewalDueAt": 1500,
+        "renewalDue": false
+      }
+    },
+    {
+      "id": "judge-missing-at-jitter",
+      "kind": "capabilities",
+      "call": "judge",
+      "why": "Missing only: due from the anchor plus the jitter on.",
+      "listed": [
+        "0xF1A9",
+        "0xF1AA"
+      ],
+      "advertised": [
+        "0xF1A9",
+        "0xF1AA",
+        "0xF1AC"
+      ],
+      "groupRequired": [],
+      "anchor": 1000,
+      "jitter": 500,
+      "now": 1500,
+      "expect": {
+        "missing": [
+          "0xF1AC"
+        ],
+        "unknown": [],
+        "requiredMissing": [],
+        "renewalDueAt": 1500,
+        "renewalDue": true
+      }
+    },
+    {
+      "id": "judge-missing-unanchored",
+      "kind": "capabilities",
+      "call": "judge",
+      "why": "Missing only, and the set not recorded yet: not scheduled.",
+      "listed": [
+        "0xF1A9",
+        "0xF1AA"
+      ],
+      "advertised": [
+        "0xF1A9",
+        "0xF1AA",
+        "0xF1AC"
+      ],
+      "groupRequired": [],
+      "anchor": null,
+      "jitter": 500,
+      "now": 99999,
+      "expect": {
+        "missing": [
+          "0xF1AC"
+        ],
+        "unknown": [],
+        "requiredMissing": [],
+        "renewalDueAt": null,
+        "renewalDue": false
+      }
+    },
+    {
+      "id": "judge-group-requires",
+      "kind": "capabilities",
+      "call": "judge",
+      "why": "A code point the group's own required capabilities name is due at once.",
+      "listed": [
+        "0xF1A9",
+        "0xF1AA"
+      ],
+      "advertised": [
+        "0xF1A9",
+        "0xF1AA",
+        "0xF1AC"
+      ],
+      "groupRequired": [
+        "0xF1AC"
+      ],
+      "anchor": null,
+      "jitter": 0,
+      "now": 1,
+      "expect": {
+        "missing": [
+          "0xF1AC"
+        ],
+        "unknown": [],
+        "requiredMissing": [
+          "0xF1AC"
+        ],
+        "renewalDueAt": 0,
+        "renewalDue": true
+      }
+    },
+    {
+      "id": "judge-downgrade",
+      "kind": "capabilities",
+      "call": "judge",
+      "why": "An unknown code point is due at once, anchor or not.",
+      "listed": [
+        "0xF1A9",
+        "0xF1AA",
+        "0xF1FE"
+      ],
+      "advertised": [
+        "0xF1A9",
+        "0xF1AA"
+      ],
+      "groupRequired": [],
+      "anchor": null,
+      "jitter": 0,
+      "now": 1,
+      "expect": {
+        "missing": [],
+        "unknown": [
+          "0xF1FE"
+        ],
+        "requiredMissing": [],
+        "renewalDueAt": 0,
+        "renewalDue": true
+      }
+    },
+    {
+      "id": "judge-none",
+      "kind": "capabilities",
+      "call": "judge",
+      "why": "Nothing differs: nothing due.",
+      "listed": [
+        "0xF1A9",
+        "0xF1AA"
+      ],
+      "advertised": [
+        "0xF1A9",
+        "0xF1AA"
+      ],
+      "groupRequired": [],
+      "anchor": 5,
+      "jitter": 5,
+      "now": 100,
+      "expect": {
+        "missing": [],
+        "unknown": [],
+        "requiredMissing": [],
+        "renewalDueAt": null,
+        "renewalDue": false
+      }
+    },
+    {
+      "id": "last-resort-same-build",
+      "kind": "capabilities",
+      "call": "last_resort",
+      "why": "A fresh last-resort package of this build is not due.",
+      "mintedAs": {},
+      "nowAs": {},
+      "expect": {
+        "dueBefore": false,
+        "dueAfter": false
+      }
+    },
+    {
+      "id": "last-resort-new-capability",
+      "kind": "capabilities",
+      "call": "last_resort",
+      "why": "A build that advertises more republishes at once.",
+      "mintedAs": {},
+      "nowAs": {
+        "declare": [
+          "0xF1AC"
+        ]
+      },
+      "expect": {
+        "dueBefore": false,
+        "dueAfter": true
+      }
+    },
+    {
+      "id": "last-resort-downgrade",
+      "kind": "capabilities",
+      "call": "last_resort",
+      "why": "A build that advertises less republishes at once.",
+      "mintedAs": {
+        "declare": [
+          "0xF1AC"
+        ]
+      },
+      "nowAs": {},
+      "expect": {
+        "dueBefore": false,
+        "dueAfter": true
+      }
+    }
+  ]
+}

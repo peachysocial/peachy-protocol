@@ -69,12 +69,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     typing_frames(&typing, &mut seeds);
     epoch_envelopes(&load("rosters.json")?, &mut seeds);
     device_seals(&load("device-seal.json")?, &mut seeds);
-    commit_entries(
-        &load("carried-commit.json")?,
-        &load("steward.json")?,
-        &mut seeds,
-    );
-    steward_frames(&load("steward.json")?, &mut seeds);
+    commit_entries(&load("carried-commit.json")?, &mut seeds);
     gap_blocks(&load("welcome-frame.json")?, &mut seeds);
     account_signatures(&load("device-link.json")?, &mut seeds);
     signed_account_store(&load("account-store.json")?, &mut seeds);
@@ -763,17 +758,16 @@ fn device_seals(cases: &[Value], seeds: &mut Seeds) {
     }
 }
 
-/// `commit_entry`: each entry the fixtures split, verify or build (clear),
-/// and each `carry` and `wrap_veto` case's proposals and commit, carried by
-/// the target, bare and under a veto (set).
-fn commit_entries(carried: &[Value], steward: &[Value], seeds: &mut Seeds) {
-    for case in carried.iter().chain(steward) {
+/// `commit_entry`: each entry the fixture splits or builds (clear), and each
+/// `carry` case's proposals and commit, carried by the target (set).
+fn commit_entries(carried: &[Value], seeds: &mut Seeds) {
+    for case in carried {
         for path in ["bytesHex", "expect.bytesHex"] {
             if let Some(bytes) = hex_of(case, path) {
                 add(seeds, "commit_entry", cat(&[&[0], &bytes]));
             }
         }
-        if !matches!(call_of(case), "carry" | "wrap_veto") {
+        if call_of(case) != "carry" {
             continue;
         }
         let proposals: Vec<Vec<u8>> = case["proposalsHex"]
@@ -788,86 +782,12 @@ fn commit_entries(carried: &[Value], steward: &[Value], seeds: &mut Seeds) {
         if proposals.len() > 255 || proposals.iter().any(|p| p.len() > 255) {
             continue;
         }
-        for veto in [0u8, 1] {
-            let mut input = vec![1, veto, proposals.len() as u8];
-            for proposal in &proposals {
-                input.extend(field(proposal));
-            }
-            input.extend(&commit);
-            add(seeds, "commit_entry", input);
+        let mut input = vec![1, proposals.len() as u8];
+        for proposal in &proposals {
+            input.extend(field(proposal));
         }
-    }
-}
-
-/// `steward_frames`: the fixture's sealed stamp and log copy (mode 0), what
-/// they seal, sealed again by the target (mode 1), each repair notice's wire
-/// (mode 2) and each meta (mode 3).
-fn steward_frames(cases: &[Value], seeds: &mut Seeds) {
-    for case in cases {
-        let epoch = num_of(case, "epoch").map(|e| (e as u64).to_be_bytes());
-        match (call_of(case), epoch) {
-            ("open_stamp", Some(epoch)) => {
-                if let Some(stamp) = hex_of(case, "stampHex") {
-                    add(seeds, "steward_frames", cat(&[&[0], &epoch, &stamp]));
-                }
-            }
-            ("open_log_copy", Some(epoch)) => {
-                if let Some(copy) = hex_of(case, "copyHex") {
-                    add(seeds, "steward_frames", cat(&[&[0], &epoch, &copy]));
-                }
-            }
-            ("seal_stamp", Some(epoch)) => {
-                let (Some(next), Some(steward), Some(mac)) = (
-                    hex_of(case, "nextVerifierHex"),
-                    hex_of(case, "stewardPubHex"),
-                    hex_of(case, "macHex"),
-                ) else {
-                    continue;
-                };
-                for spec in [&[][..], &[0, 30, 1]] {
-                    add(
-                        seeds,
-                        "steward_frames",
-                        cat(&[
-                            &[1],
-                            &epoch,
-                            &[1, spec.len() as u8],
-                            spec,
-                            &next,
-                            &steward,
-                            &mac,
-                        ]),
-                    );
-                }
-            }
-            ("seal_log_copy", Some(epoch)) => {
-                if let Some(envelope) = hex_of(case, "envelopeHex") {
-                    for spec in [&[][..], &[0, 30, 1]] {
-                        add(
-                            seeds,
-                            "steward_frames",
-                            cat(&[&[1], &epoch, &[0, spec.len() as u8], spec, &envelope]),
-                        );
-                    }
-                }
-            }
-            ("repair_notice", _) => {
-                if let Some(wire) = str_of(case, "wire") {
-                    add(seeds, "steward_frames", cat(&[&[2], wire.as_bytes()]));
-                }
-            }
-            ("meta_key", _) => {
-                if let Some(meta) = str_of(case, "meta") {
-                    let actor = b"actor-ada";
-                    add(
-                        seeds,
-                        "steward_frames",
-                        cat(&[&[3, actor.len() as u8], actor, meta.as_bytes()]),
-                    );
-                }
-            }
-            _ => {}
-        }
+        input.extend(&commit);
+        add(seeds, "commit_entry", input);
     }
 }
 

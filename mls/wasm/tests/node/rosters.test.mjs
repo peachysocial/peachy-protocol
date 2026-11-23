@@ -64,7 +64,7 @@ const fixturePath = resolve(here, '../../../fixtures/rosters.json');
 const fixture = JSON.parse(readFileSync(fixturePath, 'utf8'));
 
 const FORMAT_VERSION = 1;
-const CALLS = ['handle', 'seal', 'open', 'judge'];
+const CALLS = ['handle', 'seal', 'open', 'judge', 'judgeRejoin', 'judgeResync', 'capabilities', 'welcome'];
 
 const hex = (bytes) => Buffer.from(bytes).toString('hex');
 const unhex = (text) => new Uint8Array(Buffer.from(text, 'hex'));
@@ -234,11 +234,12 @@ test('every call is reached', () => {
 test('the product exports refuse what the core refuses', () => {
   assert.throws(() => groupHandle(new Uint8Array(0)), /must not be empty/);
   assert.throws(() => sealEnvelope(utf8('g'), 0, new Uint8Array(0)), /not an envelope kind/);
-  // 6 is a call signal (ENVELOPE_KIND_CALL), the last kind; 7 is the first one refused.
-  assert.throws(() => sealEnvelope(utf8('g'), 7, new Uint8Array(0)), /not an envelope kind/);
+  // 7 is a resync answer (ENVELOPE_KIND_RESYNC), the last kind; 8 is the first one refused.
+  assert.throws(() => sealEnvelope(utf8('g'), 8, new Uint8Array(0)), /not an envelope kind/);
   // A seat ask (3) and a link preview (5) only: a message, commit, typing
-  // frame or call signal is sealed by the client holding the group.
-  for (const kind of [1, 2, 4, 6]) {
+  // frame, call signal or resync answer is sealed by the client holding the
+  // group.
+  for (const kind of [1, 2, 4, 6, 7]) {
     assert.throws(() => sealEnvelope(utf8('g'), kind, new Uint8Array(0)), /sealed by the client holding the group/);
   }
   assert.ok(sealEnvelope(utf8('g'), 5, new Uint8Array(0)).length > 0);

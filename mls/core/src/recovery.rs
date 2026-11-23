@@ -39,8 +39,6 @@
 //! | `IN_STEP` | nothing: the copy is the head's, or the reading proves nothing |
 //! | `BEHIND` | catch up from the mailbox; the driver asks for the head again after the next complete drain |
 //! | `ROLLED_BACK` | keep the copy: the server moved its head back below it |
-//! | `HELD` | the group is held for its steward: every rejoin waits |
-//! | `HOLD_ENTERED` | the driver just held the group: fetch the missing commit, read the head at the hold's cap |
 //! | `REJOIN_FORKED`, `REJOIN_STUCK`, `REJOIN_LOST` | forget the group and ask back in |
 //! | `BACKOFF` | a fork rejoin is due, and the last one was too recent: wait |
 //! | `NO_COPY` | no active copy here |
@@ -101,11 +99,8 @@ pub enum RecoveryStep {
     /// stood above on this copy: the server moved its head back. Keep the
     /// copy; neither forget the group nor ask back in.
     RolledBack = 2,
-    /// The group is held for its steward: every rejoin path waits.
-    Held = 3,
-    /// The driver just held the group for its steward over a missing commit:
-    /// fetch it (FetchCommitAt) and read the head again at the hold's cap.
-    HoldEntered = 4,
+    // 3 and 4 were steps this core no longer takes; the numbers stay as
+    // they were.
     /// The copy is not on the head's branch: forget the group and ask back in.
     RejoinForked = 5,
     /// The copy is behind and nothing will carry it up: forget the group and
@@ -130,16 +125,21 @@ pub enum RecoveryStep {
     /// which merges the commit if it is the one taken and clears it if not;
     /// then read the head again. No backoff is spent.
     SettleFirst = 12,
+    /// The copy is behind and nothing will carry it up, in a GOVERNED group,
+    /// and it is settled: keep it, answer others from it, and ask
+    /// ([`crate::Client::resync_asks_due`]). It moves on when the missing
+    /// commit or an admin's rewind arrives, or when enough people's settled
+    /// answers at the head agree ([`crate::Client::resync_join`]). A
+    /// settled copy is never traded for one person's word.
+    Hold = 13,
 }
 
 impl RecoveryStep {
     /// Every step, in discriminant order.
-    pub const ALL: [RecoveryStep; 13] = [
+    pub const ALL: [RecoveryStep; 12] = [
         Self::InStep,
         Self::Behind,
         Self::RolledBack,
-        Self::Held,
-        Self::HoldEntered,
         Self::RejoinForked,
         Self::RejoinStuck,
         Self::RejoinLost,
@@ -148,6 +148,7 @@ impl RecoveryStep {
         Self::ReadAgain,
         Self::ReadHead,
         Self::SettleFirst,
+        Self::Hold,
     ];
 
     /// The stable number.
@@ -161,8 +162,6 @@ impl RecoveryStep {
             Self::InStep => "in_step",
             Self::Behind => "behind",
             Self::RolledBack => "rolled_back",
-            Self::Held => "held",
-            Self::HoldEntered => "hold_entered",
             Self::RejoinForked => "rejoin_forked",
             Self::RejoinStuck => "rejoin_stuck",
             Self::RejoinLost => "rejoin_lost",
@@ -171,6 +170,18 @@ impl RecoveryStep {
             Self::ReadAgain => "read_again",
             Self::ReadHead => "read_head",
             Self::SettleFirst => "settle_first",
+            Self::Hold => "hold",
+        }
+    }
+
+    /// The step a SETTLED copy stuck behind the head takes: held in a
+    /// governed group ([`Self::Hold`]), else forgotten and asked back in
+    /// ([`Self::RejoinStuck`]). An unconfirmed copy is always forgotten.
+    pub fn stuck(governed: bool) -> Self {
+        if governed {
+            Self::Hold
+        } else {
+            Self::RejoinStuck
         }
     }
 
@@ -496,9 +507,8 @@ impl RecoveryBook {
 impl crate::Client {
     /// BEGIN A HEAD READ of `group_id`, before the head is fetched. Answers
     /// [`RecoveryStep::ReadHead`] (fetch the head, then
-    /// [`Self::recovery_judge`] it), [`RecoveryStep::Held`] (the group is
-    /// held for its steward: every recovery waits, read nothing), or
-    /// [`RecoveryStep::NoCopy`] (no active copy: nothing to judge).
+    /// [`Self::recovery_judge`] it), or [`RecoveryStep::NoCopy`] (no active
+    /// copy: nothing to judge).
     ///
     /// Snapshots, in this order, when the last complete drain began, the
     /// copy's epoch and its verifier, so the judge holds the head against
@@ -508,12 +518,6 @@ impl crate::Client {
         if !self.is_active(group_id).unwrap_or(false) {
             self.recovery.probes.remove(group_id);
             return Ok(RecoveryStep::NoCopy);
-        }
-        // A core that cannot say is "not held": the hold is a pause the
-        // steward's repair ends, and a gate that failed closed would wedge
-        // every group that never named a steward.
-        if matches!(self.group_hold(group_id), Ok(Some(_))) {
-            return Ok(RecoveryStep::Held);
         }
         let drain_mark = self.recovery.drain_mark;
         let epoch = self.epoch(group_id)?;
@@ -611,9 +615,6 @@ impl crate::Client {
             if verdict != HeadVerdict::Behind {
                 return Ok(RecoveryStep::InStep);
             }
-            if self.hold_for_missing_commit(group_id) {
-                return Ok(RecoveryStep::HoldEntered);
-            }
             if self.has_saved_commit(group_id).unwrap_or(false) {
                 return Ok(RecoveryStep::SettleFirst);
             }
@@ -650,10 +651,10 @@ impl crate::Client {
                 if !stuck && kind != HeadReadKind::SealedAhead {
                     return Ok(RecoveryStep::Behind);
                 }
-                // The commit that would carry the copy up is missing: a
-                // group with a steward holds and fetches it instead.
-                if self.hold_for_missing_commit(group_id) {
-                    return Ok(RecoveryStep::HoldEntered);
+                // A settled copy of a governed group is HELD, not
+                // forgotten: no backoff, no saved-commit settling.
+                if self.hold_stuck_copy(group_id)? {
+                    return Ok(RecoveryStep::Hold);
                 }
                 RecoveryStep::RejoinStuck
             }
@@ -707,14 +708,6 @@ impl crate::Client {
         self.recovery
             .drain_complete(started_at_ms, evidence, now_ms)
     }
-
-    /// Hold the group for its steward over a missing commit; false, and
-    /// nothing done, for a group the core does not hold (every group, until
-    /// a build writes stewards).
-    fn hold_for_missing_commit(&mut self, group_id: &[u8]) -> bool {
-        self.enter_hold(group_id, crate::steward::HoldReason::UnopenableCommit)
-            .unwrap_or(false)
-    }
 }
 
 #[cfg(test)]
@@ -724,9 +717,9 @@ mod tests {
 
     #[test]
     fn steps_keep_their_numbers_and_names() {
-        for (index, step) in RecoveryStep::ALL.iter().enumerate() {
-            assert_eq!(step.code() as usize, index, "{}", step.name());
-        }
+        // In order, each once; 3 and 4 are retired numbers.
+        let codes: Vec<u32> = RecoveryStep::ALL.iter().map(|s| s.code()).collect();
+        assert_eq!(codes, vec![0, 1, 2, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
         let names: std::collections::BTreeSet<_> =
             RecoveryStep::ALL.iter().map(|s| s.name()).collect();
         assert_eq!(names.len(), RecoveryStep::ALL.len());

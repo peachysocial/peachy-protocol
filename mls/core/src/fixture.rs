@@ -38,11 +38,17 @@
 //! against [`crate::call`], or `"welcome_frame"`, which replays
 //! `mls/fixtures/welcome-frame.json` against [`crate::welcome_frame`], or
 //! `"carried_commit"`, which replays `mls/fixtures/carried-commit.json`
-//! against [`crate::carried_commit`], or `"steward"`, which replays
-//! `mls/fixtures/steward.json` against [`crate::steward`], or
+//! against [`crate::carried_commit`], or
 //! `"device_seal"`, which replays `mls/fixtures/device-seal.json` against
 //! [`crate::device_seal`], or `"client_refusals"`, which replays
-//! `mls/fixtures/client-refusals.json` against [`crate::client_refusals`]. A
+//! `mls/fixtures/client-refusals.json` against [`crate::client_refusals`], or
+//! `"remote_flags"`, which replays `mls/fixtures/remote-flags.json` against
+//! [`crate::remote_flags`], or `"capabilities"`, which replays
+//! `mls/fixtures/capabilities.json` against [`crate::capabilities`], or
+//! `"stamp"`, which replays `mls/fixtures/stamps.json` against
+//! [`crate::stamps`], or `"keytrans"`, which replays
+//! `mls/fixtures/keytrans.json` against `peachy-keytrans`' client side
+//! (the case carries the file's `verifier` too). A
 //! **kind** and not a
 //! second C function, deliberately: `peachy_mls_fixture_evaluate_case` is
 //! already declared in the committed header, already wrapped by Swift, Kotlin
@@ -94,11 +100,20 @@ mod welcome_frame_cases;
 /// `mls/fixtures/carried-commit.json`, the `"carried_commit"` kind.
 mod carried_commit_cases;
 
-/// `mls/fixtures/steward.json`, the `"steward"` kind.
-mod steward_cases;
-
 /// `mls/fixtures/device-seal.json`, the `"device_seal"` kind.
 mod device_seal_cases;
+
+/// `mls/fixtures/remote-flags.json`, the `"remote_flags"` kind.
+mod remote_flags_cases;
+
+/// `mls/fixtures/capabilities.json`, the `"capabilities"` kind.
+mod capability_cases;
+
+/// `mls/fixtures/stamps.json`, the `"stamp"` kind.
+mod stamp_cases;
+
+/// `mls/fixtures/keytrans.json`, the `"keytrans"` kind.
+mod keytrans_cases;
 
 /// The fixture format this build understands.
 ///
@@ -277,15 +292,19 @@ pub fn evaluate_case_json(case_json: &str) -> Result<String> {
         Some("call") => call_cases::evaluate_call_case(case_json),
         Some("welcome_frame") => welcome_frame_cases::evaluate_welcome_frame_case(case_json),
         Some("carried_commit") => carried_commit_cases::evaluate_carried_commit_case(case_json),
-        Some("steward") => steward_cases::evaluate_steward_case(case_json),
         Some("device_seal") => device_seal_cases::evaluate_device_seal_case(case_json),
         Some("typing") => evaluate_typing_case(case_json),
         Some("resend_commitment") => evaluate_resend_commitment_case(case_json),
         Some("client_refusals") => evaluate_client_refusals_case(case_json),
+        Some("remote_flags") => remote_flags_cases::evaluate_remote_flags_case(case_json),
+        Some("capabilities") => capability_cases::evaluate_capabilities_case(case_json),
+        Some("stamp") => stamp_cases::evaluate_stamp_case(case_json),
+        Some("keytrans") => keytrans_cases::evaluate_keytrans_case(case_json),
         Some(other) => Err(Error::invalid(format!(
             "unknown case kind {other:?}; known: rules, credential, device_link, account_store, \
-             roster, join_request, call, welcome_frame, carried_commit, steward, device_seal, \
-             typing, resend_commitment, client_refusals"
+             roster, join_request, call, welcome_frame, carried_commit, device_seal, \
+             typing, resend_commitment, client_refusals, remote_flags, capabilities, stamp, \
+             keytrans"
         ))),
     }
 }
@@ -504,6 +523,8 @@ struct MintJson {
     /// signed along with them. The door for the one forgery this crate's
     /// own types cannot express: a payload carrying a field the format does
     /// not have, signed by a trusted key. Every client must read it as `malformed`, never as a person.
+    /// Beside `botKind`, the keys are written after `kind` and before `iat`,
+    /// in key order: where a draft `pdc3` wrote its owner keys.
     extra: Option<serde_json::Map<String, serde_json::Value>>,
     actor_id: String,
     /// Replace `actorId` with this many `a`s. The one input a fixture cannot
@@ -544,6 +565,10 @@ struct MintJson {
     /// token's LENGTH, which every client refuses as `malformed`
     /// (docs/identity.md §Format).
     spelling: Option<String>,
+    /// A `pdc3`'s `kind`, written after `account_sig`; present, the payload
+    /// carries the bot key (docs/bots.md §The bot credential),
+    /// under whatever `prefix` the case names.
+    bot_kind: Option<String>,
 }
 
 /// One entry of a credential case's `trust` list.
@@ -653,6 +678,9 @@ pub struct CredentialVerdict {
     /// from a leaf whose credential is past `exp` on the reader's wall.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lapsed: Option<bool>,
+    /// A bot's credential (`pdc3`): `"bot"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot_kind: Option<&'static str>,
 }
 
 impl From<PeachyIdentity> for CredentialVerdict {
@@ -667,6 +695,7 @@ impl From<PeachyIdentity> for CredentialVerdict {
             expires_at: Some(identity.expires_at),
             account_key: identity.account_key.map(|key| to_hex(&key)),
             lapsed: None,
+            bot_kind: identity.bot.map(|_| crate::credential::BOT_KIND),
         }
     }
 }
@@ -686,6 +715,7 @@ impl CredentialVerdict {
             expires_at: None,
             account_key: None,
             lapsed: None,
+            bot_kind: None,
         }
     }
 }
@@ -702,6 +732,7 @@ impl From<CredentialRejection> for CredentialVerdict {
             expires_at: None,
             account_key: None,
             lapsed: None,
+            bot_kind: None,
         }
     }
 }
@@ -951,11 +982,40 @@ fn mint_token(mint: &MintJson) -> Result<(Vec<u8>, [u8; 32])> {
         exp: mint.expires_at,
     };
 
-    // With `extra`, the payload as a JSON object with those fields added,
-    // signed as bytes. Without, exactly what the issuer would mint.
-    let mut bytes = match &mint.extra {
-        None => serde_json::to_vec(&payload),
-        Some(extra) => {
+    // With the bot key, a `pdc3` payload, `kind` after `account_sig`; any
+    // `extra` keys follow it, before `iat`, in key order.
+    let mut bytes = match (&mint.extra, &mint.bot_kind) {
+        (extra, Some(kind)) => {
+            let encoded = serde_json::to_vec(&crate::credential::BotCredentialPayload {
+                kind: kind.clone(),
+                ..crate::credential::BotCredentialPayload::of(&payload)
+            })
+            .map_err(|err| Error::invalid(format!("could not encode a payload: {err}")))?;
+            match extra {
+                None => Ok(encoded),
+                Some(extra) => {
+                    let text = String::from_utf8(encoded)
+                        .map_err(|_| Error::invalid("a payload always encodes as UTF-8"))?;
+                    let at = text
+                        .find(",\"iat\":")
+                        .ok_or_else(|| Error::invalid("a pdc3 payload always writes `iat`"))?;
+                    let mut keys = String::new();
+                    for (key, value) in extra {
+                        keys.push(',');
+                        keys.push_str(&serde_json::to_string(key).map_err(|err| {
+                            Error::invalid(format!("could not encode a key: {err}"))
+                        })?);
+                        keys.push(':');
+                        keys.push_str(&serde_json::to_string(value).map_err(|err| {
+                            Error::invalid(format!("could not encode a value: {err}"))
+                        })?);
+                    }
+                    Ok(format!("{}{keys}{}", &text[..at], &text[at..]).into_bytes())
+                }
+            }
+        }
+        (None, None) => serde_json::to_vec(&payload),
+        (Some(extra), None) => {
             let mut object = match serde_json::to_value(&payload)
                 .map_err(|err| Error::invalid(format!("could not encode a payload: {err}")))?
             {
@@ -2530,10 +2590,17 @@ struct RosterCaseJson {
     epoch_secrets_hex: Vec<String>,
     /// `open`: the envelope.
     envelope_hex: Option<String>,
-    /// `judge`: the group's meta before the commit, as JSON text.
+    /// `judge`: the group's meta before the commit, as JSON text;
+    /// `judgeRejoin`: the state the device last judged valid (its kept
+    /// state).
     prior_meta: Option<String>,
-    /// `judge`: the committer's actor id.
-    sender: Option<String>,
+    /// `judge`: the proposer's leaf: its actor id, or a [`SeatJson`] (a bot
+    /// leaf among them); the committer too, unless `committer` names
+    /// another.
+    sender: Option<SeatJson>,
+    /// `judge`: the committer's leaf, when a member's proposal is committed
+    /// by somebody else. Absent: `sender` commits.
+    committer: Option<SeatJson>,
     /// `judge`: each leaf added: its actor, or a [`SeatJson`].
     #[serde(default)]
     added: Vec<SeatJson>,
@@ -2550,6 +2617,76 @@ struct RosterCaseJson {
     /// `judge`: the reading device's own actor and account key, when the
     /// case judges as one.
     reader: Option<SeatJson>,
+    /// `judge`: the bot leaves of the tree before the commit, those it
+    /// removes included.
+    #[serde(default)]
+    seated_bots: Vec<SeatJson>,
+    /// `judge`: the person leaves of the tree before the commit, those it
+    /// removes included: each its actor, or `null` for a leaf whose
+    /// credential names nobody. Absent: none.
+    #[serde(default)]
+    seated_people: Vec<Option<SeatJson>>,
+    /// `judge`: the stamp keys the person leaves the commit leaves in place
+    /// carry: each `{a, k}`, and `at`, the leaf credential's
+    /// issue time (absent: 0). Absent: none.
+    #[serde(default)]
+    leaf_stamp_keys: Vec<LeafStampKeyJson>,
+    /// `judgeResync`: a restored device's restore proof, hex
+    /// ([`crate::stamps::restore_proven`], over `groupId` and the
+    /// sender's `deviceKey`, against `leafStampKeys`). Absent: none.
+    restore_proof: Option<String>,
+    /// `welcome`: the group's state the Welcome carries, as JSON text.
+    meta: Option<String>,
+    /// `welcome`: every leaf of the tree the Welcome carries, its committer
+    /// and the joiner included: a [`SeatJson`] (a bot leaf among them), or
+    /// `null` for a person's leaf whose credential names nobody.
+    #[serde(default)]
+    tree: Vec<Option<SeatJson>>,
+    /// `judge`: the group's required extension types after the commit, as
+    /// lowercase hex; `welcome`: the group's. Absent: none.
+    #[serde(default)]
+    required_capabilities: Vec<String>,
+    /// `capabilities`: the required extension types before a change.
+    #[serde(default)]
+    prior: Vec<String>,
+    /// `capabilities`: the required extension types it proposes.
+    #[serde(default)]
+    next: Vec<String>,
+}
+
+/// One leaf's stamp key in a roster case (`leafStampKeys`).
+#[derive(Debug, Clone, Deserialize)]
+struct LeafStampKeyJson {
+    a: String,
+    k: String,
+    #[serde(default)]
+    at: i64,
+}
+
+/// A policy decision as a roster case's verdict.
+fn verdict_of(decision: PolicyDecision) -> RosterVerdict {
+    match decision {
+        PolicyDecision::Allow => RosterVerdict {
+            decision: Some("allow".into()),
+            ..RosterVerdict::default()
+        },
+        PolicyDecision::Deny(reason) => RosterVerdict {
+            decision: Some("deny".into()),
+            reason: Some(reason.name().into()),
+            reason_code: Some(reason.code()),
+            ..RosterVerdict::default()
+        },
+    }
+}
+
+/// An extension type written as lowercase hex (`f1ab`).
+fn extension_type_hex(hex: &str) -> Result<u16> {
+    if hex.len() != 4 || !hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return Err(Error::invalid(format!(
+            "an extension type is four lowercase hex digits, not {hex:?}"
+        )));
+    }
+    u16::from_str_radix(hex, 16).map_err(|_| Error::invalid("an extension type is hex"))
 }
 
 /// A leaf in a `judge` case: a bare actor id, or `{"actor", "device",
@@ -2567,6 +2704,9 @@ enum SeatJson {
         account_key: Option<String>,
         #[serde(rename = "deviceKey", default)]
         device_key: Option<String>,
+        /// `"bot"` for a bot's leaf (a `pdc3`); absent for a person's.
+        #[serde(default)]
+        kind: Option<String>,
     },
 }
 
@@ -2579,7 +2719,18 @@ impl SeatJson {
                 device,
                 account_key,
                 device_key,
+                kind,
+                ..
             } => crate::policy::Seat {
+                bot: match kind.as_deref() {
+                    None => false,
+                    Some("bot") => true,
+                    Some(other) => {
+                        return Err(Error::invalid(format!(
+                            "a leaf's kind is \"bot\" or absent, not {other:?}"
+                        )))
+                    }
+                },
                 actor: actor.clone(),
                 device: device.clone(),
                 account_key: match account_key {
@@ -2644,7 +2795,8 @@ pub struct RosterVerdict {
 /// | `handle` | `groupId` | `{"handleHex":"…"}` |
 /// | `seal` | `groupId` (version 2) or `epochSecretHex` (version 3), `envelopeKind`, `innerHex`, `nonceHex` | `{"envelopeHex":"…"}` |
 /// | `open` | `groupIds` and/or `epochSecretsHex`, `envelopeHex` | `{"opened":true,"groupId"|"epochSecretHex":…,"envelopeKind":N,"innerHex":…}` or `{"opened":false}` |
-/// | `judge` | `priorMeta`, `sender`, `added`, `removed`, `newMeta`, and optionally `kept`, `reader`, `received` | `{"decision":"allow"}` or `{"decision":"deny","reason":…,"reasonCode":N}` |
+/// | `judge` | `priorMeta`, `sender`, `added`, `removed`, `newMeta`, and optionally `committer`, `kept`, `reader`, `received`, `seatedBots`, `seatedPeople`, `requiredCapabilities` | `{"decision":"allow"}` or `{"decision":"deny","reason":…,"reasonCode":N}` |
+/// | `welcome` | `meta`, `sender`, `tree`, `requiredCapabilities` | as `judge` |
 fn evaluate_roster_case(case_json: &str) -> Result<String> {
     let case: RosterCaseJson = serde_json::from_str(case_json)
         .map_err(|err| Error::invalid(format!("could not read the roster case: {err}")))?;
@@ -2722,8 +2874,57 @@ fn evaluate_roster_case(case_json: &str) -> Result<String> {
                 },
             }
         }
+        "capabilities" => {
+            let prior = case
+                .prior
+                .iter()
+                .map(|hex| extension_type_hex(hex))
+                .collect::<Result<Vec<_>>>()?;
+            let next = case
+                .next
+                .iter()
+                .map(|hex| extension_type_hex(hex))
+                .collect::<Result<Vec<_>>>()?;
+            if crate::group_meta::required_capabilities_change_allowed(&prior, &next) {
+                RosterVerdict {
+                    decision: Some("allow".into()),
+                    ..RosterVerdict::default()
+                }
+            } else {
+                let reason = crate::rules::DenyReason::GroupContextExtensionsUnsupported;
+                RosterVerdict {
+                    decision: Some("deny".into()),
+                    reason: Some(reason.name().into()),
+                    reason_code: Some(reason.code()),
+                    ..RosterVerdict::default()
+                }
+            }
+        }
         "judge" => {
-            let sender = need(&case.sender, "sender")?;
+            let sender = case
+                .sender
+                .as_ref()
+                .ok_or_else(|| Error::invalid("a `judge` case needs a `sender`"))?
+                .seat()?;
+            let committer = match &case.committer {
+                Some(committer) => committer.seat()?,
+                None => sender.clone(),
+            };
+            let sender_is_bot = sender.bot;
+            let sender = sender.actor;
+            let seated_bots = case
+                .seated_bots
+                .iter()
+                .map(SeatJson::seat)
+                .collect::<Result<Vec<_>>>()?;
+            if seated_bots.iter().any(|seat| !seat.bot) {
+                return Err(Error::invalid("`seatedBots` lists bot leaves only"));
+            }
+            let required = case
+                .required_capabilities
+                .iter()
+                .map(|hex| extension_type_hex(hex))
+                .collect::<Result<Vec<_>>>()?;
             let added = case
                 .added
                 .iter()
@@ -2740,6 +2941,7 @@ fn evaluate_roster_case(case_json: &str) -> Result<String> {
                             device: seat.device,
                             account_key: seat.account_key,
                             device_key: seat.device_key,
+                            bot: seat.bot,
                         }
                     }
                 });
@@ -2758,18 +2960,72 @@ fn evaluate_roster_case(case_json: &str) -> Result<String> {
                 }) => Some((actor.as_str(), key)),
                 _ => None,
             };
+            let mut seated_people = Vec::with_capacity(case.seated_people.len());
+            for leaf in &case.seated_people {
+                seated_people.push(match leaf {
+                    None => String::new(),
+                    Some(leaf) => {
+                        let seat = leaf.seat()?;
+                        if seat.bot {
+                            return Err(Error::invalid("`seatedPeople` lists person leaves only"));
+                        }
+                        seat.actor
+                    }
+                });
+            }
             let facts = crate::policy::CommitFacts {
                 prior_meta: case.prior_meta.as_deref().map(str::as_bytes),
                 sender: &sender,
                 added: added.clone(),
                 removed,
                 new_meta: case.new_meta.as_deref().map(str::as_bytes),
+                sender_is_bot,
+                seated_bots: seated_bots.into_iter().map(|seat| seat.actor).collect(),
+                seated_people,
+                bot_aware_required: required.contains(&crate::group_meta::PEACHY_BOT_AWARE),
             };
             // The account-key rule first, as the core runs it on a commit:
             // after the group's policy, but in every group, so a case that
             // trips both reads the policy's reason. A group with no policy
             // still meets the account-key rule.
-            let policy = crate::policy::judge_commit(&facts);
+            // The committer rule first, as the core runs it on a
+            // commit before each proposer's share, unless the commit is
+            // own-scope: the committer's own proposals alone,
+            // touching only its own account's leaves.
+            let own_scope = crate::policy::is_own_scope(
+                &committer,
+                &facts.removed,
+                &facts.added,
+                facts.new_meta.is_some() || committer.actor != sender,
+            );
+            let committer_rule = if own_scope {
+                PolicyDecision::Allow
+            } else {
+                crate::policy::judge_committer(facts.prior_meta, &committer.actor, committer.bot)
+            };
+            let policy = match committer_rule {
+                PolicyDecision::Allow => crate::policy::judge_commit(&facts),
+                deny => deny,
+            };
+            // The stamp keys, on a commit that sets the state.
+            let policy = match (policy, facts.new_meta) {
+                (PolicyDecision::Allow, Some(next)) => {
+                    let mut leaves = Vec::with_capacity(case.leaf_stamp_keys.len());
+                    for leaf in &case.leaf_stamp_keys {
+                        let entry = crate::stamps::StampEntry::from_json(
+                            &serde_json::json!({"a": leaf.a, "k": leaf.k}),
+                        )
+                        .ok_or_else(|| Error::invalid("a `leafStampKeys` entry does not read"))?;
+                        leaves.push(crate::stamps::LeafKey {
+                            actor: entry.actor,
+                            issued_at: leaf.at,
+                            key: entry.key,
+                        });
+                    }
+                    crate::stamps::judge_leaf_keys(facts.prior_meta, next, &leaves)
+                }
+                (policy, _) => policy,
+            };
             let decision = match policy {
                 PolicyDecision::Allow => {
                     crate::policy::judge_account_keys(reader_key, &kept, &added)
@@ -2789,9 +3045,151 @@ fn evaluate_roster_case(case_json: &str) -> Result<String> {
                 },
             }
         }
+        "judgeResync" => {
+            let joiner = case
+                .sender
+                .as_ref()
+                .ok_or_else(|| Error::invalid("a `judgeResync` case needs a `sender`"))?
+                .seat()?;
+            let tree = case
+                .kept
+                .iter()
+                .map(SeatJson::seat)
+                .collect::<Result<Vec<_>>>()?;
+            let mut removed = Vec::with_capacity(case.removed.len());
+            for leaf in &case.removed {
+                removed.push(match leaf {
+                    None => crate::policy::RemovedLeaf::of_actor(None),
+                    Some(leaf) => {
+                        let seat = leaf.seat()?;
+                        crate::policy::RemovedLeaf {
+                            actor: Some(seat.actor),
+                            device: seat.device,
+                            account_key: seat.account_key,
+                            device_key: seat.device_key,
+                            bot: seat.bot,
+                        }
+                    }
+                });
+            }
+            let restored = match &case.restore_proof {
+                None => false,
+                Some(hex) => {
+                    let proof = hex_bytes(hex, "`restoreProof`")?;
+                    let group = case
+                        .group_id
+                        .as_deref()
+                        .ok_or_else(|| Error::invalid("a `restoreProof` case needs a `groupId`"))?;
+                    let device_key = joiner.device_key.ok_or_else(|| {
+                        Error::invalid("a `restoreProof` case's sender needs a `deviceKey`")
+                    })?;
+                    let mut leaves = Vec::with_capacity(case.leaf_stamp_keys.len());
+                    for leaf in &case.leaf_stamp_keys {
+                        let entry = crate::stamps::StampEntry::from_json(
+                            &serde_json::json!({"a": leaf.a, "k": leaf.k}),
+                        )
+                        .ok_or_else(|| Error::invalid("a `leafStampKeys` entry does not read"))?;
+                        leaves.push(crate::stamps::LeafKey {
+                            actor: entry.actor,
+                            issued_at: leaf.at,
+                            key: entry.key,
+                        });
+                    }
+                    crate::stamps::restore_proven(
+                        group.as_bytes(),
+                        &joiner.actor,
+                        &device_key,
+                        &proof,
+                        &leaves,
+                    )
+                    .is_some()
+                }
+            };
+            match crate::policy::judge_resync_restored(
+                case.prior_meta.as_deref().map(str::as_bytes),
+                &joiner,
+                &tree,
+                &removed,
+                restored,
+            ) {
+                PolicyDecision::Allow => RosterVerdict {
+                    decision: Some("allow".into()),
+                    ..RosterVerdict::default()
+                },
+                PolicyDecision::Deny(reason) => RosterVerdict {
+                    decision: Some("deny".into()),
+                    reason: Some(reason.name().into()),
+                    reason_code: Some(reason.code()),
+                    ..RosterVerdict::default()
+                },
+            }
+        }
+        "judgeRejoin" => {
+            let signer = case
+                .sender
+                .as_ref()
+                .ok_or_else(|| Error::invalid("a `judgeRejoin` case needs a `sender`"))?
+                .seat()?;
+            let kept = case
+                .prior_meta
+                .as_deref()
+                .ok_or_else(|| Error::invalid("a `judgeRejoin` case needs a `priorMeta`"))?;
+            let facts = crate::policy::RejoinFacts {
+                kept: kept.as_bytes(),
+                signer: &signer.actor,
+                signer_is_bot: signer.bot,
+            };
+            verdict_of(crate::policy::judge_rejoin_welcome(&facts))
+        }
+        "welcome" => {
+            let sender = case
+                .sender
+                .as_ref()
+                .ok_or_else(|| Error::invalid("a `welcome` case needs a `sender`"))?
+                .seat()?;
+            let required = case
+                .required_capabilities
+                .iter()
+                .map(|hex| extension_type_hex(hex))
+                .collect::<Result<Vec<_>>>()?;
+            let mut bots = Vec::new();
+            let mut people = Vec::new();
+            for leaf in &case.tree {
+                match leaf {
+                    None => people.push(String::new()),
+                    Some(leaf) => {
+                        let seat = leaf.seat()?;
+                        if seat.bot {
+                            bots.push(seat.actor);
+                        } else {
+                            people.push(seat.actor);
+                        }
+                    }
+                }
+            }
+            let facts = crate::policy::WelcomeFacts {
+                meta: case.meta.as_deref().map(str::as_bytes),
+                sender_is_bot: sender.bot,
+                bots,
+                people,
+                bot_aware_required: required.contains(&crate::group_meta::PEACHY_BOT_AWARE),
+            };
+            match crate::policy::judge_welcome(&facts) {
+                PolicyDecision::Allow => RosterVerdict {
+                    decision: Some("allow".into()),
+                    ..RosterVerdict::default()
+                },
+                PolicyDecision::Deny(reason) => RosterVerdict {
+                    decision: Some("deny".into()),
+                    reason: Some(reason.name().into()),
+                    reason_code: Some(reason.code()),
+                    ..RosterVerdict::default()
+                },
+            }
+        }
         other => {
             return Err(Error::invalid(format!(
-                "unknown call {other:?}; known: handle, seal, open, judge"
+                "unknown call {other:?}; known: handle, seal, open, judge, capabilities, welcome"
             )))
         }
     };

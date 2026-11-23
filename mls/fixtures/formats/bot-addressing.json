@@ -1,0 +1,1985 @@
+{
+  "_about": [
+    "Golden cases for who a person's device addresses in a chat that holds a bot leaf, what it strips from what it sends there, and what it takes from a bot leaf.",
+    "Normative: docs/bots.md §Addressing bot leaves.",
+    "Every send at one epoch names the same recipients, with three exceptions: typing, `*_elsewhere`, and bot leaves. `address` asks whether a frame goes to the chat's bot leaves. `frame` is one of `frames`. A bot leaf gets transcript frames, reactions, edits, deletes, commits, Welcomes, a history share that names it (`history-naming-bot`: its `for` or `with` names this bot, history.json), and the answers to its own resend asks; ring notes and call records only with the `call` grant, and never in a person-to-bot chat (it has no Call). It never gets typing, lane marks, hellos, a history share that names only people (`history-to-person`), or the answer to anyone else's resend ask; receipts only in a person-to-bot chat, and there only while the person's read receipts are on.",
+    "Nothing goes to a bot leaf while Advanced Chat Privacy (`acp`) is on, whatever the tree says. While the bot is paused (by its owner, or because its owner changed: a `bots[].o` that is not GetBot's owner), only commits and Welcomes go to it, so its tree never forks. Throttling is the server's alone: it leaves a throttled bot's device out of application envelopes and names it in SendSealedResponse.throttled_device_ids, and a sender never leaves a bot out because of it. In a person-to-bot chat, a person's message whose send names the bot's device there is a failed send, retried as one, under a retry key of its own (the first envelope reached the person's other devices, and the server answers a repeated key with it); anywhere else it is ignored.",
+    "`strip`: in a chat that holds a bot leaf, and in a person-to-bot chat, a person's device removes `ak` and `pk` from every frame it sends, so no person's key reaches a bot. Elsewhere it sends them as before. `resendAsk`: a person's device refuses a bot leaf's resend ask for a frame it did not address to that bot.",
+    "`receive`: what a person's device does with a frame from a bot leaf (`take` or `drop`), given the chat's grants for that bot (`grants`) and whether the chat is the bot's own person-to-bot chat (`botDm`). A transcript frame is the bot posting: in a group it needs `post`, as any frame of its own does, except its reply to a message that mentioned it (`replyToMention`, missing is false: its `r` names a message that mentions the bot, by entity or typed @handle, or the root of a thread holding one), which is always taken, so `post` off blocks only what the bot posts unprompted; in its own person-to-bot chat it is always taken. A typing frame from a seated bot is taken whatever `grants` and `botDm` say, and drawn as a person's typing. Edits and deletes of the bot's own frames are taken; of anyone else's, dropped. A bot never sends history, seat answers, invitation answers for others, directory relists, resend bundles or group events.",
+    "`dmFile`: where a person's device files a bot's own transcript frame in their person-to-bot chat, the first rule that holds: `drop` when the person blocked the bot (`blocked`, missing is false: a blocked bot can't message you); `chat` once the person has ever written there or accepted this bot's request (`lastPersonAt`, unix milliseconds, when they last did; null when never): no window, so a bot the person has written to is never a request again; `drop` when the person's Messages from bots setting (`requests`, the `account` record's `botRequests`: null when missing, which is anyone; \"verified\"; \"none\"; anything else does not read and is \"none\") is \"none\", or is \"verified\" and the bot's owner is not (`ownerVerified`); otherwise `request`: an ordinary message request, shown and answered as a stranger's is.",
+    "`personToBot`: whether a chat is a person-to-bot chat, whose bot is its other party (`botDm` above). Only when its `bot` reads \"dm\" (`mode`, as bot-meta.json `parse` reads it; \"dm\" only in a direct chat) AND its tree holds exactly one person, on any number of devices, and at most one bot leaf: `people` the actor of every person leaf (null for one whose credential does not verify, which is nobody known), `bots` the actor of every bot leaf. A chat whose state says \"dm\" over two people or two bots is not one, and its bots are addressed as in any chat a bot reads. The core seats a bot in no other shape, and a joiner refuses a Welcome into one (rosters.json, `bot/dm-` and `welcome/` cases).",
+    "`tagWrite`: whether a device may commit a write of `bot` (`key`; \"off\" included), the bot key an old core judges as an admin's change, into a group now (\"write\") or must wait (\"wait\"). A core before 0.3.0 reads a plain member's write of it under `pol.meta: \"adm\"` as an admin's change (even under `pol.acp: \"any\"`) and forks off. So the write goes only when both hold: every leaf advertises 0xF1AB (`allBotAware`: groupMemberSupportsBot true for every roster position), or `pol.meta` is \"any\" or absent (`polMeta` null), or the writer is in `adm` (`writerIsAdmin`); and GetMe.feature_gates lists `bots.read` (`readGate`).",
+    "`leafUpdate`: what a device on a build that reads bots does in a group on an event (`trigger`): \"firstLaunch\" (the first launch of that build), \"join\" (it joined the group), \"memberLeaf\" (another member's leaf changed: an update, a rotation), \"roster\" (a member was added or removed), or \"open\" (the person opened the chat). `selfUpdate`: it sends one ordinary MLS self-update commit, at the time `leafUpdateDue` gives, so its own leaf comes to advertise 0xF1AB: only when its own leaf does not (`ownLeafAware` false) and the trigger is \"firstLaunch\" or \"join\". `recheck`: it re-checks its deferred `tagWrite` writes against the new tree: on \"join\", \"memberLeaf\" and \"roster\". Opening a chat does neither, since acting on open would tell the server who opened which chat. No new wire format: the commit is the core's ordinary self-update.",
+    "`ownerChange`: a seated bot's owner as a device sees it, from its hourly GetBot cache: `owner` is Bot's owner, `pendingOwner` Bot.pending_owner's id (null when none waits) and `effectiveAt` Bot.effective_at in unix seconds (null when unset): while a transfer waits, when it takes effect; after it took effect, when the current owner took over. From `effectiveAt` on, a waiting `pendingOwner` is the owner, with no fetch, so every phone pauses at the same moment. `paused`: the entry's `o` (`entryOwner`) is not that owner. `removeDue`: paused, and `unkeptRemoveSeconds` have passed since `effectiveAt` with no Keep; an admin's device then commits the removal. A pause with no `effectiveAt` is never due. TransferBot takes effect `transferDelaySeconds` after it is made.",
+    "Ids, handles, names and keys in these cases are test values; nothing here is, or could be mistaken for, a real one.",
+    "To replay: run each case through your own implementation of the format and compare the result with the case's expectation, field by field.",
+    "`refusedMark`: the bot a person's device marks when it refuses a commit (docs/bots.md §Stopping a bot). A refused commit is opened by the core and judged under the group's rules; the core names the rule it broke (`reason`, its name in the MLS core's deny table; null for a refusal that is not a rule's, such as a commit that did not open) and, for a commit that opened and verified, who committed it (`committer`: `leaf`, the committer's leaf index, and `bot`, the bot's actor id when that leaf is a bot's, else null; `committer` null when the core names nobody, as for a commit that did not open). A refusal under a rule a bot leaf's commit can break (`add_needs_admin`, `remove_needs_admin`, `meta_needs_admin`, `bot_meta_needs_adder`, `bot_entry_mismatch`, `member_set_not_own`, `bot_seated_when_disallowed`), of a commit sealed at this device's own epoch (`commitEpoch` equal to `localEpoch`, neither null), whose committer is a bot leaf, marks that bot and no other: `expect` is its actor id. A person's refused commit marks nothing, whatever rule it broke: the same rules refuse a person's forged add, removal or state change, and a mark for those would let any member stop a bot, unseen, for the members it addressed the forgery to. Empty for anything else.",
+    "While a mark holds, that device drops every frame the marked bot's leaves seal in that group unread, as `receive` would `drop` it, whatever the grants; addresses them as a paused bot (`address` with `paused` true: commits and Welcomes only, so the tree it shares with the members who took the commit never forks); and answers no seat ask from them. Marks are kept on the device, across restarts and across rejoining the group, and are that device's alone: a device linked later holds none. A mark names the bot's account in the group, not its leaf, so the bot removed and added back, or seated again from a new device, is still marked. `refusedMarkKept`: the marks (`marked`, each a `bot` and `goneAt`, the Unix milliseconds at which this device first read its tree without that bot, null while it is seated) that hold once the device reads its tree again at `now` (`seated`, the actor ids of the tree's bot leaves). A bot seated again has `goneAt` null; one absent keeps its `goneAt`, or takes `now` when it had none; a mark ends only once its bot has been out of every tree this device read for `refusedMarkGoneMs`. Distinct by bot (the first kept) and sorted by bot. A tree the device cannot read ends none.",
+    "`leafUpdateDue`: when that self-update is due, unix seconds, spread so that no gate opening has every reading device in every group commit within one minute. On \"join\", at `seenAt` (when the Welcome was taken). On \"firstLaunch\", spread over `firstLaunchSpreadSeconds` after `sweptAt`, the first sweep of this build on this device, kept across launches: `sweptAt` + (the first four bytes of SHA-256 over UTF-8 `deviceId`, a zero byte and UTF-8 `groupId`, read as a big-endian unsigned integer) mod `firstLaunchSpreadSeconds`. So the members of one group update hours apart, and one device's groups do too. A device sends it 0 to `leafUpdateJitterSeconds` after it is due, at random, and one whose due time passed while it was closed sends it 0 to `leafUpdateLateSeconds` after it next looks.",
+    "`callSignal`: which call signals a person's device takes from a seated bot's leaf in a group call, once `receive` took it (`ring` frame: the chat grants the bot `call`, and it is not the bot's person-to-bot chat). `signal` names the call signal's body as the core opens it. A bot's `joined`, `left`, `mediaKey` and `media` are taken. A bot's `offer` is taken only when it does not ring (`ring` false) and the bot was asked: `askedAgoMs` is how long before the offer arrived (by the server's stamps) this device filed a message in that chat that asks the bot (a mention of it, a command for it included, or a reply to one of its messages) from a person who may post there: in a group whose `pol.post` is \"adm\", an admin, since starting a call is posting and the bot acts for whoever asked; null when it filed none. Every device also applies the posting rule to a person's `offer`, ringing or not. Taken from 0 to `callAskWindowMs` inclusive. Everything else from a bot is dropped: an answer, a hangup, a direct, a raised hand, a reaction, a remote mute, a removal, and anything the core reads as unknown. Normative: docs/bots.md §Calls.",
+    "`callRemove`: whether a participant may remove another from a group call, and whether a device honors a signed `remove` it opens: never in a 1:1 call (`oneToOne`); a bot's participant (`targetBot`) by any person in the call; a person's only by a group admin (`byAdmin`)."
+  ],
+  "firstLaunchSpreadSeconds": 43200,
+  "leafUpdateJitterSeconds": 60,
+  "leafUpdateLateSeconds": 600,
+  "frames": [
+    "transcript",
+    "reaction",
+    "edit",
+    "delete",
+    "commit",
+    "welcome",
+    "resend-answer-own",
+    "resend-answer-other",
+    "typing",
+    "receipt",
+    "lane-mark",
+    "hello",
+    "ring",
+    "call-record",
+    "history-to-person",
+    "history-naming-bot"
+  ],
+  "cases": [
+    {
+      "id": "address/transcript",
+      "why": "A message reaches a bot that reads everything.",
+      "call": "address",
+      "frame": "transcript",
+      "grants": [],
+      "paused": false,
+      "acp": false,
+      "botDm": false,
+      "readReceipts": true,
+      "expect": true
+    },
+    {
+      "id": "address/reaction",
+      "why": "So does a reaction.",
+      "call": "address",
+      "frame": "reaction",
+      "grants": [],
+      "paused": false,
+      "acp": false,
+      "botDm": false,
+      "readReceipts": true,
+      "expect": true
+    },
+    {
+      "id": "address/edit",
+      "why": "And an edit.",
+      "call": "address",
+      "frame": "edit",
+      "grants": [],
+      "paused": false,
+      "acp": false,
+      "botDm": false,
+      "readReceipts": true,
+      "expect": true
+    },
+    {
+      "id": "address/delete",
+      "why": "And a delete.",
+      "call": "address",
+      "frame": "delete",
+      "grants": [],
+      "paused": false,
+      "acp": false,
+      "botDm": false,
+      "readReceipts": true,
+      "expect": true
+    },
+    {
+      "id": "address/commit",
+      "why": "Commits keep its tree.",
+      "call": "address",
+      "frame": "commit",
+      "grants": [],
+      "paused": false,
+      "acp": false,
+      "botDm": false,
+      "readReceipts": true,
+      "expect": true
+    },
+    {
+      "id": "address/welcome",
+      "why": "And the Welcome that seats it.",
+      "call": "address",
+      "frame": "welcome",
+      "grants": [],
+      "paused": false,
+      "acp": false,
+      "botDm": false,
+      "readReceipts": true,
+      "expect": true
+    },
+    {
+      "id": "address/history-naming-bot",
+      "why": "A history share that names it, as any member's add or share of a person names them.",
+      "call": "address",
+      "frame": "history-naming-bot",
+      "grants": [],
+      "paused": false,
+      "acp": false,
+      "botDm": false,
+      "readReceipts": true,
+      "expect": true
+    },
+    {
+      "id": "address/resend-own",
+      "why": "The answer to its own resend ask.",
+      "call": "address",
+      "frame": "resend-answer-own",
+      "grants": [],
+      "paused": false,
+      "acp": false,
+      "botDm": false,
+      "readReceipts": true,
+      "expect": true
+    },
+    {
+      "id": "address/resend-other",
+      "why": "Never the answer to somebody else's ask: it would hand the bot words from before it joined.",
+      "call": "address",
+      "frame": "resend-answer-other",
+      "grants": [],
+      "paused": false,
+      "acp": false,
+      "botDm": false,
+      "readReceipts": true,
+      "expect": false
+    },
+    {
+      "id": "address/typing",
+      "why": "Never typing.",
+      "call": "address",
+      "frame": "typing",
+      "grants": [],
+      "paused": false,
+      "acp": false,
+      "botDm": false,
+      "readReceipts": true,
+      "expect": false
+    },
+    {
+      "id": "address/receipt",
+      "why": "Never receipts in a group.",
+      "call": "address",
+      "frame": "receipt",
+      "grants": [],
+      "paused": false,
+      "acp": false,
+      "botDm": false,
+      "readReceipts": true,
+      "expect": false
+    },
+    {
+      "id": "address/lane-mark",
+      "why": "Never lane marks.",
+      "call": "address",
+      "frame": "lane-mark",
+      "grants": [],
+      "paused": false,
+      "acp": false,
+      "botDm": false,
+      "readReceipts": true,
+      "expect": false
+    },
+    {
+      "id": "address/hello",
+      "why": "Hellos go to people only: a hello carries a person's key.",
+      "call": "address",
+      "frame": "hello",
+      "grants": [],
+      "paused": false,
+      "acp": false,
+      "botDm": false,
+      "readReceipts": true,
+      "expect": false
+    },
+    {
+      "id": "address/history-to-person",
+      "why": "A history share that names only people is not the bot's.",
+      "call": "address",
+      "frame": "history-to-person",
+      "grants": [],
+      "paused": false,
+      "acp": false,
+      "botDm": false,
+      "readReceipts": true,
+      "expect": false
+    },
+    {
+      "id": "address/history-naming-bot-paused",
+      "why": "Not while it is paused.",
+      "call": "address",
+      "frame": "history-naming-bot",
+      "grants": [],
+      "paused": true,
+      "acp": false,
+      "botDm": false,
+      "readReceipts": true,
+      "expect": false
+    },
+    {
+      "id": "address/history-naming-bot-acp",
+      "why": "Nor under Advanced Chat Privacy, where nothing of the past is shared at all.",
+      "call": "address",
+      "frame": "history-naming-bot",
+      "grants": [],
+      "paused": false,
+      "acp": true,
+      "botDm": false,
+      "readReceipts": true,
+      "expect": false
+    },
+    {
+      "id": "address/ring-without-call",
+      "why": "No ring without `call`.",
+      "call": "address",
+      "frame": "ring",
+      "grants": [],
+      "paused": false,
+      "acp": false,
+      "botDm": false,
+      "readReceipts": true,
+      "expect": false
+    },
+    {
+      "id": "address/ring-with-call",
+      "why": "With `call`, it gets the ring like any member.",
+      "call": "address",
+      "frame": "ring",
+      "grants": [
+        "call"
+      ],
+      "paused": false,
+      "acp": false,
+      "botDm": false,
+      "readReceipts": true,
+      "expect": true
+    },
+    {
+      "id": "address/call-record-with-call",
+      "why": "And sent call records.",
+      "call": "address",
+      "frame": "call-record",
+      "grants": [
+        "call"
+      ],
+      "paused": false,
+      "acp": false,
+      "botDm": false,
+      "readReceipts": true,
+      "expect": true
+    },
+    {
+      "id": "address/call-record-without-call",
+      "why": "Not without.",
+      "call": "address",
+      "frame": "call-record",
+      "grants": [
+        "post",
+        "react"
+      ],
+      "paused": false,
+      "acp": false,
+      "botDm": false,
+      "readReceipts": true,
+      "expect": false
+    },
+    {
+      "id": "address/acp",
+      "why": "Advanced Chat Privacy on: nothing, not even a commit.",
+      "call": "address",
+      "frame": "commit",
+      "grants": [],
+      "paused": false,
+      "acp": true,
+      "botDm": false,
+      "readReceipts": true,
+      "expect": false
+    },
+    {
+      "id": "address/acp-transcript",
+      "why": "Nor a message.",
+      "call": "address",
+      "frame": "transcript",
+      "grants": [],
+      "paused": false,
+      "acp": true,
+      "botDm": false,
+      "readReceipts": true,
+      "expect": false
+    },
+    {
+      "id": "address/paused",
+      "why": "Paused: no message.",
+      "call": "address",
+      "frame": "transcript",
+      "grants": [],
+      "paused": true,
+      "acp": false,
+      "botDm": false,
+      "readReceipts": true,
+      "expect": false
+    },
+    {
+      "id": "address/paused-commit",
+      "why": "But commits still, so its tree never forks; a resumed bot reads on from where it is.",
+      "call": "address",
+      "frame": "commit",
+      "grants": [],
+      "paused": true,
+      "acp": false,
+      "botDm": false,
+      "readReceipts": true,
+      "expect": true
+    },
+    {
+      "id": "address/paused-welcome",
+      "why": "And Welcomes.",
+      "call": "address",
+      "frame": "welcome",
+      "grants": [],
+      "paused": true,
+      "acp": false,
+      "botDm": false,
+      "readReceipts": true,
+      "expect": true
+    },
+    {
+      "id": "address/paused-reaction",
+      "why": "No reaction while paused.",
+      "call": "address",
+      "frame": "reaction",
+      "grants": [],
+      "paused": true,
+      "acp": false,
+      "botDm": false,
+      "readReceipts": true,
+      "expect": false
+    },
+    {
+      "id": "address/paused-acp",
+      "why": "Under acp, not even a commit.",
+      "call": "address",
+      "frame": "commit",
+      "grants": [],
+      "paused": true,
+      "acp": true,
+      "botDm": false,
+      "readReceipts": true,
+      "expect": false
+    },
+    {
+      "id": "address/dm-receipt-on",
+      "why": "Receipts follow the person's setting there.",
+      "call": "address",
+      "frame": "receipt",
+      "grants": [],
+      "paused": false,
+      "acp": false,
+      "botDm": true,
+      "readReceipts": true,
+      "expect": true
+    },
+    {
+      "id": "address/dm-receipt-off",
+      "why": "Off is off.",
+      "call": "address",
+      "frame": "receipt",
+      "grants": [],
+      "paused": false,
+      "acp": false,
+      "botDm": true,
+      "readReceipts": false,
+      "expect": false
+    },
+    {
+      "id": "address/dm-typing",
+      "why": "Never typing, even there.",
+      "call": "address",
+      "frame": "typing",
+      "grants": [],
+      "paused": false,
+      "acp": false,
+      "botDm": true,
+      "readReceipts": true,
+      "expect": false
+    },
+    {
+      "id": "address/dm-hello",
+      "why": "Never a hello.",
+      "call": "address",
+      "frame": "hello",
+      "grants": [],
+      "paused": false,
+      "acp": false,
+      "botDm": true,
+      "readReceipts": true,
+      "expect": false
+    },
+    {
+      "id": "address/dm-ring",
+      "why": "A person-to-bot chat has no Call.",
+      "call": "address",
+      "frame": "ring",
+      "grants": [
+        "call"
+      ],
+      "paused": false,
+      "acp": false,
+      "botDm": true,
+      "readReceipts": true,
+      "expect": false
+    },
+    {
+      "id": "strip/chat-with-a-bot",
+      "why": "Keys stripped where a bot sits.",
+      "call": "strip",
+      "frame": {
+        "i": "5f0c6e1a-3b2d-4c8e-9a7f-1e2d3c4b5a69",
+        "t": "hi",
+        "a": [],
+        "ak": "AAECAwQFBgcICQoLDA0ODw==",
+        "pk": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+        "m": [
+          {
+            "u": "b0b0b0b0-0000-4000-8000-000000000001",
+            "h": "tower"
+          }
+        ]
+      },
+      "chatHoldsBot": true,
+      "botDm": false,
+      "expect": {
+        "i": "5f0c6e1a-3b2d-4c8e-9a7f-1e2d3c4b5a69",
+        "t": "hi",
+        "a": [],
+        "m": [
+          {
+            "u": "b0b0b0b0-0000-4000-8000-000000000001",
+            "h": "tower"
+          }
+        ]
+      }
+    },
+    {
+      "id": "strip/bot-dm",
+      "why": "And in a person-to-bot chat.",
+      "call": "strip",
+      "frame": {
+        "i": "5f0c6e1a-3b2d-4c8e-9a7f-1e2d3c4b5a69",
+        "t": "hi",
+        "a": [],
+        "ak": "AAECAwQFBgcICQoLDA0ODw==",
+        "pk": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+        "m": [
+          {
+            "u": "b0b0b0b0-0000-4000-8000-000000000001",
+            "h": "tower"
+          }
+        ]
+      },
+      "chatHoldsBot": false,
+      "botDm": true,
+      "expect": {
+        "i": "5f0c6e1a-3b2d-4c8e-9a7f-1e2d3c4b5a69",
+        "t": "hi",
+        "a": [],
+        "m": [
+          {
+            "u": "b0b0b0b0-0000-4000-8000-000000000001",
+            "h": "tower"
+          }
+        ]
+      }
+    },
+    {
+      "id": "strip/no-bot",
+      "why": "Elsewhere, untouched.",
+      "call": "strip",
+      "frame": {
+        "i": "5f0c6e1a-3b2d-4c8e-9a7f-1e2d3c4b5a69",
+        "t": "hi",
+        "a": [],
+        "ak": "AAECAwQFBgcICQoLDA0ODw==",
+        "pk": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+        "m": [
+          {
+            "u": "b0b0b0b0-0000-4000-8000-000000000001",
+            "h": "tower"
+          }
+        ]
+      },
+      "chatHoldsBot": false,
+      "botDm": false,
+      "expect": {
+        "i": "5f0c6e1a-3b2d-4c8e-9a7f-1e2d3c4b5a69",
+        "t": "hi",
+        "a": [],
+        "ak": "AAECAwQFBgcICQoLDA0ODw==",
+        "pk": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+        "m": [
+          {
+            "u": "b0b0b0b0-0000-4000-8000-000000000001",
+            "h": "tower"
+          }
+        ]
+      }
+    },
+    {
+      "id": "resendAsk/not-addressed",
+      "why": "A bot asking for a frame it was deliberately not sent is refused.",
+      "call": "resendAsk",
+      "addressedToBot": false,
+      "expect": false
+    },
+    {
+      "id": "resendAsk/addressed",
+      "why": "A frame it was sent may be sent again.",
+      "call": "resendAsk",
+      "addressedToBot": true,
+      "expect": true
+    },
+    {
+      "id": "receive/post-without-grant",
+      "why": "A bot posting on its own without `post`.",
+      "call": "receive",
+      "frame": "transcript",
+      "grants": [],
+      "botDm": false,
+      "expect": "drop"
+    },
+    {
+      "id": "receive/post-with-grant",
+      "why": "With `post`.",
+      "call": "receive",
+      "frame": "transcript",
+      "grants": [
+        "post"
+      ],
+      "botDm": false,
+      "expect": "take"
+    },
+    {
+      "id": "receive/reply-to-mention",
+      "why": "Its reply to a message that mentioned it, without `post`: taken.",
+      "call": "receive",
+      "frame": "transcript",
+      "grants": [],
+      "botDm": false,
+      "replyToMention": true,
+      "expect": "take"
+    },
+    {
+      "id": "receive/reaction-to-mention",
+      "why": "A reaction is no reply: it still needs `react`, mentioned or not.",
+      "call": "receive",
+      "frame": "reaction",
+      "grants": [],
+      "botDm": false,
+      "replyToMention": true,
+      "expect": "drop"
+    },
+    {
+      "id": "receive/reaction-without-grant",
+      "why": "A reaction without `react`.",
+      "call": "receive",
+      "frame": "reaction",
+      "grants": [
+        "post"
+      ],
+      "botDm": false,
+      "expect": "drop"
+    },
+    {
+      "id": "receive/reaction-with-grant",
+      "why": "With `react`.",
+      "call": "receive",
+      "frame": "reaction",
+      "grants": [
+        "react"
+      ],
+      "botDm": false,
+      "expect": "take"
+    },
+    {
+      "id": "receive/joined-without-call",
+      "why": "A bot's Joined without `call`: refused, and evicted from the call.",
+      "call": "receive",
+      "frame": "call-joined",
+      "grants": [],
+      "botDm": false,
+      "expect": "drop"
+    },
+    {
+      "id": "receive/joined-with-call",
+      "why": "With `call`.",
+      "call": "receive",
+      "frame": "call-joined",
+      "grants": [
+        "call"
+      ],
+      "botDm": false,
+      "expect": "take"
+    },
+    {
+      "id": "receive/edit-own",
+      "why": "An edit of its own frame.",
+      "call": "receive",
+      "frame": "edit-own",
+      "grants": [],
+      "botDm": false,
+      "expect": "take"
+    },
+    {
+      "id": "receive/edit-other",
+      "why": "Never an edit of someone else's.",
+      "call": "receive",
+      "frame": "edit-other",
+      "grants": [
+        "post",
+        "react",
+        "call"
+      ],
+      "botDm": false,
+      "expect": "drop"
+    },
+    {
+      "id": "receive/delete-other",
+      "why": "Never a delete of someone else's.",
+      "call": "receive",
+      "frame": "delete-other",
+      "grants": [
+        "post"
+      ],
+      "botDm": false,
+      "expect": "drop"
+    },
+    {
+      "id": "receive/history",
+      "why": "A bot never shares history.",
+      "call": "receive",
+      "frame": "history",
+      "grants": [
+        "post"
+      ],
+      "botDm": false,
+      "expect": "drop"
+    },
+    {
+      "id": "receive/seat-answer",
+      "why": "Nor answers seat asks.",
+      "call": "receive",
+      "frame": "seat-answer",
+      "grants": [],
+      "botDm": false,
+      "expect": "drop"
+    },
+    {
+      "id": "receive/resend-bundle",
+      "why": "Nor sends resend bundles.",
+      "call": "receive",
+      "frame": "resend-bundle",
+      "grants": [],
+      "botDm": false,
+      "expect": "drop"
+    },
+    {
+      "id": "receive/dir-relist",
+      "why": "Nor relists a directory.",
+      "call": "receive",
+      "frame": "dir-relist",
+      "grants": [],
+      "botDm": false,
+      "expect": "drop"
+    },
+    {
+      "id": "receive/typing-without-grant",
+      "why": "Its typing without `post`: any seated bot may answer a mention, so its typing is taken as a person's.",
+      "call": "receive",
+      "frame": "typing",
+      "grants": [],
+      "botDm": false,
+      "expect": "take"
+    },
+    {
+      "id": "receive/typing-with-grant",
+      "why": "With `post`, its typing is taken as a person's.",
+      "call": "receive",
+      "frame": "typing",
+      "grants": [
+        "post"
+      ],
+      "botDm": false,
+      "expect": "take"
+    },
+    {
+      "id": "receive/hello",
+      "why": "Its hello carries its own key, and is taken.",
+      "call": "receive",
+      "frame": "hello",
+      "grants": [],
+      "botDm": false,
+      "expect": "take"
+    },
+    {
+      "id": "receive/dm-post",
+      "why": "In its own person-to-bot chat, its message is taken without any grant.",
+      "call": "receive",
+      "frame": "transcript",
+      "grants": [],
+      "botDm": true,
+      "expect": "take"
+    },
+    {
+      "id": "receive/dm-typing",
+      "why": "And so is its typing there.",
+      "call": "receive",
+      "frame": "typing",
+      "grants": [],
+      "botDm": true,
+      "expect": "take"
+    },
+    {
+      "id": "dmFile/written-there",
+      "why": "The person has written in the chat: in Chats.",
+      "call": "dmFile",
+      "lastPersonAt": 1794400000000,
+      "requests": null,
+      "ownerVerified": false,
+      "expect": "chat"
+    },
+    {
+      "id": "dmFile/accepted",
+      "why": "The person accepted its request two months ago and hasn't written since: in Chats.",
+      "call": "dmFile",
+      "lastPersonAt": 1789216000000,
+      "requests": null,
+      "ownerVerified": false,
+      "expect": "chat"
+    },
+    {
+      "id": "dmFile/never-written",
+      "why": "The person never wrote there nor accepted: a message request.",
+      "call": "dmFile",
+      "lastPersonAt": null,
+      "requests": null,
+      "ownerVerified": false,
+      "expect": "request"
+    },
+    {
+      "id": "personToBot/one-person-one-bot",
+      "why": "The person, on two devices, and the bot.",
+      "call": "personToBot",
+      "mode": "dm",
+      "people": [
+        "11111111-1111-4111-8111-111111111111",
+        "11111111-1111-4111-8111-111111111111"
+      ],
+      "bots": [
+        "b0b0b0b0-0000-4000-8000-000000000001"
+      ],
+      "expect": true
+    },
+    {
+      "id": "personToBot/before-its-bot",
+      "why": "Founded and not yet seated, or its bot's leaf gone: still the person's chat with a bot, with nobody else in it.",
+      "call": "personToBot",
+      "mode": "dm",
+      "people": [
+        "11111111-1111-4111-8111-111111111111"
+      ],
+      "bots": [],
+      "expect": true
+    },
+    {
+      "id": "personToBot/group-dm-labeled-dm",
+      "why": "A group DM whose state says \"dm\": two people and a bot. Not one.",
+      "call": "personToBot",
+      "mode": "dm",
+      "people": [
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222"
+      ],
+      "bots": [
+        "b0b0b0b0-0000-4000-8000-000000000001"
+      ],
+      "expect": false
+    },
+    {
+      "id": "personToBot/second-bot",
+      "why": "One person and two bots.",
+      "call": "personToBot",
+      "mode": "dm",
+      "people": [
+        "11111111-1111-4111-8111-111111111111"
+      ],
+      "bots": [
+        "b0b0b0b0-0000-4000-8000-000000000001",
+        "b0b0b0b0-0000-4000-8000-000000000002"
+      ],
+      "expect": false
+    },
+    {
+      "id": "personToBot/gained-a-person",
+      "why": "A person-to-bot chat that later gained a second person.",
+      "call": "personToBot",
+      "mode": "dm",
+      "people": [
+        "11111111-1111-4111-8111-111111111111",
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222"
+      ],
+      "bots": [
+        "b0b0b0b0-0000-4000-8000-000000000001"
+      ],
+      "expect": false
+    },
+    {
+      "id": "personToBot/one-bot-twice",
+      "why": "Two leaves of one bot.",
+      "call": "personToBot",
+      "mode": "dm",
+      "people": [
+        "11111111-1111-4111-8111-111111111111"
+      ],
+      "bots": [
+        "b0b0b0b0-0000-4000-8000-000000000001",
+        "b0b0b0b0-0000-4000-8000-000000000001"
+      ],
+      "expect": false
+    },
+    {
+      "id": "personToBot/unidentified-leaf",
+      "why": "A person's leaf that names nobody known: not known to be one person.",
+      "call": "personToBot",
+      "mode": "dm",
+      "people": [
+        "11111111-1111-4111-8111-111111111111",
+        null
+      ],
+      "bots": [
+        "b0b0b0b0-0000-4000-8000-000000000001"
+      ],
+      "expect": false
+    },
+    {
+      "id": "personToBot/member-mode",
+      "why": "A group that seats a bot is not a person-to-bot chat, however few its people.",
+      "call": "personToBot",
+      "mode": "member",
+      "people": [
+        "11111111-1111-4111-8111-111111111111"
+      ],
+      "bots": [
+        "b0b0b0b0-0000-4000-8000-000000000001"
+      ],
+      "expect": false
+    },
+    {
+      "id": "personToBot/unreadable",
+      "why": "A state that does not read.",
+      "call": "personToBot",
+      "mode": null,
+      "people": [
+        "11111111-1111-4111-8111-111111111111"
+      ],
+      "bots": [
+        "b0b0b0b0-0000-4000-8000-000000000001"
+      ],
+      "expect": false
+    },
+    {
+      "id": "dmFile/no-bots",
+      "why": "Messages from bots set to No one: dropped.",
+      "call": "dmFile",
+      "lastPersonAt": null,
+      "requests": "none",
+      "ownerVerified": false,
+      "expect": "drop"
+    },
+    {
+      "id": "dmFile/verified-only-unverified",
+      "why": "Verified only, and this owner is not.",
+      "call": "dmFile",
+      "lastPersonAt": null,
+      "requests": "verified",
+      "ownerVerified": false,
+      "expect": "drop"
+    },
+    {
+      "id": "dmFile/verified-only-verified",
+      "why": "Verified only, and this owner is: a message request.",
+      "call": "dmFile",
+      "lastPersonAt": null,
+      "requests": "verified",
+      "ownerVerified": true,
+      "expect": "request"
+    },
+    {
+      "id": "dmFile/requests-unreadable",
+      "why": "A setting that does not read is No one.",
+      "call": "dmFile",
+      "lastPersonAt": null,
+      "requests": "friends",
+      "ownerVerified": false,
+      "expect": "drop"
+    },
+    {
+      "id": "dmFile/no-bots-but-written",
+      "why": "The setting governs requests, not a chat the person wrote in, however long ago.",
+      "call": "dmFile",
+      "lastPersonAt": 1794400000000,
+      "requests": "none",
+      "ownerVerified": false,
+      "expect": "chat"
+    },
+    {
+      "id": "dmFile/blocked-but-written",
+      "why": "A bot the person blocked can't message them, even in a chat they wrote in.",
+      "call": "dmFile",
+      "lastPersonAt": 1794400000000,
+      "requests": null,
+      "ownerVerified": true,
+      "blocked": true,
+      "expect": "drop"
+    },
+    {
+      "id": "dmFile/blocked-never-written",
+      "why": "Nor become a request.",
+      "call": "dmFile",
+      "lastPersonAt": null,
+      "requests": null,
+      "ownerVerified": false,
+      "blocked": true,
+      "expect": "drop"
+    },
+    {
+      "id": "ownerChange/none",
+      "why": "No transfer: the bot runs for its owner.",
+      "call": "ownerChange",
+      "entryOwner": "44444444-4444-4444-8444-444444444444",
+      "owner": "44444444-4444-4444-8444-444444444444",
+      "pendingOwner": null,
+      "effectiveAt": null,
+      "now": 1794400000,
+      "expect": {
+        "owner": "44444444-4444-4444-8444-444444444444",
+        "paused": false,
+        "removeDue": false
+      }
+    },
+    {
+      "id": "ownerChange/waiting",
+      "why": "A transfer waits: nothing changes before it takes effect.",
+      "call": "ownerChange",
+      "entryOwner": "44444444-4444-4444-8444-444444444444",
+      "owner": "44444444-4444-4444-8444-444444444444",
+      "pendingOwner": "0a0a0a0a-0000-4000-8000-000000000001",
+      "effectiveAt": 1794407200,
+      "now": 1794407199,
+      "expect": {
+        "owner": "44444444-4444-4444-8444-444444444444",
+        "paused": false,
+        "removeDue": false
+      }
+    },
+    {
+      "id": "ownerChange/takes-effect",
+      "why": "At `effectiveAt` the pending owner is the owner, from the cache, with no fetch: paused.",
+      "call": "ownerChange",
+      "entryOwner": "44444444-4444-4444-8444-444444444444",
+      "owner": "44444444-4444-4444-8444-444444444444",
+      "pendingOwner": "0a0a0a0a-0000-4000-8000-000000000001",
+      "effectiveAt": 1794407200,
+      "now": 1794407200,
+      "expect": {
+        "owner": "0a0a0a0a-0000-4000-8000-000000000001",
+        "paused": true,
+        "removeDue": false
+      }
+    },
+    {
+      "id": "ownerChange/refreshed",
+      "why": "After the next refresh GetBot names the new owner, and `effectiveAt` stays: still paused until kept.",
+      "call": "ownerChange",
+      "entryOwner": "44444444-4444-4444-8444-444444444444",
+      "owner": "0a0a0a0a-0000-4000-8000-000000000001",
+      "pendingOwner": null,
+      "effectiveAt": 1794407200,
+      "now": 1794410800,
+      "expect": {
+        "owner": "0a0a0a0a-0000-4000-8000-000000000001",
+        "paused": true,
+        "removeDue": false
+      }
+    },
+    {
+      "id": "ownerChange/kept",
+      "why": "An admin's Keep wrote the new owner into `o`: it runs again.",
+      "call": "ownerChange",
+      "entryOwner": "0a0a0a0a-0000-4000-8000-000000000001",
+      "owner": "0a0a0a0a-0000-4000-8000-000000000001",
+      "pendingOwner": null,
+      "effectiveAt": 1794407200,
+      "now": 1794410800,
+      "expect": {
+        "owner": "0a0a0a0a-0000-4000-8000-000000000001",
+        "paused": false,
+        "removeDue": false
+      }
+    },
+    {
+      "id": "ownerChange/unkept-before-14-days",
+      "why": "Unkept a second short of 14 days: not yet due.",
+      "call": "ownerChange",
+      "entryOwner": "44444444-4444-4444-8444-444444444444",
+      "owner": "0a0a0a0a-0000-4000-8000-000000000001",
+      "pendingOwner": null,
+      "effectiveAt": 1794407200,
+      "now": 1795616799,
+      "expect": {
+        "owner": "0a0a0a0a-0000-4000-8000-000000000001",
+        "paused": true,
+        "removeDue": false
+      }
+    },
+    {
+      "id": "ownerChange/unkept-14-days",
+      "why": "Unkept 14 days after it took effect: an admin's device removes it.",
+      "call": "ownerChange",
+      "entryOwner": "44444444-4444-4444-8444-444444444444",
+      "owner": "0a0a0a0a-0000-4000-8000-000000000001",
+      "pendingOwner": null,
+      "effectiveAt": 1794407200,
+      "now": 1795616800,
+      "expect": {
+        "owner": "0a0a0a0a-0000-4000-8000-000000000001",
+        "paused": true,
+        "removeDue": true
+      }
+    },
+    {
+      "id": "ownerChange/unkept-14-days-from-cache",
+      "why": "A device that never refreshed counts the 14 days from the cached `effectiveAt` too.",
+      "call": "ownerChange",
+      "entryOwner": "44444444-4444-4444-8444-444444444444",
+      "owner": "44444444-4444-4444-8444-444444444444",
+      "pendingOwner": "0a0a0a0a-0000-4000-8000-000000000001",
+      "effectiveAt": 1794407200,
+      "now": 1795616800,
+      "expect": {
+        "owner": "0a0a0a0a-0000-4000-8000-000000000001",
+        "paused": true,
+        "removeDue": true
+      }
+    },
+    {
+      "id": "ownerChange/kept-later",
+      "why": "A kept bot is never due.",
+      "call": "ownerChange",
+      "entryOwner": "0a0a0a0a-0000-4000-8000-000000000001",
+      "owner": "0a0a0a0a-0000-4000-8000-000000000001",
+      "pendingOwner": null,
+      "effectiveAt": 1794407200,
+      "now": 1796999200,
+      "expect": {
+        "owner": "0a0a0a0a-0000-4000-8000-000000000001",
+        "paused": false,
+        "removeDue": false
+      }
+    },
+    {
+      "id": "ownerChange/mismatch-no-clock",
+      "why": "A mismatch with no `effectiveAt` pauses but is never due.",
+      "call": "ownerChange",
+      "entryOwner": "0a0a0a0a-0000-4000-8000-000000000001",
+      "owner": "44444444-4444-4444-8444-444444444444",
+      "pendingOwner": null,
+      "effectiveAt": null,
+      "now": 1796999200,
+      "expect": {
+        "owner": "44444444-4444-4444-8444-444444444444",
+        "paused": true,
+        "removeDue": false
+      }
+    },
+    {
+      "id": "tagWrite/bot-off-old-leaf",
+      "why": "`bot: \"off\"` by a plain member under `pol.acp: \"any\"`, with an old leaf and admin-only meta: an old core refuses it, so it waits.",
+      "call": "tagWrite",
+      "key": "bot",
+      "allBotAware": false,
+      "polMeta": "adm",
+      "writerIsAdmin": false,
+      "readGate": true,
+      "expect": "wait"
+    },
+    {
+      "id": "tagWrite/bot-off-all-aware",
+      "why": "`bot: \"off\"` once every leaf reads bots: write.",
+      "call": "tagWrite",
+      "key": "bot",
+      "allBotAware": true,
+      "polMeta": "adm",
+      "writerIsAdmin": false,
+      "readGate": true,
+      "expect": "write"
+    },
+    {
+      "id": "tagWrite/bot-off-writer-admin",
+      "why": "An admin's `bot` write is an admin's change to every core: write.",
+      "call": "tagWrite",
+      "key": "bot",
+      "allBotAware": false,
+      "polMeta": "adm",
+      "writerIsAdmin": true,
+      "readGate": true,
+      "expect": "write"
+    },
+    {
+      "id": "tagWrite/no-read-gate-admin",
+      "why": "The read gate binds admins too.",
+      "call": "tagWrite",
+      "key": "bot",
+      "allBotAware": false,
+      "polMeta": "adm",
+      "writerIsAdmin": true,
+      "readGate": false,
+      "expect": "wait"
+    },
+    {
+      "id": "leafUpdate/first-launch-old-leaf",
+      "why": "First launch of a build that reads bots, its leaf made by an older core: one self-update.",
+      "call": "leafUpdate",
+      "trigger": "firstLaunch",
+      "ownLeafAware": false,
+      "expect": {
+        "selfUpdate": true,
+        "recheck": false
+      }
+    },
+    {
+      "id": "leafUpdate/first-launch-aware",
+      "why": "A leaf that already advertises 0xF1AB needs none.",
+      "call": "leafUpdate",
+      "trigger": "firstLaunch",
+      "ownLeafAware": true,
+      "expect": {
+        "selfUpdate": false,
+        "recheck": false
+      }
+    },
+    {
+      "id": "leafUpdate/join-old-leaf",
+      "why": "Joining with a leaf from an older key package: one self-update, and its deferred writes re-checked.",
+      "call": "leafUpdate",
+      "trigger": "join",
+      "ownLeafAware": false,
+      "expect": {
+        "selfUpdate": true,
+        "recheck": true
+      }
+    },
+    {
+      "id": "leafUpdate/join-aware",
+      "why": "Joining with an aware leaf: only the re-check.",
+      "call": "leafUpdate",
+      "trigger": "join",
+      "ownLeafAware": true,
+      "expect": {
+        "selfUpdate": false,
+        "recheck": true
+      }
+    },
+    {
+      "id": "leafUpdate/member-leaf",
+      "why": "Another member's leaf updated (perhaps to advertise 0xF1AB): deferred writes are re-checked.",
+      "call": "leafUpdate",
+      "trigger": "memberLeaf",
+      "ownLeafAware": true,
+      "expect": {
+        "selfUpdate": false,
+        "recheck": true
+      }
+    },
+    {
+      "id": "leafUpdate/member-leaf-own-old",
+      "why": "Another member's update is no reason to send one's own.",
+      "call": "leafUpdate",
+      "trigger": "memberLeaf",
+      "ownLeafAware": false,
+      "expect": {
+        "selfUpdate": false,
+        "recheck": true
+      }
+    },
+    {
+      "id": "leafUpdate/roster",
+      "why": "A member added or removed: deferred writes are re-checked.",
+      "call": "leafUpdate",
+      "trigger": "roster",
+      "ownLeafAware": true,
+      "expect": {
+        "selfUpdate": false,
+        "recheck": true
+      }
+    },
+    {
+      "id": "leafUpdate/open",
+      "why": "Opening a chat does nothing: acting on open would tell the server who opened which chat.",
+      "call": "leafUpdate",
+      "trigger": "open",
+      "ownLeafAware": false,
+      "expect": {
+        "selfUpdate": false,
+        "recheck": false
+      }
+    },
+    {
+      "id": "refusedMark/bot-entry-mismatch",
+      "why": "A bot's commit that rewrote the chat's bot keys: that bot is marked.",
+      "call": "refusedMark",
+      "reason": "bot_entry_mismatch",
+      "commitEpoch": 7,
+      "localEpoch": 7,
+      "committer": {
+        "leaf": 2,
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001"
+      },
+      "expect": [
+        "b0b0b0b0-0000-4000-8000-000000000001"
+      ]
+    },
+    {
+      "id": "refusedMark/bot-add",
+      "why": "A bot's commit that adds someone (a bot is never an admin): that bot is marked.",
+      "call": "refusedMark",
+      "reason": "add_needs_admin",
+      "commitEpoch": 7,
+      "localEpoch": 7,
+      "committer": {
+        "leaf": 2,
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001"
+      },
+      "expect": [
+        "b0b0b0b0-0000-4000-8000-000000000001"
+      ]
+    },
+    {
+      "id": "refusedMark/bot-remove",
+      "why": "A bot's commit that removes someone else.",
+      "call": "refusedMark",
+      "reason": "remove_needs_admin",
+      "commitEpoch": 7,
+      "localEpoch": 7,
+      "committer": {
+        "leaf": 2,
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001"
+      },
+      "expect": [
+        "b0b0b0b0-0000-4000-8000-000000000001"
+      ]
+    },
+    {
+      "id": "refusedMark/bot-meta",
+      "why": "A bot's commit that changes the chat's state.",
+      "call": "refusedMark",
+      "reason": "meta_needs_admin",
+      "commitEpoch": 7,
+      "localEpoch": 7,
+      "committer": {
+        "leaf": 2,
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001"
+      },
+      "expect": [
+        "b0b0b0b0-0000-4000-8000-000000000001"
+      ]
+    },
+    {
+      "id": "refusedMark/bot-meta-needs-adder",
+      "why": "A bot's commit that changes the bot keys outside the changes that may make them.",
+      "call": "refusedMark",
+      "reason": "bot_meta_needs_adder",
+      "commitEpoch": 7,
+      "localEpoch": 7,
+      "committer": {
+        "leaf": 2,
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001"
+      },
+      "expect": [
+        "b0b0b0b0-0000-4000-8000-000000000001"
+      ]
+    },
+    {
+      "id": "refusedMark/member-set-not-own",
+      "why": "A retired member-set rule, still a bot rule.",
+      "call": "refusedMark",
+      "reason": "member_set_not_own",
+      "commitEpoch": 7,
+      "localEpoch": 7,
+      "committer": {
+        "leaf": 2,
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001"
+      },
+      "expect": [
+        "b0b0b0b0-0000-4000-8000-000000000001"
+      ]
+    },
+    {
+      "id": "refusedMark/bot-seated-when-disallowed",
+      "why": "A bot's commit leaving a tree that seats a bot where the state does not let one sit.",
+      "call": "refusedMark",
+      "reason": "bot_seated_when_disallowed",
+      "commitEpoch": 7,
+      "localEpoch": 7,
+      "committer": {
+        "leaf": 2,
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001"
+      },
+      "expect": [
+        "b0b0b0b0-0000-4000-8000-000000000001"
+      ]
+    },
+    {
+      "id": "refusedMark/only-the-committer",
+      "why": "Two bots sit in the chat and one committed: only it is marked.",
+      "call": "refusedMark",
+      "reason": "add_needs_admin",
+      "commitEpoch": 7,
+      "localEpoch": 7,
+      "committer": {
+        "leaf": 3,
+        "bot": "b0b0b0b0-0000-4000-8000-000000000002"
+      },
+      "expect": [
+        "b0b0b0b0-0000-4000-8000-000000000002"
+      ]
+    },
+    {
+      "id": "refusedMark/person-add",
+      "why": "A plain member's forged add, refused under the rule a bot's add breaks: a person's commit marks no bot.",
+      "call": "refusedMark",
+      "reason": "add_needs_admin",
+      "commitEpoch": 7,
+      "localEpoch": 7,
+      "committer": {
+        "leaf": 1,
+        "bot": null
+      },
+      "expect": []
+    },
+    {
+      "id": "refusedMark/person-remove",
+      "why": "A plain member's forged removal of someone else: no bot is marked.",
+      "call": "refusedMark",
+      "reason": "remove_needs_admin",
+      "commitEpoch": 7,
+      "localEpoch": 7,
+      "committer": {
+        "leaf": 1,
+        "bot": null
+      },
+      "expect": []
+    },
+    {
+      "id": "refusedMark/person-meta",
+      "why": "A plain member's forged state change: no bot is marked.",
+      "call": "refusedMark",
+      "reason": "meta_needs_admin",
+      "commitEpoch": 7,
+      "localEpoch": 7,
+      "committer": {
+        "leaf": 1,
+        "bot": null
+      },
+      "expect": []
+    },
+    {
+      "id": "refusedMark/person-bot-keys",
+      "why": "A person's commit that rewrote the bot keys: no bot is marked.",
+      "call": "refusedMark",
+      "reason": "bot_meta_needs_adder",
+      "commitEpoch": 7,
+      "localEpoch": 7,
+      "committer": {
+        "leaf": 1,
+        "bot": null
+      },
+      "expect": []
+    },
+    {
+      "id": "refusedMark/person-bot-entry",
+      "why": "A person's commit that broke a bot entry: no bot is marked.",
+      "call": "refusedMark",
+      "reason": "bot_entry_mismatch",
+      "commitEpoch": 7,
+      "localEpoch": 7,
+      "committer": {
+        "leaf": 1,
+        "bot": null
+      },
+      "expect": []
+    },
+    {
+      "id": "refusedMark/person-seats-disallowed",
+      "why": "A person's commit that seats a bot where none may sit: the bot did nothing, and is not marked.",
+      "call": "refusedMark",
+      "reason": "bot_seated_when_disallowed",
+      "commitEpoch": 7,
+      "localEpoch": 7,
+      "committer": {
+        "leaf": 1,
+        "bot": null
+      },
+      "expect": []
+    },
+    {
+      "id": "refusedMark/no-committer",
+      "why": "A refusal whose committer the core does not name (the commit did not open, so anyone could have framed it): nothing is marked.",
+      "call": "refusedMark",
+      "reason": "add_needs_admin",
+      "commitEpoch": 7,
+      "localEpoch": 7,
+      "committer": null,
+      "expect": []
+    },
+    {
+      "id": "refusedMark/empty-bot",
+      "why": "A bot named by an empty id names no bot.",
+      "call": "refusedMark",
+      "reason": "bot_entry_mismatch",
+      "commitEpoch": 7,
+      "localEpoch": 7,
+      "committer": {
+        "leaf": 2,
+        "bot": ""
+      },
+      "expect": []
+    },
+    {
+      "id": "refusedMark/not-a-bot-rule",
+      "why": "A rule no bot leaf's commit breaks marks nothing.",
+      "call": "refusedMark",
+      "reason": "add_banned",
+      "commitEpoch": 7,
+      "localEpoch": 7,
+      "committer": {
+        "leaf": 2,
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001"
+      },
+      "expect": []
+    },
+    {
+      "id": "refusedMark/not-a-rule",
+      "why": "A refusal that is not a rule's marks nothing.",
+      "call": "refusedMark",
+      "reason": null,
+      "commitEpoch": 7,
+      "localEpoch": 7,
+      "committer": {
+        "leaf": 2,
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001"
+      },
+      "expect": []
+    },
+    {
+      "id": "refusedMark/older-epoch",
+      "why": "A commit sealed for an older epoch says nothing about this tree.",
+      "call": "refusedMark",
+      "reason": "bot_entry_mismatch",
+      "commitEpoch": 6,
+      "localEpoch": 7,
+      "committer": {
+        "leaf": 2,
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001"
+      },
+      "expect": []
+    },
+    {
+      "id": "refusedMark/newer-epoch",
+      "why": "Nor one sealed for a newer one.",
+      "call": "refusedMark",
+      "reason": "bot_entry_mismatch",
+      "commitEpoch": 8,
+      "localEpoch": 7,
+      "committer": {
+        "leaf": 2,
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001"
+      },
+      "expect": []
+    },
+    {
+      "id": "refusedMark/no-epoch",
+      "why": "A commit whose epoch does not read marks nothing.",
+      "call": "refusedMark",
+      "reason": "bot_entry_mismatch",
+      "commitEpoch": null,
+      "localEpoch": 7,
+      "committer": {
+        "leaf": 2,
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001"
+      },
+      "expect": []
+    },
+    {
+      "id": "refusedMark/no-local-epoch",
+      "why": "Nor one this device holds no epoch for.",
+      "call": "refusedMark",
+      "reason": "bot_entry_mismatch",
+      "commitEpoch": 7,
+      "localEpoch": null,
+      "committer": {
+        "leaf": 2,
+        "bot": "b0b0b0b0-0000-4000-8000-000000000001"
+      },
+      "expect": []
+    },
+    {
+      "id": "refusedMarkKept/still-seated",
+      "why": "The bot is still in the tree: the mark holds.",
+      "call": "refusedMarkKept",
+      "marked": [
+        {
+          "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+          "goneAt": null
+        }
+      ],
+      "seated": [
+        "b0b0b0b0-0000-4000-8000-000000000001"
+      ],
+      "now": 1794400000000,
+      "expect": [
+        {
+          "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+          "goneAt": null
+        }
+      ]
+    },
+    {
+      "id": "refusedMarkKept/left",
+      "why": "The bot's leaf left the tree: the mark holds, and counts from now.",
+      "call": "refusedMarkKept",
+      "marked": [
+        {
+          "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+          "goneAt": null
+        }
+      ],
+      "seated": [],
+      "now": 1794400000000,
+      "expect": [
+        {
+          "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+          "goneAt": 1794400000000
+        }
+      ]
+    },
+    {
+      "id": "refusedMarkKept/re-added",
+      "why": "The bot removed and added back, by a puppet or from a new device: the mark holds as before.",
+      "call": "refusedMarkKept",
+      "marked": [
+        {
+          "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+          "goneAt": 1794313600000
+        }
+      ],
+      "seated": [
+        "b0b0b0b0-0000-4000-8000-000000000001"
+      ],
+      "now": 1794400000000,
+      "expect": [
+        {
+          "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+          "goneAt": null
+        }
+      ]
+    },
+    {
+      "id": "refusedMarkKept/gone-a-while",
+      "why": "Gone, but for less than refusedMarkGoneMs: the mark holds, its time kept.",
+      "call": "refusedMarkKept",
+      "marked": [
+        {
+          "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+          "goneAt": 1791894400000
+        }
+      ],
+      "seated": [],
+      "now": 1794400000000,
+      "expect": [
+        {
+          "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+          "goneAt": 1791894400000
+        }
+      ]
+    },
+    {
+      "id": "refusedMarkKept/gone-long-enough",
+      "why": "Gone from every tree read for refusedMarkGoneMs: the mark ends.",
+      "call": "refusedMarkKept",
+      "marked": [
+        {
+          "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+          "goneAt": 1791808000000
+        }
+      ],
+      "seated": [],
+      "now": 1794400000000,
+      "expect": []
+    },
+    {
+      "id": "refusedMarkKept/one-of-two",
+      "why": "One marked bot left, the other is still seated.",
+      "call": "refusedMarkKept",
+      "marked": [
+        {
+          "bot": "b0b0b0b0-0000-4000-8000-000000000002",
+          "goneAt": null
+        },
+        {
+          "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+          "goneAt": null
+        }
+      ],
+      "seated": [
+        "b0b0b0b0-0000-4000-8000-000000000002"
+      ],
+      "now": 1794400000000,
+      "expect": [
+        {
+          "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+          "goneAt": 1794400000000
+        },
+        {
+          "bot": "b0b0b0b0-0000-4000-8000-000000000002",
+          "goneAt": null
+        }
+      ]
+    },
+    {
+      "id": "refusedMarkKept/another-bot",
+      "why": "Another bot seated in its place does not keep the mark seated, nor end it.",
+      "call": "refusedMarkKept",
+      "marked": [
+        {
+          "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+          "goneAt": null
+        }
+      ],
+      "seated": [
+        "b0b0b0b0-0000-4000-8000-000000000002"
+      ],
+      "now": 1794400000000,
+      "expect": [
+        {
+          "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+          "goneAt": 1794400000000
+        }
+      ]
+    },
+    {
+      "id": "refusedMarkKept/none",
+      "why": "No mark: nothing to keep.",
+      "call": "refusedMarkKept",
+      "marked": [],
+      "seated": [
+        "b0b0b0b0-0000-4000-8000-000000000001"
+      ],
+      "now": 1794400000000,
+      "expect": []
+    },
+    {
+      "id": "leafUpdateDue/first-launch",
+      "why": "A first launch's update is spread over twelve hours by device and group.",
+      "call": "leafUpdateDue",
+      "trigger": "firstLaunch",
+      "deviceId": "d0d0d0d0-0000-4000-8000-000000000001",
+      "groupId": "0f8e2a1c-5b7d-4e9a-8c3f-2d1b6a9e7c40",
+      "sweptAt": 1794400000,
+      "seenAt": 1794400500,
+      "expect": 1794405890
+    },
+    {
+      "id": "leafUpdateDue/first-launch-another-group",
+      "why": "Another group of the same device falls elsewhere.",
+      "call": "leafUpdateDue",
+      "trigger": "firstLaunch",
+      "deviceId": "d0d0d0d0-0000-4000-8000-000000000001",
+      "groupId": "7d1c0b9a-2e3f-4a5b-8c6d-9e0f1a2b3c4d",
+      "sweptAt": 1794400000,
+      "seenAt": 1794400500,
+      "expect": 1794442993
+    },
+    {
+      "id": "leafUpdateDue/first-launch-another-device",
+      "why": "Another member of the same group falls elsewhere too.",
+      "call": "leafUpdateDue",
+      "trigger": "firstLaunch",
+      "deviceId": "11111111-1111-4111-8111-111111111111",
+      "groupId": "0f8e2a1c-5b7d-4e9a-8c3f-2d1b6a9e7c40",
+      "sweptAt": 1794400000,
+      "seenAt": 1794400500,
+      "expect": 1794429874
+    },
+    {
+      "id": "leafUpdateDue/join",
+      "why": "A join's update is due when the Welcome was taken.",
+      "call": "leafUpdateDue",
+      "trigger": "join",
+      "deviceId": "d0d0d0d0-0000-4000-8000-000000000001",
+      "groupId": "0f8e2a1c-5b7d-4e9a-8c3f-2d1b6a9e7c40",
+      "sweptAt": 1794400000,
+      "seenAt": 1794400500,
+      "expect": 1794400500
+    },
+    {
+      "id": "callSignal/joined",
+      "why": "A bot joins a call that rang it, or one it started.",
+      "call": "callSignal",
+      "signal": "joined",
+      "askedAgoMs": null,
+      "expect": "take"
+    },
+    {
+      "id": "callSignal/left",
+      "why": "A bot leaves.",
+      "call": "callSignal",
+      "signal": "left",
+      "askedAgoMs": null,
+      "expect": "take"
+    },
+    {
+      "id": "callSignal/media-key",
+      "why": "A bot grants its media secret as any participant does.",
+      "call": "callSignal",
+      "signal": "mediaKey",
+      "askedAgoMs": null,
+      "expect": "take"
+    },
+    {
+      "id": "callSignal/media",
+      "why": "A bot says what it sends, and that its video is a rendered view.",
+      "call": "callSignal",
+      "signal": "media",
+      "askedAgoMs": null,
+      "expect": "take"
+    },
+    {
+      "id": "callSignal/offer-asked",
+      "why": "A bot starts a call in answer to a person who just asked it.",
+      "call": "callSignal",
+      "signal": "offer",
+      "ring": false,
+      "askedAgoMs": 30000,
+      "expect": "take"
+    },
+    {
+      "id": "callSignal/offer-asked-at-once",
+      "why": "Asked and answered in the same moment.",
+      "call": "callSignal",
+      "signal": "offer",
+      "ring": false,
+      "askedAgoMs": 0,
+      "expect": "take"
+    },
+    {
+      "id": "callSignal/offer-window-edge",
+      "why": "The last moment of the window still counts.",
+      "call": "callSignal",
+      "signal": "offer",
+      "ring": false,
+      "askedAgoMs": 600000,
+      "expect": "take"
+    },
+    {
+      "id": "callSignal/offer-window-past",
+      "why": "An ask older than the window starts nothing.",
+      "call": "callSignal",
+      "signal": "offer",
+      "ring": false,
+      "askedAgoMs": 600001,
+      "expect": "drop"
+    },
+    {
+      "id": "callSignal/offer-unasked",
+      "why": "A bot never starts a call out of the blue.",
+      "call": "callSignal",
+      "signal": "offer",
+      "ring": false,
+      "askedAgoMs": null,
+      "expect": "drop"
+    },
+    {
+      "id": "callSignal/offer-ask-after",
+      "why": "An ask filed after the offer arrived did not ask for it.",
+      "call": "callSignal",
+      "signal": "offer",
+      "ring": false,
+      "askedAgoMs": -1,
+      "expect": "drop"
+    },
+    {
+      "id": "callSignal/offer-rings",
+      "why": "A bot never rings, asked or not.",
+      "call": "callSignal",
+      "signal": "offer",
+      "ring": true,
+      "askedAgoMs": 30000,
+      "expect": "drop"
+    },
+    {
+      "id": "callSignal/offer-rings-unasked",
+      "why": "A ringing offer from a bot is dropped.",
+      "call": "callSignal",
+      "signal": "offer",
+      "ring": true,
+      "askedAgoMs": null,
+      "expect": "drop"
+    },
+    {
+      "id": "callSignal/answer",
+      "why": "A bot answers no call: a person's device would stop ringing.",
+      "call": "callSignal",
+      "signal": "answer",
+      "askedAgoMs": null,
+      "expect": "drop"
+    },
+    {
+      "id": "callSignal/hangup",
+      "why": "A bot hangs up nobody's call.",
+      "call": "callSignal",
+      "signal": "hangup",
+      "askedAgoMs": null,
+      "expect": "drop"
+    },
+    {
+      "id": "callSignal/direct",
+      "why": "A bot is never in a direct 1:1 call.",
+      "call": "callSignal",
+      "signal": "direct",
+      "askedAgoMs": null,
+      "expect": "drop"
+    },
+    {
+      "id": "callSignal/raise-hand",
+      "why": "A bot raises no hand.",
+      "call": "callSignal",
+      "signal": "raiseHand",
+      "askedAgoMs": null,
+      "expect": "drop"
+    },
+    {
+      "id": "callSignal/react",
+      "why": "A bot sends no call reactions.",
+      "call": "callSignal",
+      "signal": "react",
+      "askedAgoMs": null,
+      "expect": "drop"
+    },
+    {
+      "id": "callSignal/remote-mute",
+      "why": "A bot mutes nobody.",
+      "call": "callSignal",
+      "signal": "remoteMute",
+      "askedAgoMs": null,
+      "expect": "drop"
+    },
+    {
+      "id": "callSignal/remove",
+      "why": "A bot removes nobody.",
+      "call": "callSignal",
+      "signal": "remove",
+      "askedAgoMs": null,
+      "expect": "drop"
+    },
+    {
+      "id": "callSignal/unknown",
+      "why": "A body the core reads as unknown is dropped.",
+      "call": "callSignal",
+      "signal": "unknown",
+      "askedAgoMs": null,
+      "expect": "drop"
+    },
+    {
+      "id": "callSignal/offer-only-admins-member-asked",
+      "why": "In an Only admins group (pol.post \"adm\") starting a call is posting, and a bot acts for whoever asked: a member who isn't an admin asked a minute ago, which counts as no ask, so askedAgoMs is null and the offer is dropped.",
+      "call": "callSignal",
+      "signal": "offer",
+      "ring": false,
+      "askedAgoMs": null,
+      "expect": "drop"
+    },
+    {
+      "id": "callSignal/offer-only-admins-admin-asked",
+      "why": "In an Only admins group an admin asked a minute ago: the ask counts, and the offer is taken.",
+      "call": "callSignal",
+      "signal": "offer",
+      "ring": false,
+      "askedAgoMs": 60000,
+      "expect": "take"
+    },
+    {
+      "id": "callRemove/bot-by-member",
+      "why": "Any person in the call removes a bot from it.",
+      "call": "callRemove",
+      "byAdmin": false,
+      "targetBot": true,
+      "oneToOne": false,
+      "expect": true
+    },
+    {
+      "id": "callRemove/bot-by-admin",
+      "why": "An admin removes a bot too.",
+      "call": "callRemove",
+      "byAdmin": true,
+      "targetBot": true,
+      "oneToOne": false,
+      "expect": true
+    },
+    {
+      "id": "callRemove/person-by-member",
+      "why": "Only admins remove people.",
+      "call": "callRemove",
+      "byAdmin": false,
+      "targetBot": false,
+      "oneToOne": false,
+      "expect": false
+    },
+    {
+      "id": "callRemove/person-by-admin",
+      "why": "An admin removes a person.",
+      "call": "callRemove",
+      "byAdmin": true,
+      "targetBot": false,
+      "oneToOne": false,
+      "expect": true
+    },
+    {
+      "id": "callRemove/one-to-one-bot",
+      "why": "A 1:1 call removes nobody.",
+      "call": "callRemove",
+      "byAdmin": true,
+      "targetBot": true,
+      "oneToOne": true,
+      "expect": false
+    },
+    {
+      "id": "callRemove/one-to-one-person",
+      "why": "A 1:1 call removes nobody.",
+      "call": "callRemove",
+      "byAdmin": true,
+      "targetBot": false,
+      "oneToOne": true,
+      "expect": false
+    }
+  ],
+  "transferDelaySeconds": 7200,
+  "unkeptRemoveSeconds": 1209600,
+  "refusedMarkGoneMs": 2592000000,
+  "callAskWindowMs": 600000
+}

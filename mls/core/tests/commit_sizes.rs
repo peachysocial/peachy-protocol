@@ -132,6 +132,48 @@ fn every_member_rotation_is_one_length() {
     );
 }
 
+/// A person on two devices removed in one commit (`remove_person`): its
+/// length is the same from every other member, so the commit's size names
+/// the tree and the count removed, never who removed them.
+#[test]
+fn every_member_person_removal_is_one_length() {
+    for (n, first, second) in [(5usize, 1usize, 3usize), (6, 4, 5), (7, 0, 6)] {
+        let s = issuer();
+        let person = actor(99);
+        let mut members: Vec<Client> = (0..n)
+            .map(|i| {
+                let who = if i == first || i == second {
+                    person.clone()
+                } else {
+                    actor(i)
+                };
+                client(&s, (i + 1) as u8, &who, &device(i))
+            })
+            .collect();
+        members[0].create_group(G).unwrap();
+        for i in 1..n {
+            let kp = members[i].generate_key_package().unwrap();
+            let bundle = members[0].add_member(G, &kp).unwrap();
+            members[0].merge_pending_commit(G).unwrap();
+            for m in members.iter_mut().take(i).skip(1) {
+                m.process_commit(G, &bundle.commit).unwrap();
+            }
+            members[i]
+                .join_from_welcome(&bundle.welcome.unwrap())
+                .unwrap();
+        }
+        let mut members: Vec<Option<Client>> = members.into_iter().map(Some).collect();
+        let who: Vec<usize> = (0..n).filter(|&i| i != first && i != second).collect();
+        let lens = lengths_by(&mut members, &who, |m| {
+            m.remove_person(G, &person).unwrap().commit
+        });
+        one_length(
+            &format!("{n} leaves, remove_person(leaves {first} and {second})"),
+            &lens,
+        );
+    }
+}
+
 #[test]
 fn every_member_remove_is_one_length() {
     for (n, target) in [(5usize, 3u32), (7, 0), (7, 6), (6, 5), (3, 2)] {

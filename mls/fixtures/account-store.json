@@ -54,6 +54,11 @@
     "that device's seed and its own device id; the account key is no help, and an",
     "account-key box never opens as a transfer box nor the reverse. 7c7c..7c is",
     "the attachment key.",
+    "",
+    "The two-key form: a held account key is 32 bytes (the store key, which is also",
+    "the identity root) or 64 (the store key, then an identity root of its own;",
+    "b1b1..b1 here). Records and values use the store key alone; a box carries all",
+    "64 bytes (125 for a version-1 box), so linking moves the identity root.",
     "expectError is a substring of the refusal's message."
   ],
   "cases": [
@@ -103,10 +108,10 @@
       "id": "record-key/account-key-of-31-bytes",
       "kind": "account_store",
       "call": "recordKey",
-      "why": "An account key is exactly 32 bytes.",
+      "why": "An account key is 32 bytes, or 64 in the two-key form.",
       "accountKeyHex": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
       "idHex": "11111111111111111111111111111111",
-      "expectError": "an account_key must be exactly 32 bytes, got 31"
+      "expectError": "an account_key must be 32 or 64 bytes, got 31"
     },
     {
       "id": "store-open/empty-plaintext",
@@ -364,12 +369,12 @@
       "id": "box-open/truncated",
       "kind": "account_store",
       "call": "boxOpen",
-      "why": "A box is exactly 93 bytes.",
+      "why": "A box is 93 bytes, or 125 carrying the two-key form.",
       "recipientSeedHex": "3333333333333333333333333333333333333333333333333333333333333333",
       "approverKeyHex": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
       "deviceId": "0f8e2b1c-6a4d-4e3f-9b2a-7c5d1e0f3a9b",
       "boxHex": "0133202f87ce4ff20cbcd0f2e48c8c7f263d11a3609c673b8c7eae56653769c12f6666666666666666666666669a92732ff9dd4addc503c7bd42b0ffd35dd1c4ace52cbbeed922083ec550b4af74d40e1e80286f7bd86dd82caab3c4",
-      "expectError": "an account key box must be exactly 93 bytes, got 92"
+      "expectError": "an account key box must be exactly 93 or 125 bytes, got 92"
     },
     {
       "id": "box-open/empty-device-id",
@@ -589,14 +594,14 @@
       "id": "box-accept-hybrid/one-byte-short",
       "kind": "account_store",
       "call": "boxAcceptHybrid",
-      "why": "A version-3 box is exactly 1213 bytes.",
+      "why": "A version-3 box is 1213 bytes, or 1245 carrying the two-key form.",
       "recipientSeedHex": "3333333333333333333333333333333333333333333333333333333333333333",
       "approverKeyHex": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
       "deviceId": "0f8e2b1c-6a4d-4e3f-9b2a-7c5d1e0f3a9b",
       "boxHex": "03213c2c9b7e91703d94d02664f399c167991b4c4428d6b09b799a9807f122b33480cb435561eb2c0787a5180572070fe377da342db45f8e20e041985086f46e182fc3f2f39e9ad7c80e81b57bf6d1265b1dcf5dd5ff01ae498596d15c31840640024774f4ce3c08c5eb8614b89a209bc91185552c3b3fd8e1b7f115b1f22abc83d13ffa90c0f6a94f1a0dfa224b1de0a117d6da23e67c368b925ce3cfd7e900a04925394e1b69c193786c5ec6de1831903c7da621fdc52c9cda0851ed45de57aadf296151f6de2178c6fe97768a5b1fd8eb5d2f11bbbcf4260fe232f2d4c4c8a5a0770f614ef343104b1c4ae96e3289b84a57ebb8c7f2f7092b2378be27b64cd20150a091d5e86a9ce70e5959a442f47479529177f2929ad933396029530fba50276b0ea89b6d53741de69fccef35012f966d30223cd031a4ef736c8601929c8f99ead25508f83a2a52c967157b2c795735a8f96752e556de3bea0f1fe21affce3516416a8c6d5240a577994c68c05c7ee44ee4c9e30ec36c698d6a993a914fd0d94798bfa3a065070976af65aedfaf64cc6240e69cee14dae8067f438e6616c81c3b253f4b7415188f755e27952167142874499f6b17946ec3314092e646388667f89eaaa92a9e24dd192166960e209886fc1277282aba86257b9f8dc6737be2cd71e0671d540047bc4b231f43154780b9249472c6f75b2fcf8de295f97592fa8b74403175d5205406a301300622b08be43a1c1b3cff62286fe9c82e2377606d4c298e5f30c0759fb8a9091c9c10d6aca9d1dc8395d6587757ef0d96bb9eafff547849bbf5058da04e6a40f278be93381bd6f8dc737ebfc450f76bc0639be7fffd7bc6d6dc71e982496cbdeafe9b0f17d1a67cb0692cb587d17cf59ff93b3eb45dfe7486b6b5f7404c1ef1edb46f55b2b03241324b5e9582a95a34a0bcce016f6e469a77d9f762754805eb3007afed192cc9adff3b41065d4c5ce4ece697c0fe19f4b4c90a79d4a143eb58a43150168b0f8b032ad53949855056cdb6f866a500fa2227be643785f8733c873e38e7f587414506e11c116247bfddac12122ed7b914c56be2088a587a4ab90d0ec21503dd8b5a3b0a0eadbcbfb358d79e26db77f6622db40507df35c62740b7cda7a8fd65593f467601901b0bc10c3d4176e17a81fa435e200f17a5d0ee51c237f1f6176cf05874d8c3ec5dd5f09881779c647214d5dca53ad312afe62901e825337bdb0df77fc1e2d84c0024637e9e2622b104ee7a6fc1280fea3e8fb5316ffda2078f188a26bc43581f5377bc2299df647b070f57eae0f0f16530a51e399f5b8e67caf61f3c3bd6a740cf54177d1d06cf3e98270601e25b1f1cc51627f5929e8f14c8538fd7da8e6e55c0d971e6260647efe3d328786184a78dee15fa0046be351ce57436fb635c4d4d1cd8e0945ffdc42ae09fddcc840d407f90428342bc6a6d0937cbc4675470921d5c72d007a2835c750f046604c56c44820b642c4a7d37966d9c079fd38ca7c8c4c0db0dfcad8d9a3eb81e5aa0a381a191c3e81824fcbd4a2e0ceb79474ec096d25c6efc1b68fe008e00d84873015e751eed53320b57e7d94eef4cfced11f5566bbaedd4271da472ea6670eb7aad0fcbd7b9ee1d0492db0f36dd877747f1b423b6776f177c050d2225a80358eab29a09650fc1c00e80798d877ab8f6861b310f59db355951f3",
       "confirmedApproverKeyHex": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
       "linkKeySeedHex": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
-      "expectError": "a version-3 account key box must be exactly 1213 bytes, got 1212"
+      "expectError": "a version-3 account key box must be exactly 1213 or 1245 bytes, got 1212"
     },
     {
       "id": "box-accept-hybrid/an-x25519-only-box",
@@ -864,6 +869,77 @@
       "senderKeyHex": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
       "nowMs": 1790000000000,
       "expectError": "does not verify"
+    },
+    {
+      "id": "record-key/two-key-form",
+      "kind": "account_store",
+      "call": "recordKey",
+      "why": "The two-key form (store key || identity root): a record's key comes from the store key alone, so it is record-key/contact-id's.",
+      "accountKeyHex": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+      "idHex": "11111111111111111111111111111111",
+      "expect": {
+        "keyHex": "89f6730da4a631150a6711214ea172dd9c5ceb468d196a1a5ff8b9be55e7f76f"
+      }
+    },
+    {
+      "id": "store-open/two-key-form",
+      "kind": "account_store",
+      "call": "storeOpen",
+      "why": "A value sealed under the store key opens under the two-key form: the identity root never touches the store, so a PIN restore that mints a new root keeps the store.",
+      "accountKeyHex": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+      "idHex": "11111111111111111111111111111111",
+      "valueHex": "0101010101010101010101010179f960ff39fb1842190e7b585fd9e4b6937771aec96f8b3c910cb2d880b66b73c71f3e1c5531ad35ae060bd609f78758430a3612d4dab2791046b68e7f9ccf333aa27dbaf2e1d523b0fb072f3b749776937df15889e5de746115ceeeb44ec3c6eefd2c6ff7cc8d9458e89affc690218eaa70c7b35bca52b4995af7d69272152b8a38334c075eac867fb2310620237c1a4f95dd1c9b64faaabeeecfa41885ea78e5616fadf2b64840b5475fc74a870f7b40af552daec7c3c19ba44208fe386ae1d609336d6e31bdf88e16278ee99e0d476d16f95c9d89cab0f0ad600573a36a4fa5c943ee3f30f44551341f7b08768bb82dcf2f1a778d57b10d27e825210144d21def886c8577f428ecf3202187241493",
+      "expect": {
+        "plaintextHex": ""
+      }
+    },
+    {
+      "id": "store-open/account-key-of-63-bytes",
+      "kind": "account_store",
+      "call": "storeOpen",
+      "why": "A held account key is 32 or 64 bytes; anything else is refused.",
+      "accountKeyHex": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+      "idHex": "11111111111111111111111111111111",
+      "valueHex": "0101010101010101010101010179f960ff39fb1842190e7b585fd9e4b6937771aec96f8b3c910cb2d880b66b73c71f3e1c5531ad35ae060bd609f78758430a3612d4dab2791046b68e7f9ccf333aa27dbaf2e1d523b0fb072f3b749776937df15889e5de746115ceeeb44ec3c6eefd2c6ff7cc8d9458e89affc690218eaa70c7b35bca52b4995af7d69272152b8a38334c075eac867fb2310620237c1a4f95dd1c9b64faaabeeecfa41885ea78e5616fadf2b64840b5475fc74a870f7b40af552daec7c3c19ba44208fe386ae1d609336d6e31bdf88e16278ee99e0d476d16f95c9d89cab0f0ad600573a36a4fa5c943ee3f30f44551341f7b08768bb82dcf2f1a778d57b10d27e825210144d21def886c8577f428ecf3202187241493",
+      "expectError": "an account_key must be 32 or 64 bytes, got 63"
+    },
+    {
+      "id": "box-open/two-key-form",
+      "kind": "account_store",
+      "call": "boxOpen",
+      "why": "A box carries the held key whole: 125 bytes for the two-key form, opening to all 64, so a linked device holds the identity root too.",
+      "recipientSeedHex": "3333333333333333333333333333333333333333333333333333333333333333",
+      "approverKeyHex": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+      "deviceId": "0f8e2b1c-6a4d-4e3f-9b2a-7c5d1e0f3a9b",
+      "boxHex": "0133202f87ce4ff20cbcd0f2e48c8c7f263d11a3609c673b8c7eae56653769c12f6666666666666666666666669a92732ff9dd4addc503c7bd42b0ffd35dd1c4ace52cbbeed922083ec550b4af51850ad8dc11195d8dc18c7fcd29602e297cfd706957c349893b43371c83ffd76d50c314bf3c1d3733267de233be26ea",
+      "expect": {
+        "accountKeyHex": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1"
+      }
+    },
+    {
+      "id": "box-open/two-key-form-cut-short",
+      "kind": "account_store",
+      "call": "boxOpen",
+      "why": "A box is 93 or 125 bytes; one byte short of the two-key box is refused by its length.",
+      "recipientSeedHex": "3333333333333333333333333333333333333333333333333333333333333333",
+      "approverKeyHex": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+      "deviceId": "0f8e2b1c-6a4d-4e3f-9b2a-7c5d1e0f3a9b",
+      "boxHex": "0133202f87ce4ff20cbcd0f2e48c8c7f263d11a3609c673b8c7eae56653769c12f6666666666666666666666669a92732ff9dd4addc503c7bd42b0ffd35dd1c4ace52cbbeed922083ec550b4af51850ad8dc11195d8dc18c7fcd29602e297cfd706957c349893b43371c83ffd76d50c314bf3c1d3733267de233be26",
+      "expectError": "an account key box must be exactly 93 or 125 bytes, got 124"
+    },
+    {
+      "id": "box-accept-hybrid/two-key-form-under-the-switch",
+      "kind": "account_store",
+      "call": "boxAcceptHybrid",
+      "why": "The door a client calls opens the two-key box under the device's own switch, to all 64 bytes.",
+      "recipientSeedHex": "3333333333333333333333333333333333333333333333333333333333333333",
+      "approverKeyHex": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+      "deviceId": "0f8e2b1c-6a4d-4e3f-9b2a-7c5d1e0f3a9b",
+      "boxHex": "0133202f87ce4ff20cbcd0f2e48c8c7f263d11a3609c673b8c7eae56653769c12f6666666666666666666666669a92732ff9dd4addc503c7bd42b0ffd35dd1c4ace52cbbeed922083ec550b4af51850ad8dc11195d8dc18c7fcd29602e297cfd706957c349893b43371c83ffd76d50c314bf3c1d3733267de233be26ea",
+      "serverApprovalAllowed": true,
+      "expect": {
+        "accountKeyHex": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1"
+      }
     }
   ]
 }

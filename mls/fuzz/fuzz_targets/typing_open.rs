@@ -33,9 +33,11 @@ mod common;
 use std::cell::{Cell, RefCell};
 
 use libfuzzer_sys::fuzz_target;
+use openmls_rust_crypto::RustCrypto;
+use openmls_traits::crypto::OpenMlsCrypto;
+use openmls_traits::types::SignatureScheme;
 use peachy_mls_core::call::CALL_LIVE_MAX_SKEW_MS;
 use peachy_mls_core::issuer::device_key_pair;
-use peachy_mls_core::steward::sign_statement;
 use peachy_mls_core::typing::{
     encode_typing, open_typing_wire, parse_typing, seal_typing_wire, typing_signature_holds,
     typing_statement, TypingFrame, TYPING_EXPORTER_LABEL, TYPING_KEY_BYTES,
@@ -143,7 +145,10 @@ fuzz_target!(|data: &[u8]| {
                 };
                 let signed_epoch = epoch.wrapping_add(u64::from(*epoch_delta));
                 let statement = typing_statement(common::GROUP, signed_epoch, &words);
-                words.signature = Some(sign_statement(&SEED, &statement));
+                let signature = RustCrypto::default()
+                    .sign(SignatureScheme::ED25519, &statement, &SEED)
+                    .expect("the leaf signs");
+                words.signature = Some(signature.try_into().expect("64 bytes"));
                 let text = encode_typing(&words);
                 let changed = common::mutate(text.as_bytes(), spec);
                 let unchanged = changed == text.as_bytes();

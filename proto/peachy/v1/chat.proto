@@ -52,17 +52,56 @@ message User {
   // pchy.app/u/<public_id> when they have no handle.
   string public_id = 12;
   string public_name = 13;
+
+  // What the account is. Unset reads as a person. A row of kind USER_KIND_BOT
+  // reaches only a client the server serves bots to (docs/bots.md, Conventions).
+  UserKind kind = 14;
+
+  // Set only when kind is USER_KIND_BOT. A bot has no phone; handle, display_name
+  // and avatar_url are its listing's.
+  BotSummary bot = 15;
+  AccountOrganization organization = 20;
+}
+
+message AccountOrganization {
+  string id = 1;
+  string name = 2;
+  string handle = 3;
+  string logo_url = 4;
+  bool verified = 5;
+  bool sealed = 6;
+  bool first = 7;
 }
 
 message StartPhoneVerificationRequest {
+  reserved 2;
+
   // E.164. A national trunk prefix after the country code is tolerated; the server
   // canonicalizes the number and refuses one that cannot receive SMS.
   string phone = 1;
+  bool answers_checks = 3;
+  SignupPushToken push_token = 4;
+  string push_challenge = 5;
+  string captcha = 6;
+  bytes captcha_nonce = 7;
+}
+
+message SignupPushToken {
+  string apns_token = 1;
+  string apns_environment = 2;
+  string fcm_token = 3;
+}
+
+enum SignupCheck {
+  SIGNUP_CHECK_UNSPECIFIED = 0;
+  SIGNUP_CHECK_PUSH = 1;
+  SIGNUP_CHECK_CAPTCHA = 2;
 }
 
 message StartPhoneVerificationResponse {
   // The canonical E.164 number the code went to. Send this to VerifyPhone.
   string phone = 1;
+  SignupCheck check = 2;
 }
 
 message VerifyPhoneRequest {
@@ -270,7 +309,7 @@ message StepDeviceLinkRequest {
 message StepDeviceLinkResponse {}
 
 message RegisterDeviceRequest {
-  reserved 4;
+  reserved 4, 12;
   string install_id = 1;
   string platform = 2;
 
@@ -313,9 +352,11 @@ message RegisterDeviceRequest {
   // device key. A login new to the install's row is refused without a valid one.
   // Send it on every registration. See docs/identity.md, "Taking over a row".
   bytes key_proof = 10;
+  bytes restore_lock_token = 11;
 }
 
 message RegisterDeviceResponse {
+  reserved 8;
   Device device = 1;
 
   // The Peachy device credential binding this key to the account, a compact
@@ -457,6 +498,8 @@ message MlsKeyPackage {
 }
 
 message PublishKeyPackagesRequest {
+  reserved 3 to 4;
+
   // The caller's own unrevoked device, registered under the calling session and approved for the account.
   string device_id = 1;
   repeated MlsKeyPackage key_packages = 2;
@@ -472,7 +515,7 @@ message PublishKeyPackagesResponse {
 }
 
 message FetchKeyPackagesRequest {
-  reserved 2 to 3;
+  reserved 2 to 3, 6;
 
   // The accounts whose devices you are about to add. One package is consumed per
   // non-revoked device of each. Any signed-in caller may fetch for any existing
@@ -489,7 +532,7 @@ message FetchKeyPackagesRequest {
 }
 
 message FetchedKeyPackage {
-  reserved 7;
+  reserved 7 to 8;
   string user_id = 1;
   string device_id = 2;
   uint32 ciphersuite = 3;
@@ -526,6 +569,22 @@ message FetchKeyPackagesAnonymousRequest {
 message FetchKeyPackagesAnonymousResponse {
   repeated FetchedKeyPackage key_packages = 1;
   repeated string devices_without_packages = 2;
+}
+
+message ListPeopleDevicesRequest {
+  // At most 128 accounts.
+  repeated string user_ids = 1;
+}
+
+// One entry per account named, in the order named. A bot, an unknown account and
+// an account with no listed device all answer no devices.
+message ListPeopleDevicesResponse {
+  repeated PersonDevices people = 1;
+}
+
+message PersonDevices {
+  string user_id = 1;
+  repeated string device_ids = 2;
 }
 
 message KeyPackagePoolStatusRequest {}
@@ -602,6 +661,17 @@ message SubmitCommitRequest {
   // docs/delivery.md, Sending). Without a key for each, the call must carry a
   // session.
   repeated RecipientAccessKey access_keys = 11;
+  bytes stamp = 14;
+  repeated bytes stamp_set = 15;
+  string enroll_community_id = 16;
+  string enroll_organization_id = 17;
+  CommitScope scope = 18;
+  bool rewind = 19;
+}
+
+enum CommitScope {
+  COMMIT_SCOPE_UNSPECIFIED = 0;
+  COMMIT_SCOPE_OWN = 1;
 }
 
 message SubmitCommitResponse {
@@ -624,11 +694,13 @@ message SubmitCommitResponse {
 // Versions are dotted numbers compared component by component, a missing
 // component counting as 0. An empty answer means no minimum.
 message GetMinSupportedVersionRequest {
-  // "ios", "mac", "android", "web" or "protocol"; anything else is
+  // "ios", "mac", "android", "web", "protocol" or "bot"; anything else is
   // invalid_argument. For an app platform the answer is the official app's minimum,
   // so a client that is not an official app should not act on it. A client of its
-  // own asks "protocol", which has no minimum and answers the protocol floor. See
-  // docs/delivery.md.
+  // own asks "protocol", which has no minimum and answers the protocol floor. "bot"
+  // answers the oldest bot runtime the server serves, a version compared with the
+  // x-peachy-sdk header a bot session sends. See docs/delivery.md and
+  // docs/bots.md.
   string platform = 1;
 }
 
@@ -663,19 +735,195 @@ message ProtocolFloor {
   // server can turn a check on and never off; a name it does not know it ignores.
   // See docs/delivery.md.
   repeated string client_refusals = 4;
+
+  // The next scheduled retirement of a sealed format's version; unset when none is
+  // (none is today). A bot's runtime warns from 30 days before it.
+  FormatRetirement next_format_retirement = 5;
+
+  // The next raise of the bot minimum (GetMinSupportedVersion, platform "bot")
+  // the server has announced; unset when none is.
+  BotMinimum next_bot_minimum = 6;
+
+  // For each named sealed format (docs/bots.md, Format versions), the oldest
+  // version the server and Peachy's apps still take. A format absent from the map
+  // has never been retired; the map may be empty (no format is retired today). The
+  // same for every caller.
+  map<string, uint32> format_versions = 7;
+}
+
+// An announced raise of the bot minimum: from at on, a bot session whose runtime
+// is below version is to be refused (peachy-refusal: sdk-update-required). The
+// refusal itself follows GetMinSupportedVersion's answer for "bot".
+message BotMinimum {
+  string version = 1;
+  google.protobuf.Timestamp at = 2;
+}
+
+// One scheduled retirement of a sealed format's version.
+message FormatRetirement {
+  string format = 1;
+
+  // Refused from at on, with every version below it.
+  uint32 version = 2;
+  google.protobuf.Timestamp at = 3;
+}
+
+message GetRemoteConfigRequest {}
+
+message GetRemoteConfigResponse {
+  RemoteConfig config = 1;
+
+  // The server's clock when it answered. A device keeps the skew for not_before.
+  google.protobuf.Timestamp server_time = 2;
+}
+
+// The remote flag document. A device evaluates it against the registry of flags
+// compiled into it: a name the registry lacks, or a kind that differs from the
+// registry's, is ignored and the compiled default stands. See docs/mls-core.md,
+// Remote flags.
+message RemoteConfig {
+  // SHA-256 over the deterministic serialization of a RemoteConfig holding only
+  // flags, sorted by name. A client compares it to skip work; it is never sent back.
+  bytes digest = 1;
+  repeated RemoteFlag flags = 2;
+
+  // How often to fetch again. A client clamps it to 600 through 21600 seconds.
+  uint32 refresh_seconds = 3;
+}
+
+// One rule, applied only when its name is in the device's registry with the same kind.
+message RemoteFlag {
+  // ^[a-z0-9_.]{1,64}$
+  string name = 1;
+  RemoteFlagKind kind = 2;
+
+  // False: off for everyone.
+  bool on = 3;
+
+  // The share of accounts it is on for, when on; 1000000 is everyone. docs/mls-core.md gives the bucket.
+  uint32 parts_per_million = 4;
+
+  // Off below these builds, per platform.
+  repeated PlatformBuild min_builds = 5;
+
+  // Off on exactly these builds.
+  repeated PlatformBuild except_builds = 6;
+
+  // Non-empty: on only in these channels.
+  repeated ReleaseChannel channels = 7;
+
+  // When set: off before this server time.
+  google.protobuf.Timestamp not_before = 8;
+}
+
+enum RemoteFlagKind {
+  REMOTE_FLAG_KIND_UNSPECIFIED = 0;
+
+  // Compiled default off; the document turns it on.
+  REMOTE_FLAG_KIND_ROLLOUT = 1;
+
+  // Compiled default on; the document turns it off.
+  REMOTE_FLAG_KIND_KILL = 2;
+
+  // Compiled default off; once on for a device, on for good.
+  REMOTE_FLAG_KIND_ONE_WAY = 3;
+}
+
+// A build of one platform.
+message PlatformBuild {
+  // "ios", "mac", "android" or "web".
+  string platform = 1;
+
+  // A native build number ("2400"), compared as an integer, or a web build stamp ("20261120.1300"), compared as a string.
+  string build = 2;
+}
+
+// How a build was distributed. A rule that lists channels is off in every other.
+enum ReleaseChannel {
+  RELEASE_CHANNEL_UNSPECIFIED = 0;
+
+  // A debug build or a test run.
+  RELEASE_CHANNEL_DEBUG = 1;
+
+  // An official iOS or macOS app's beta build.
+  RELEASE_CHANNEL_TESTFLIGHT = 2;
+
+  // An official iOS or macOS app's store release.
+  RELEASE_CHANNEL_APP_STORE = 3;
+
+  // An official Android app's store release, whatever its track.
+  RELEASE_CHANNEL_PLAY = 4;
+
+  // The web client.
+  RELEASE_CHANNEL_WEB = 5;
 }
 
 message GetMeRequest {}
 
 message GetMeResponse {
-  reserved 2;
+  reserved 2, 6;
   User user = 1;
 
   // Where sealed objects are served from, with no trailing slash. A group photo is
   // referenced from the group's own MLS state by object key; a member downloads it
   // from <media_base_url>/<object_key>.
   string media_base_url = 3;
+
+  // What this account may start, by gate name. For this protocol: "bots.read"
+  // (this client may write formats only clients that read bots read),
+  // "bots.mentions" (a chat of its own with a bot) and "bots.reading" (adding a
+  // bot to a chat). Other names gate rpcs outside this protocol; a client ignores
+  // names it does not know. A client offers what a gate starts only while the gate
+  // is listed, and the server refuses the gate's doors too. Responding to
+  // a bot (Remove, Leave, Report, Block) is never gated. Empty while bots are
+  // paused, and for a client the server does not serve bots to. See docs/bots.md,
+  // Gates.
+  repeated string feature_gates = 4;
+
+  // True while Peachy has paused bots everywhere: a client offers no add and no
+  // new chat with a bot and draws every bot as paused, while Remove, Leave, Report
+  // and Block keep working. A change pokes STATE_DOMAIN_BOTS. Set only for a
+  // client the server serves bots to.
+  bool bots_paused = 5;
 }
+
+// A report. Blocking is not here (docs/account-store.md; the blocks the server
+// holds are in docs/metadata.md).
+message ReportUserRequest {
+  reserved 2, 6 to 11;
+
+  // The person or bot the report is about. Empty only for a concern about nothing
+  // in particular: then reason is required, and message_id and quoted_body must be
+  // empty.
+  string user_id = 1;
+
+  // Optional free text from the reporter; the first 2000 characters are kept.
+  string reason = 3;
+
+  // Optional: the sealed message being reported, by the id the reporter's device
+  // holds (a UUID). The server holds no copy of a sealed message and keeps no
+  // record of this id; naming one is what allows quoted_body.
+  string message_id = 4;
+
+  // The reported message's words, as the reporter's device decrypted them, sent
+  // only when the reporter chooses to include them, and only beside message_id.
+  // The server cannot check them against the ciphertext.
+  string quoted_body = 5;
+
+  // On a report of a bot or of an organization's account: "spam", "harmful",
+  // "reads_more", "impersonation" or "other". Empty or unknown counts as "other".
+  // Ignored on a report of a person.
+  string category = 12;
+
+  // The latest MailboxEnvelope.report_token the reporter's device kept from the
+  // reported account, if any. The server checks it against the hash it kept and
+  // spends it. Only a report carrying a matching token can count toward an
+  // automatic hold on the reported account; without one, or with one that does
+  // not match or is not 32 bytes, the report is filed for a person to read.
+  bytes report_token = 20;
+}
+
+message ReportUserResponse {}
 
 message GetUsersRequest {
   repeated string user_ids = 1;
@@ -823,7 +1071,7 @@ enum MailboxKind {
 
 // One envelope in a device's mailbox. It names no conversation: the device finds out by opening it.
 message MailboxEnvelope {
-  reserved 3, 6 to 8, 10;
+  reserved 3, 6 to 10;
   string id = 1;
   MailboxKind kind = 2;
   bytes payload = 4;
@@ -831,7 +1079,14 @@ message MailboxEnvelope {
   // When the server received the send. Orders messages across senders; the
   // sender's own clock travels inside the ciphertext.
   google.protobuf.Timestamp received_at = 5;
-  bytes commit_stamp = 9;
+
+  // Set only on an envelope from an identified send (one made with the sender's
+  // session rather than access keys): 32 opaque bytes, one per recipient account,
+  // the same on each of its devices. A device keeps the latest per sender and may
+  // hand it back in ReportUserRequest.report_token. The server keeps only a hash,
+  // bound to this envelope, the sender and the recipient. Empty on every other
+  // envelope.
+  bytes report_token = 11;
 }
 
 // One device a sender addresses. The MLS tree names every member's devices, so
@@ -902,6 +1157,20 @@ message SendSealedResponse {
   // the core's remove_stale_leaf, and forget each ten minutes after it was last
   // listed. See docs/delivery.md.
   repeated string retired_device_ids = 5;
+
+  // Named devices this send left out: nothing was delivered to them, and the send
+  // succeeded for everyone else (docs/bots.md, Throttling). They are bot devices
+  // the server may not deliver to now (past a delivery limit or its mailbox cap, a
+  // bot that is paused or otherwise not active, one some person the send names may
+  // not reach yet, or every bot while bots are paused), and, on a bot's own send,
+  // the devices of accounts the bot may not reach. A person's device does nothing
+  // about them; a send to a bot alone is refused instead.
+  repeated string throttled_device_ids = 6;
+  Placement placement = 7;
+}
+
+message Placement {
+  repeated string device_ids = 1;
 }
 
 message FetchMailboxRequest {
@@ -931,6 +1200,7 @@ message FetchMailboxResponse {
   // The server holds notifications for this session that are not in the mailbox.
   // A client of this protocol alone may ignore it.
   bool notices_waiting = 5;
+  uint64 acked_count = 6;
 }
 
 message AckMailboxRequest {
@@ -941,7 +1211,9 @@ message AckMailboxRequest {
   repeated string ids = 2;
 }
 
-message AckMailboxResponse {}
+message AckMailboxResponse {
+  uint64 acked_count = 1;
+}
 
 message SendSelfNoteRequest {
   // Sealed under the account key. At most 1 MiB.
@@ -1109,7 +1381,7 @@ message StateChangedEvent {
 }
 
 message CreateHandleRequest {
-  reserved 3 to 4;
+  reserved 3 to 6;
 
   // SHA-256("peachy handle v1" || group id), 32 bytes. See docs/delivery.md.
   bytes handle = 1;
@@ -1160,6 +1432,7 @@ message ConversationHead {
   // SHA-256 of this epoch's send key. A member compares it with its own send key's
   // hash to tell whether its tree is the one the server accepted.
   bytes verifier = 3;
+  bytes stamp_set_digest = 4;
 }
 
 message FetchConversationHeadResponse {
@@ -1222,6 +1495,262 @@ message IssueCallTokensResponse {
   // Each blinded message's blind signature (256 bytes), in request order.
   repeated bytes blind_signatures = 1;
 }
+
+enum UserKind {
+  USER_KIND_UNSPECIFIED = 0;
+  USER_KIND_PERSON = 1;
+  USER_KIND_BOT = 2;
+
+  // An organization's account that no code runs: a handle, a name and a face,
+  // with no device. Nobody can message it, mention it or add it to a chat.
+  USER_KIND_ORGANIZATION_ACCOUNT = 3;
+}
+
+// Who owns a bot: a person or an organization.
+enum BotOwnerKind {
+  BOT_OWNER_KIND_UNSPECIFIED = 0;
+  BOT_OWNER_KIND_PERSON = 1;
+  BOT_OWNER_KIND_ORGANIZATION = 2;
+}
+
+enum BotStatus {
+  BOT_STATUS_UNSPECIFIED = 0;
+  BOT_STATUS_ACTIVE = 1;
+
+  // Paused by its owner: the server delivers it no message, and members' devices address it only commits and Welcomes.
+  BOT_STATUS_PAUSED = 2;
+
+  // By review or with its organization. Device revoked.
+  BOT_STATUS_SUSPENDED = 3;
+
+  // Deleted by its owner. Its device is revoked; GetBot by bot_id answers its card if out of development.
+  BOT_STATUS_DELETED = 4;
+}
+
+// What a bot may do in a chat beyond reading it and answering a mention of it.
+// Granted per chat in the group's own sealed state, never told to the server.
+// See docs/bots.md.
+enum BotGrant {
+  BOT_GRANT_UNSPECIFIED = 0;
+
+  // Post on its own: its own messages, and replies to anything but a mention of it.
+  BOT_GRANT_POST = 1;
+
+  // React to messages.
+  BOT_GRANT_REACT = 2;
+
+  // Take part in the chat's calls.
+  BOT_GRANT_CALL = 3;
+}
+
+// A bot as its User row carries it: enough to draw its name line without a GetBot.
+message BotSummary {
+  reserved 6;
+  BotOwnerKind owner_kind = 1;
+
+  // As Bot.owner_id.
+  string owner_id = 2;
+  string owner_name = 3;
+  string owner_handle = 4;
+
+  // As Bot.verified.
+  bool verified = 5;
+  BotStatus status = 7;
+
+  // As Bot.development.
+  bool development = 8;
+
+  // As Bot.owner_avatar_url.
+  string owner_avatar_url = 9;
+}
+
+// One command a bot offers in the @ picker, e.g. "/plan <where>".
+message BotCommand {
+  reserved 4;
+
+  // [a-z0-9_]{1,32}, without the slash.
+  string name = 1;
+
+  // What the command takes, drawn after the name.
+  string blanks = 2;
+  string description = 3;
+
+  // Offered in a person's own chat with the bot.
+  bool works_in_dm = 5;
+}
+
+// Who may reach the bot. The server enforces first contact (it hands the bot's
+// key packages only to accounts its reach admits); the bot's runtime checks it
+// again on every invitation and message.
+message BotReach {
+  reserved 2;
+
+  // Anyone may reach it. Always false for a development bot.
+  bool anyone = 1;
+
+  // The owner's words for who may reach it.
+  string summary = 3;
+}
+
+// A bot's public listing, drawn on its page and in pickers. destination,
+// retention and policy_url are its privacy label, in the owner's words, drawn as
+// such; a development bot has none.
+message BotListing {
+  reserved 5, 7 to 8;
+  string handle = 1;
+  string name = 2;
+  string tagline = 3;
+  string about = 4;
+  repeated BotCommand commands = 6;
+
+  // Where messages go.
+  string destination = 9;
+
+  // How long it keeps them.
+  string retention = 10;
+  string policy_url = 11;
+  repeated BotGrant grants_requested = 12;
+
+  // The requested grants an add cannot turn off; a subset of grants_requested.
+  repeated BotGrant grants_required = 13;
+  BotReach reach = 14;
+
+  // Listed in the directory and search.
+  bool listed = 15;
+}
+
+// A bot device the server revoked, and when.
+message RevokedBotDevice {
+  string device_id = 1;
+  google.protobuf.Timestamp revoked_at = 2;
+}
+
+// What only the bot's own session, and whoever runs the bot, is given.
+message BotOwnerView {
+  reserved 1 to 9, 11 to 17;
+
+  // The account and organization ids the reach names, resolved when the listing
+  // was saved; empty while anyone may reach it. For a development bot, those who
+  // run it and its accepted testers. The bot checks an inviter or a sender against
+  // these.
+  repeated string reach_actor_ids = 10;
+
+  // As GetMeResponse.media_base_url, which a bot's session cannot call.
+  string media_base_url = 18;
+}
+
+// A bot's card (GetBot). See docs/bots.md.
+message Bot {
+  reserved 10, 12;
+
+  // The bot's public row, of kind USER_KIND_BOT.
+  User user = 1;
+  BotListing listing = 2;
+
+  // Who owns it: the server's word. No credential or signature carries it.
+  BotOwnerKind owner_kind = 3;
+
+  // The owning person's account id, or the organization's id.
+  string owner_id = 4;
+  string owner_name = 5;
+  string owner_handle = 6;
+
+  // Peachy verified the owner.
+  bool verified = 7;
+
+  // Bumped whenever something a person agreed to changes: the privacy label, the
+  // requested or required grants, or the owner. A device asks again before its
+  // next send to the bot.
+  uint32 label_version = 8;
+
+  // Unset reads as active.
+  BotStatus status = 9;
+
+  // Every device of the bot revoked while its credential could still verify,
+  // newest first. Members' devices remove its leaf.
+  repeated RevokedBotDevice revoked_devices = 11;
+
+  // Unset unless the caller is the bot's own session or runs the bot.
+  BotOwnerView owner_view = 13;
+
+  // A development bot: no privacy label, never listed or searched, and reachable
+  // only by those who run it and up to 10 testers who accepted. Drawn as in
+  // development wherever it is named.
+  bool development = 14;
+
+  // While an owner change waits, the next owner; the owner fields above still
+  // name the current one. A device takes pending_owner as the owner from
+  // effective_at on, from what it already holds and without a fetch.
+  BotPendingOwner pending_owner = 15;
+
+  // When pending_owner takes over. Once it has, pending_owner is unset and this
+  // stays: when the current owner took over. Unset for a bot that never changed
+  // owners.
+  google.protobuf.Timestamp effective_at = 16;
+
+  // The owner's public photo (a person's avatar or an organization's logo),
+  // served like User.avatar_url. Empty when none is shown.
+  string owner_avatar_url = 17;
+}
+
+// The owner a waiting change hands the bot to, described as Bot describes its current owner.
+message BotPendingOwner {
+  BotOwnerKind owner_kind = 1;
+  string owner_id = 2;
+  string owner_name = 3;
+  string owner_handle = 4;
+  bool verified = 5;
+}
+
+// bot_id, handle, or both. With both, the card answers only when handle is that
+// bot's own handle now, and is not_found otherwise.
+message GetBotRequest {
+  // The bot's account id.
+  string bot_id = 1;
+  string handle = 2;
+}
+
+message GetBotResponse {
+  Bot bot = 1;
+}
+
+message RedeemBotConnectCodeRequest {
+  // The one-time connect code the bot's owner made.
+  string code = 1;
+
+  // The bot runtime's version.
+  string sdk_version = 2;
+
+  // The bot the runtime's store already holds, when it links that bot again. A
+  // code for another bot is then refused before anything is revoked, and stays
+  // unused. Empty for a first link.
+  string expected_bot_id = 3;
+}
+
+message RedeemBotConnectCodeResponse {
+  // The bot's bearer token, starting "pbt_". Returned once; the server keeps only
+  // a hash.
+  string bot_token = 1;
+
+  // The bot's account id.
+  string bot_id = 2;
+  string handle = 3;
+}
+
+message ReportBotCommitRequest {
+  string bot_id = 1;
+
+  // The core's deny code for the refusal (docs/bots.md, The core's bot rules).
+  uint32 deny_code = 2;
+
+  // The conversation's handle, 32 bytes.
+  bytes handle = 3;
+
+  // The epoch the refused commit was sent at.
+  uint64 epoch = 4;
+}
+
+message ReportBotCommitResponse {}
 
 // The Peachy client protocol, served over Connect (HTTP POST, binary protobuf or
 // JSON) at https://api.pchy.app under /peachy.v1.ChatService/<Method>.
@@ -1308,6 +1837,13 @@ service ChatService {
   // and gets an empty handout.
   rpc FetchKeyPackagesAnonymous(FetchKeyPackagesAnonymousRequest) returns (FetchKeyPackagesAnonymousResponse);
 
+  // The device ids a sealed send to each named account reaches, without spending
+  // a KeyPackage: the same devices FetchKeyPackages would hand a package each.
+  // For a device asking back into a group it holds nothing of, and for checking
+  // that an admin's committing device is still listed. Names no group and seats
+  // nobody. Metered per caller, one token per account named.
+  rpc ListPeopleDevices(ListPeopleDevicesRequest) returns (ListPeopleDevicesResponse);
+
   // Set or rotate the caller's 16-byte access key. The server keeps only its SHA-256.
   rpc SetAccessKey(SetAccessKeyRequest) returns (SetAccessKeyResponse);
 
@@ -1330,6 +1866,12 @@ service ChatService {
 
   // SESSIONLESS. Each platform's minimum supported client version, and the protocol floor.
   rpc GetMinSupportedVersion(GetMinSupportedVersionRequest) returns (GetMinSupportedVersionResponse);
+
+  // SESSIONLESS, and the same answer for every caller: the remote flag document.
+  // Each device evaluates it itself (docs/mls-core.md, Remote flags). A person's
+  // session sent with the call is not read; a bot's token is refused
+  // (permission_denied), so a bot asks with no session.
+  rpc GetRemoteConfig(GetRemoteConfigRequest) returns (GetRemoteConfigResponse);
 
   // The caller's own account.
   rpc GetMe(GetMeRequest) returns (GetMeResponse);
@@ -1359,6 +1901,11 @@ service ChatService {
   // @handle, without its actor id. With a session it is identified (metered per caller) and is the
   // only form that answers with an actor id.
   rpc GetUserByHandle(GetUserByHandleRequest) returns (GetUserByHandleResponse);
+
+  // File a report about a person or a bot, optionally about one sealed message,
+  // for Peachy's review. Works while bots are paused. The server may meter it per
+  // caller (resource_exhausted). A bot's session is refused (permission_denied).
+  rpc ReportUser(ReportUserRequest) returns (ReportUserResponse);
 
   // SESSIONLESS, metered per IP. Several accounts' public rows at once (no phone),
   // for keeping the people a device holds current. The rows are the same for every
@@ -1435,4 +1982,39 @@ service ChatService {
   // server learns who asked for how many of which purpose, and keeps only each
   // account's count and last ask, for about a day.
   rpc IssueCallTokens(IssueCallTokensRequest) returns (IssueCallTokensResponse);
+
+  // A bot's card, by bot_id or handle. See docs/bots.md.
+  //
+  // Signed in, it answers a person's device and any bot's session; a client the
+  // server does not serve bots to gets not_found (docs/bots.md, Conventions).
+  // owner_view goes only to the bot's own session and to whoever runs the bot. A
+  // development bot not deleted answers by bot_id to anyone signed in: its public
+  // card to its testers and to the people of a chat it sits in, and to anyone else
+  // only user, listing.name, listing.handle and development. By handle it answers
+  // only those who run or test it.
+  //
+  // With no session it answers only a listed, active bot that is not in
+  // development, never with owner_view, metered per IP.
+  //
+  // While bots are paused it answers failed_precondition (peachy-refusal:
+  // bots-off) where a listed, active bot holds the id or handle, and not_found
+  // otherwise. A device never removes a seated bot because of not_found: only the
+  // deleted status means deleted.
+  rpc GetBot(GetBotRequest) returns (GetBotResponse);
+
+  // SESSIONLESS: the code is the authorization. A bot's runtime trades the
+  // one-time connect code its owner made for the bot's token, which authorizes
+  // the bot's own session from then on. See docs/bots.md, Bot accounts.
+  rpc RedeemBotConnectCode(RedeemBotConnectCodeRequest) returns (RedeemBotConnectCodeResponse);
+
+  // A member's device refused a commit made by a bot's leaf: tell the server which
+  // bot, the core's deny code, the conversation's handle and the commit's epoch.
+  // No group id or content travels. It counts only when the bot's device sent a
+  // commit at that epoch in that handle within the last hour, addressed to the
+  // caller; at most once per reporting account, bot and handle a day; and while
+  // the reporting account has fewer than a daily cap of counted reports. A report
+  // that does not count is dropped without an error. Metered per caller
+  // (resource_exhausted); a bot's session is refused (permission_denied). See
+  // docs/bots.md.
+  rpc ReportBotCommit(ReportBotCommitRequest) returns (ReportBotCommitResponse);
 }

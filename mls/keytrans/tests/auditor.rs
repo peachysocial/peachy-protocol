@@ -3,7 +3,12 @@
 //! accepted and every head the auditor signs is one the log accepts, while
 //! every tampered, replayed, reordered, forked or equivocating entry is
 //! refused with the check it breaks, and leaves the auditor where it was.
-//! Handoffs and cold starts resume one lineage only.
+//! Every instance replays from the first entry: a handoff is recorded only
+//! over the state the successor computed itself, and a cold start confirms
+//! its predecessor's head over its own root. A long-lived external
+//! auditor also checks the log's signature on every entry, resumes from its
+//! own state or its own published head, and compares other auditors' heads
+//! with its own roots.
 
 #![cfg(all(feature = "prover", feature = "auditor"))]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -12,14 +17,17 @@ mod prover_support;
 
 use std::collections::BTreeMap;
 
-use peachy_keytrans::auditor::{AuditError, Auditor, Checkpoint, Handoff};
+use peachy_keytrans::auditor::{
+    sign_rotation, AuditError, Auditor, Checkpoint, Handoff, RecentRoot,
+};
 use peachy_keytrans::codec::{decode, encode};
-use peachy_keytrans::head::verify_auditor_tree_head;
+use peachy_keytrans::head::{sign_tree_head, verify_auditor_tree_head};
 use peachy_keytrans::prefix_proof::EMPTY;
 use peachy_keytrans::prefix_tree::{insert, prove, PrefixNode};
 use peachy_keytrans::profile::values::AuditorInstance;
 use peachy_keytrans::prover::Storage;
 use peachy_keytrans::suite::{Hash, SecretKey};
+use peachy_keytrans::verify::verify_rotation;
 use peachy_keytrans::wire::{
     AuditorUpdate, Configuration, LogEntry, ModeConfig, PrefixLeaf, PrefixSearchOutcome,
 };
@@ -554,9 +562,21 @@ fn successor_key() -> [u8; 32] {
         .to_bytes()
 }
 
+/// A successor on `w`'s first configuration, replayed from the first entry
+/// to `upto`.
+fn successor_on(w: &World, upto: u64) -> Auditor {
+    caught_up_as(
+        w,
+        upto,
+        &SUCCESSOR_SEED,
+        &config_for(&w.configs[0], &SUCCESSOR_SEED, 0),
+    )
+}
+
 #[test]
-fn a_successor_resumes_from_a_handoff_at_every_size() {
+fn a_successor_replays_from_the_first_entry_and_confirms_a_handoff_at_every_size() {
     let w = World::random(9, 40, 8);
+    let config = config_for(&w.configs[0], &SUCCESSOR_SEED, 0);
     for size in 1..w.n() {
         let mut old = caught_up(&w, size);
         let handoff = old.hand_off(&successor_key()).unwrap();
@@ -565,38 +585,40 @@ fn a_successor_resumes_from_a_handoff_at_every_size() {
         let cp = Checkpoint::from_bytes(&handoff.checkpoint.to_bytes().unwrap()).unwrap();
         assert_eq!(cp, handoff.checkpoint);
         assert_eq!(cp.tree_size, size);
-        for start in [0, size] {
-            let config = config_for(&w.configs[0], &SUCCESSOR_SEED, start);
-            let mut new =
-                Auditor::resume(&SUCCESSOR_SEED, config.clone(), &w.configs[0], &handoff).unwrap();
-            assert_eq!(new.tree_size(), size);
-            assert_eq!(new.root().unwrap(), w.prover.root(size).unwrap());
-            for x in size..w.n() {
-                let (u, e) = feed(&w, x);
-                new.apply(x, &u, Some(&e)).unwrap();
-            }
-            let head = new.sign_head().unwrap();
-            verify_auditor_tree_head(
-                &head.auditor_tree_head,
-                &config,
-                &w.prover.root(w.n()).unwrap(),
-            )
-            .unwrap();
-            assert_eq!(
-                new.instance(77),
-                AuditorInstance {
-                    boot_time: 77,
-                    start_position: start,
-                    predecessor_key: Some(SecretKey::from_seed(&SEED).public_key().to_bytes()),
-                    handoff_sig: Some(handoff.signature),
-                }
-            );
+        let mut new = successor_on(&w, size);
+        new.confirm_handoff(&w.configs[0], &handoff).unwrap();
+        assert_eq!(new.tree_size(), size);
+        assert_eq!(new.root().unwrap(), w.prover.root(size).unwrap());
+        for x in size..w.n() {
+            let (u, e) = feed(&w, x);
+            new.apply(x, &u, Some(&e)).unwrap();
         }
+        let head = new.sign_head().unwrap();
+        verify_auditor_tree_head(
+            &head.auditor_tree_head,
+            &config,
+            &w.prover.root(w.n()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            new.instance(77),
+            AuditorInstance {
+                boot_time: 77,
+                start_position: 0,
+                predecessor_key: Some(SecretKey::from_seed(&SEED).public_key().to_bytes()),
+                handoff_sig: Some(handoff.signature),
+            }
+        );
+        // A confirmed handoff is recorded once.
+        assert!(matches!(
+            new.confirm_handoff(&w.configs[0], &handoff),
+            Err(AuditError::Handoff(_))
+        ));
     }
 }
 
 #[test]
-fn a_retired_instance_signs_and_applies_nothing() {
+fn handing_off_keeps_the_predecessor_signing_until_it_is_retired() {
     let mut w = fixed();
     let mut old = caught_up(&w, 4);
     let handoff = old.hand_off(&successor_key()).unwrap();
@@ -607,136 +629,179 @@ fn a_retired_instance_signs_and_applies_nothing() {
             auditor_tree_head: handoff.head.clone(),
         })
         .unwrap();
-    assert!(old.is_retired());
+    // Not retired by the handoff: it goes on verifying and signing the one
+    // lineage, so a successor that never comes up leaves it running.
+    assert!(!old.is_retired());
     let (u, e) = feed(&w, 4);
-    assert_eq!(old.apply(4, &u, Some(&e)), Err(AuditError::Retired));
+    old.apply(4, &u, Some(&e)).unwrap();
+    old.sign_head().unwrap();
+    // Retired by its host once the successor is live: nothing more.
+    old.retire();
+    assert!(old.is_retired());
+    let (u, e) = feed(&w, 5);
+    assert_eq!(old.apply(5, &u, Some(&e)), Err(AuditError::Retired));
     assert_eq!(old.sign_head(), Err(AuditError::Retired));
     let third = SecretKey::from_seed(&[10; 32]).public_key().to_bytes();
     assert_eq!(old.hand_off(&third).unwrap_err(), AuditError::Retired);
-    assert_eq!(old.tree_size(), 4);
+    assert_eq!(old.tree_size(), 5);
 }
 
 #[test]
-fn a_tampered_handoff_is_refused() {
+fn a_tampered_handoff_is_refused_and_changes_nothing() {
     let w = fixed();
     let mut old = caught_up(&w, 5);
     let good = old.hand_off(&successor_key()).unwrap();
     let pred = &w.configs[0];
-    let config = config_for(pred, &SUCCESSOR_SEED, 0);
-    Auditor::resume(&SUCCESSOR_SEED, config.clone(), pred, &good).unwrap();
+    // One successor takes every refusal below and still confirms the good
+    // handoff at the end: no refusal moved its state or recorded anything.
+    let mut new = successor_on(&w, 5);
+    let mut confirm = |h: &Handoff| new.confirm_handoff(pred, h).unwrap_err();
 
-    let resume =
-        |h: &Handoff| Auditor::resume(&SUCCESSOR_SEED, config.clone(), pred, h).unwrap_err();
-
-    // For another successor.
-    let other_seed = [11u8; 32];
-    assert_eq!(
-        Auditor::resume(&other_seed, config_for(pred, &other_seed, 0), pred, &good).unwrap_err(),
-        AuditError::Handoff("names another successor")
-    );
     // The handoff signature changed.
     let mut h = good.clone();
     h.signature[0] ^= 1;
-    assert_eq!(resume(&h), AuditError::Handoff("bad signature"));
-    // The successor key changed to match a different seed's, signature kept.
-    let mut h = good.clone();
-    h.successor_key = SecretKey::from_seed(&other_seed).public_key().to_bytes();
-    assert_eq!(
-        Auditor::resume(&other_seed, config_for(pred, &other_seed, 0), pred, &h).unwrap_err(),
-        AuditError::Handoff("bad signature")
-    );
-    // The checkpoint's last entry changed: another root.
+    assert_eq!(confirm(&h), AuditError::Handoff("bad signature"));
+    // The checkpoint's last entry changed.
     let mut h = good.clone();
     h.checkpoint.last.prefix_tree[0] ^= 1;
-    assert_eq!(resume(&h), AuditError::PredecessorHead("bad signature"));
-    // A preceding subtree value changed.
+    assert_eq!(
+        confirm(&h),
+        AuditError::Handoff("another rightmost entry than this instance verified")
+    );
+    // A preceding subtree value changed: another log of the same size.
     let mut h = good.clone();
     h.checkpoint.preceding[0][0] ^= 1;
-    assert_eq!(resume(&h), AuditError::PredecessorHead("bad signature"));
+    assert_eq!(
+        confirm(&h),
+        AuditError::Handoff("another log than this instance verified")
+    );
     // A preceding value dropped or added.
     let mut h = good.clone();
     h.checkpoint.preceding.pop();
-    assert!(matches!(resume(&h), AuditError::Checkpoint(_)));
+    assert!(matches!(confirm(&h), AuditError::Checkpoint(_)));
     let mut h = good.clone();
     h.checkpoint.preceding.push([1; 32]);
-    assert!(matches!(resume(&h), AuditError::Checkpoint(_)));
-    // The checkpoint moved to another size, with the head's size kept.
+    assert!(matches!(confirm(&h), AuditError::Checkpoint(_)));
+    // The checkpoint moved to another size.
     let mut h = good.clone();
     h.checkpoint.tree_size += 2;
-    assert!(matches!(resume(&h), AuditError::Checkpoint(_)));
+    assert_eq!(
+        confirm(&h),
+        AuditError::Handoff("covers another tree size than this instance verified")
+    );
     // The head's size or timestamp changed.
     let mut h = good.clone();
     h.head.tree_size -= 1;
     assert_eq!(
-        resume(&h),
+        confirm(&h),
         AuditError::PredecessorHead("covers another tree size")
     );
     let mut h = good.clone();
     h.head.timestamp -= 1;
     assert_eq!(
-        resume(&h),
+        confirm(&h),
         AuditError::PredecessorHead("not the rightmost entry's timestamp")
     );
     // The head's signature changed.
     let mut h = good.clone();
     h.head.signature[0] ^= 1;
-    assert_eq!(resume(&h), AuditError::PredecessorHead("bad signature"));
-    // A handoff checked against another predecessor's configuration.
+    assert_eq!(confirm(&h), AuditError::PredecessorHead("bad signature"));
+    // The successor key changed, signature kept.
+    let mut h = good.clone();
+    h.successor_key = SecretKey::from_seed(&[11; 32]).public_key().to_bytes();
+    assert_eq!(confirm(&h), AuditError::Handoff("names another successor"));
+    // Checked against another predecessor's configuration.
     assert_eq!(
-        Auditor::resume(&SUCCESSOR_SEED, config.clone(), &w.configs[1], &good).unwrap_err(),
+        new.confirm_handoff(&w.configs[1], &good).unwrap_err(),
         AuditError::PredecessorHead("bad signature")
     );
-    // A handoff for a forked checkpoint, signed by a key that is not the
-    // predecessor's: made by an impostor auditor on a fork.
-    let (wa, _) = forked(3);
-    let mut impostor = Auditor::new(&[12; 32], config_for(pred, &[12; 32], 0)).unwrap();
-    for x in 0..5 {
-        let (u, e) = feed(&wa, x);
-        impostor.apply(x, &u, Some(&e)).unwrap();
-    }
-    let forged = impostor.hand_off(&successor_key()).unwrap();
+    assert_eq!(new.tree_size(), 5);
+    assert_eq!(new.instance(0).predecessor_key, None);
+    new.confirm_handoff(pred, &good).unwrap();
+
+    // For another successor, replayed just as far.
+    let other_seed = [11u8; 32];
+    let mut other = caught_up_as(&w, 5, &other_seed, &config_for(pred, &other_seed, 0));
     assert_eq!(
-        resume(&forged),
-        AuditError::PredecessorHead("bad signature")
+        other.confirm_handoff(pred, &good).unwrap_err(),
+        AuditError::Handoff("names another successor")
+    );
+    // A successor short of the handoff, or past it.
+    let mut short = successor_on(&w, 4);
+    assert_eq!(
+        short.confirm_handoff(pred, &good).unwrap_err(),
+        AuditError::Handoff("covers another tree size than this instance verified")
+    );
+    let mut past = successor_on(&w, 6);
+    assert_eq!(
+        past.confirm_handoff(pred, &good).unwrap_err(),
+        AuditError::Handoff("covers another tree size than this instance verified")
+    );
+    // A successor that has not replayed at all.
+    let mut empty = successor_on(&w, 0);
+    assert_eq!(
+        empty.confirm_handoff(pred, &good).unwrap_err(),
+        AuditError::Handoff("covers another tree size than this instance verified")
     );
 }
 
 #[test]
-fn a_successor_configuration_outside_the_rules_is_refused() {
+fn a_handoff_over_another_log_is_refused_whoever_signed_it() {
+    // The log shows the successor one history (wb). A key the database names
+    // as the predecessor verified another history of the same length (wa)
+    // and hands off over it, signing everything correctly under its own key.
+    let (wa, wb) = forked(3);
+    let impostor_seed = [12u8; 32];
+    let impostor_config = config_for(&wa.configs[0], &impostor_seed, 0);
+    let mut impostor = caught_up_as(&wa, 5, &impostor_seed, &impostor_config);
+    let forged = impostor.hand_off(&successor_key()).unwrap();
+    let mut new = successor_on(&wb, 5);
+    assert_eq!(new.tree_size(), forged.checkpoint.tree_size);
+    let err = new.confirm_handoff(&impostor_config, &forged).unwrap_err();
+    assert!(
+        matches!(err, AuditError::Handoff(_) | AuditError::PredecessorHead(_)),
+        "{err:?}"
+    );
+    // Nothing recorded: the successor is a cold start on the log it verified.
+    assert_eq!(new.instance(0).predecessor_key, None);
+    assert_eq!(new.instance(0).handoff_sig, None);
+    assert_eq!(new.root().unwrap(), wb.prover.root(5).unwrap());
+}
+
+#[test]
+fn a_successor_outside_the_rules_is_refused() {
     let w = fixed();
-    let pred_start = 2;
-    // A predecessor that itself started at 2 (as a successor would).
-    let mut first = caught_up(&w, 2);
-    let mid_seed = [13u8; 32];
-    let mid_key = SecretKey::from_seed(&mid_seed).public_key().to_bytes();
-    let h0 = first.hand_off(&mid_key).unwrap();
-    let pred = config_for(&w.configs[0], &mid_seed, pred_start);
-    let mut mid = Auditor::resume(&mid_seed, pred.clone(), &w.configs[0], &h0).unwrap();
-    for x in 2..5 {
-        let (u, e) = feed(&w, x);
-        mid.apply(x, &u, Some(&e)).unwrap();
-    }
-    let handoff = mid.hand_off(&successor_key()).unwrap();
-    let try_start = |start: u64| {
-        Auditor::resume(
-            &SUCCESSOR_SEED,
-            config_for(&w.configs[0], &SUCCESSOR_SEED, start),
-            &pred,
-            &handoff,
-        )
-    };
-    // Below its predecessor's start, or past the checkpoint.
-    assert!(matches!(try_start(1), Err(AuditError::Configuration(_))));
-    assert!(matches!(try_start(6), Err(AuditError::Configuration(_))));
-    for start in 2..=5 {
-        try_start(start).unwrap();
+    let mut old = caught_up(&w, 5);
+    let handoff = old.hand_off(&successor_key()).unwrap();
+    // Every instance starts at 0: it verifies the log from the first entry.
+    for start in [1, 5] {
+        assert!(matches!(
+            Auditor::new(
+                &SUCCESSOR_SEED,
+                config_for(&w.configs[0], &SUCCESSOR_SEED, start)
+            ),
+            Err(AuditError::Configuration(_))
+        ));
     }
     // A configuration naming another log key.
-    let mut c = config_for(&w.configs[0], &SUCCESSOR_SEED, 3);
+    let mut c = config_for(&w.configs[0], &SUCCESSOR_SEED, 0);
     c.signature_public_key = vec![5; 32];
+    let mut elsewhere = caught_up_as(&w, 5, &SUCCESSOR_SEED, &c);
     assert!(matches!(
-        Auditor::resume(&SUCCESSOR_SEED, c, &pred, &handoff),
+        elsewhere.confirm_handoff(&w.configs[0], &handoff),
         Err(AuditError::Configuration(_))
+    ));
+    // A handoff naming the successor as its own predecessor.
+    let mut new = successor_on(&w, 5);
+    assert_eq!(
+        new.confirm_handoff(&config_for(&w.configs[0], &SUCCESSOR_SEED, 0), &handoff),
+        Err(AuditError::Handoff("names this instance's own key"))
+    );
+    // Not after the instance signed.
+    new.sign_head().unwrap();
+    assert!(matches!(
+        new.confirm_handoff(&w.configs[0], &handoff),
+        Err(AuditError::Handoff(_))
     ));
     // A handoff to oneself is never signed.
     let mut again = caught_up(&w, 3);
@@ -851,4 +916,342 @@ fn a_cold_start_fed_a_fork_fails_the_predecessors_head() {
         new.confirm_predecessor(&wa.configs[0], &head),
         Err(AuditError::PredecessorHead("bad signature"))
     );
+}
+
+// ---------------------------------------------------------------------------
+// External auditors: the log's signature, own state, other auditors
+// ---------------------------------------------------------------------------
+
+/// The log's key in the test world.
+const LOG_SEED: [u8; 32] = [1; 32];
+
+/// The log's signature at `x + 1` entries under `config`.
+fn log_signature(w: &World, config: &Configuration, x: u64) -> Vec<u8> {
+    let head = sign_tree_head(
+        &SecretKey::from_seed(&LOG_SEED),
+        std::slice::from_ref(config),
+        x + 1,
+        &w.prover.root(x + 1).unwrap(),
+    )
+    .unwrap();
+    head.signatures[0].signature.clone()
+}
+
+/// An external auditor (auditor 0's key) caught up to `upto` entries, each
+/// with the log's signature.
+fn signed_up(w: &World, upto: u64) -> Auditor {
+    let mut a = Auditor::new(&SEED, w.configs[0].clone())
+        .unwrap()
+        .with_first_signed(0);
+    for x in 0..upto {
+        let (u, e) = feed(w, x);
+        let sig = log_signature(w, &w.configs[0], x);
+        assert_eq!(a.apply_signed(x, &u, &e, &sig).unwrap(), e);
+    }
+    a
+}
+
+#[test]
+fn an_external_auditor_signs_only_what_the_log_signed() {
+    let mut w = fixed();
+    let mut a = signed_up(&w, w.n());
+    assert_eq!(a.root().unwrap(), w.prover.root(w.n()).unwrap());
+    assert_eq!(
+        a.last_log_signature().unwrap(),
+        &log_signature(&w, &w.configs[0], w.n() - 1)[..]
+    );
+    let head = a.sign_head_attested().unwrap();
+    w.prover.add_auditor_head(head).unwrap();
+}
+
+#[test]
+fn a_bad_log_signature_is_refused_and_changes_nothing() {
+    let w = fixed();
+    let mut a = signed_up(&w, 3);
+    let (u, e) = feed(&w, 3);
+    let mut sig = log_signature(&w, &w.configs[0], 3);
+    sig[0] ^= 1;
+    assert_eq!(
+        a.apply_signed(3, &u, &e, &sig),
+        Err(AuditError::LogSignature)
+    );
+    // Another auditor's configuration, or another size, is no signature
+    // for this one.
+    let other = log_signature(&w, &w.configs[1], 3);
+    assert_eq!(
+        a.apply_signed(3, &u, &e, &other),
+        Err(AuditError::LogSignature)
+    );
+    let shifted = log_signature(&w, &w.configs[0], 2);
+    assert_eq!(
+        a.apply_signed(3, &u, &e, &shifted),
+        Err(AuditError::LogSignature)
+    );
+    assert_eq!(a.tree_size(), 3);
+    // The state is as it was: the real one is taken.
+    let good = log_signature(&w, &w.configs[0], 3);
+    a.apply_signed(3, &u, &e, &good).unwrap();
+}
+
+#[test]
+fn no_head_at_a_size_the_log_did_not_sign() {
+    let w = fixed();
+    // Before the first signed position an entry may come unsigned, but the
+    // auditor signs nothing there.
+    let mut a = Auditor::new(&SEED, w.configs[0].clone())
+        .unwrap()
+        .with_first_signed(3);
+    for x in 0..3 {
+        let (u, e) = feed(&w, x);
+        a.apply_signed(x, &u, &e, &[]).unwrap();
+        assert_eq!(a.sign_head_attested(), Err(AuditError::NoLogSignature));
+    }
+    // From it on, an unsigned entry is a failed check.
+    let (u, e) = feed(&w, 3);
+    assert_eq!(
+        a.apply_signed(3, &u, &e, &[]),
+        Err(AuditError::NoLogSignature)
+    );
+    assert_eq!(a.tree_size(), 3);
+    a.apply_signed(3, &u, &e, &log_signature(&w, &w.configs[0], 3))
+        .unwrap();
+    a.sign_head_attested().unwrap();
+    // A plain apply after it leaves the new size unsigned.
+    let (u, e) = feed(&w, 4);
+    a.apply(4, &u, Some(&e)).unwrap();
+    assert_eq!(a.sign_head_attested(), Err(AuditError::NoLogSignature));
+    // An empty auditor signs nothing.
+    let mut empty = Auditor::new(&SEED, w.configs[0].clone()).unwrap();
+    assert_eq!(empty.sign_head_attested(), Err(AuditError::NoLogSignature));
+}
+
+#[test]
+fn a_long_lived_auditor_restores_from_its_own_state() {
+    let mut w = fixed();
+    let mut a = signed_up(&w, 4);
+    let head = a.sign_head_attested().unwrap().auditor_tree_head;
+    let checkpoint = a.checkpoint().unwrap();
+    let recent: Vec<RecentRoot> = a.recent_roots().to_vec();
+    let bytes = checkpoint.to_bytes().unwrap();
+    let mut b = Auditor::restore(
+        &SEED,
+        w.configs[0].clone(),
+        &Checkpoint::from_bytes(&bytes).unwrap(),
+        &head,
+        &recent,
+    )
+    .unwrap();
+    assert_eq!(b.last_signed(), Some(&head));
+    assert_eq!(b.recent_roots(), &recent[..]);
+    assert_eq!(b.root().unwrap(), a.root().unwrap());
+    // Nothing is signable until a signed entry is applied.
+    assert_eq!(b.sign_head_attested(), Err(AuditError::NoLogSignature));
+    for x in 4..w.n() {
+        let (u, e) = feed(&w, x);
+        b.apply_signed(x, &u, &e, &log_signature(&w, &w.configs[0], x))
+            .unwrap();
+    }
+    let later = b.sign_head_attested().unwrap();
+    w.prover.add_auditor_head(later).unwrap();
+    // The roots it held still answer.
+    for r in &recent {
+        assert_eq!(b.root_at(r.tree_size), Some(r.root));
+    }
+    // Without the recent roots, the checkpoint's own is kept.
+    let c = Auditor::restore(&SEED, w.configs[0].clone(), &checkpoint, &head, &[]).unwrap();
+    assert_eq!(c.root_at(4), Some(a.root().unwrap()));
+}
+
+#[test]
+fn restoring_under_another_head_is_refused() {
+    let w = fixed();
+    let mut a = signed_up(&w, 4);
+    let head = a.sign_head_attested().unwrap().auditor_tree_head;
+    let checkpoint = a.checkpoint().unwrap();
+    let config = w.configs[0].clone();
+    // A head at another size.
+    let mut earlier = signed_up(&w, 3);
+    let three = earlier.sign_head_attested().unwrap().auditor_tree_head;
+    assert!(matches!(
+        Auditor::restore(&SEED, config.clone(), &checkpoint, &three, &[]),
+        Err(AuditError::OwnHead(_))
+    ));
+    // Another timestamp, a bad signature, another key's head.
+    let mut bad = head.clone();
+    bad.timestamp += 1;
+    assert!(matches!(
+        Auditor::restore(&SEED, config.clone(), &checkpoint, &bad, &[]),
+        Err(AuditError::OwnHead(_))
+    ));
+    let mut bad = head.clone();
+    bad.signature[0] ^= 1;
+    assert!(matches!(
+        Auditor::restore(&SEED, config.clone(), &checkpoint, &bad, &[]),
+        Err(AuditError::OwnHead(_))
+    ));
+    let other = config_for(&config, &SUCCESSOR_SEED, 0);
+    let mut stranger = Auditor::new(&SUCCESSOR_SEED, other.clone()).unwrap();
+    for x in 0..4 {
+        let (u, e) = feed(&w, x);
+        stranger.apply(x, &u, Some(&e)).unwrap();
+    }
+    let theirs = stranger.sign_head().unwrap().auditor_tree_head;
+    assert!(matches!(
+        Auditor::restore(&SEED, config.clone(), &checkpoint, &theirs, &[]),
+        Err(AuditError::OwnHead(_))
+    ));
+    // A configuration naming another key, or another start.
+    assert!(matches!(
+        Auditor::restore(&SEED, other, &checkpoint, &head, &[]),
+        Err(AuditError::Configuration(_))
+    ));
+    assert!(matches!(
+        Auditor::restore(
+            &SEED,
+            config_for(&config, &SEED, 2),
+            &checkpoint,
+            &head,
+            &[]
+        ),
+        Err(AuditError::Configuration(_))
+    ));
+    // Recent roots out of order, past the checkpoint, or disagreeing there.
+    let recent = a.recent_roots().to_vec();
+    let mut reversed = recent.clone();
+    reversed.reverse();
+    assert!(Auditor::restore(&SEED, config.clone(), &checkpoint, &head, &reversed).is_err());
+    let mut wrong = recent.clone();
+    wrong.last_mut().unwrap().root[0] ^= 1;
+    assert!(Auditor::restore(&SEED, config.clone(), &checkpoint, &head, &wrong).is_err());
+    let mut past = recent;
+    let mut beyond = *past.last().unwrap();
+    beyond.tree_size += 1;
+    past.push(beyond);
+    assert!(Auditor::restore(&SEED, config, &checkpoint, &head, &past).is_err());
+}
+
+#[test]
+fn a_lost_state_confirms_its_own_head_before_signing() {
+    let w = fixed();
+    let mut a = signed_up(&w, 5);
+    let head = a.sign_head_attested().unwrap().auditor_tree_head;
+    // Replayed from the first entry to exactly the head's size.
+    let mut b = signed_up(&w, 4);
+    assert!(matches!(
+        b.confirm_own_head(&head),
+        Err(AuditError::OwnHead(_))
+    ));
+    let (u, e) = feed(&w, 4);
+    b.apply_signed(4, &u, &e, &log_signature(&w, &w.configs[0], 4))
+        .unwrap();
+    b.confirm_own_head(&head).unwrap();
+    assert_eq!(b.last_signed(), Some(&head));
+    // Only once, and never after signing.
+    assert!(b.confirm_own_head(&head).is_err());
+    let mut c = signed_up(&w, 5);
+    c.sign_head_attested().unwrap();
+    assert!(matches!(
+        c.confirm_own_head(&head),
+        Err(AuditError::OwnHead(_))
+    ));
+}
+
+#[test]
+fn a_lost_state_fed_a_fork_fails_its_own_head() {
+    let (wa, wb) = forked(4);
+    let mut a = Auditor::new(&SEED, wa.configs[0].clone()).unwrap();
+    for x in 0..6 {
+        let (u, e) = feed(&wa, x);
+        a.apply(x, &u, Some(&e)).unwrap();
+    }
+    let head = a.sign_head().unwrap().auditor_tree_head;
+    let mut b = Auditor::new(&SEED, wb.configs[0].clone()).unwrap();
+    for x in 0..6 {
+        let (u, e) = feed(&wb, x);
+        b.apply(x, &u, Some(&e)).unwrap();
+    }
+    assert!(matches!(
+        b.confirm_own_head(&head),
+        Err(AuditError::OwnHead(_))
+    ));
+}
+
+#[test]
+fn recent_roots_cover_the_lag_and_no_more() {
+    let mut w = World::new();
+    for i in 0..30 {
+        // 1.5 windows apart: the lag of ten windows keeps about seven.
+        w.append(WINDOW + WINDOW / 2, &[i % 4]);
+    }
+    let a = caught_up(&w, w.n());
+    let newest = w.ts(w.n() - 1);
+    for size in 1..=w.n() {
+        let kept = a.root_at(size);
+        if newest - w.ts(size - 1) <= 10 * WINDOW {
+            assert_eq!(kept, Some(w.prover.root(size).unwrap()), "{size}");
+        } else {
+            assert_eq!(kept, None, "{size}");
+        }
+    }
+    assert_eq!(a.root_at(0), None);
+    assert_eq!(a.root_at(w.n() + 1), None);
+}
+
+#[test]
+fn another_auditors_head_is_compared_with_this_ones_roots() {
+    let w = fixed();
+    let a = caught_up(&w, w.n());
+    let peer_key = w.auditors[1].public_key().to_bytes();
+    // Auditor 1 at size 5, over the same log.
+    let mut peer = Auditor::new(&[4; 32], w.configs[1].clone()).unwrap();
+    for x in 0..5 {
+        let (u, e) = feed(&w, x);
+        peer.apply(x, &u, Some(&e)).unwrap();
+    }
+    let head = peer.sign_head().unwrap().auditor_tree_head;
+    let root = peer.root().unwrap();
+    assert_eq!(a.check_peer_head(&peer_key, 0, &head, &root), Ok(Some(())));
+    // A file that does not verify over the root it states: no verdict.
+    let mut garbage = head.clone();
+    garbage.signature[0] ^= 1;
+    assert_eq!(a.check_peer_head(&peer_key, 0, &garbage, &root), Ok(None));
+    assert_eq!(a.check_peer_head(&peer_key, 0, &head, &[7; 32]), Ok(None));
+    // Under another start position the signature is over another
+    // configuration.
+    assert_eq!(a.check_peer_head(&peer_key, 1, &head, &root), Ok(None));
+    // A size this auditor holds no root for.
+    let behind = caught_up(&w, 4);
+    assert_eq!(behind.check_peer_head(&peer_key, 0, &head, &root), Ok(None));
+}
+
+#[test]
+fn an_authentic_head_over_another_root_is_a_fork() {
+    let (wa, wb) = forked(4);
+    let a = caught_up(&wa, 6);
+    let peer_key = wb.auditors[1].public_key().to_bytes();
+    let mut peer = Auditor::new(&[4; 32], wb.configs[1].clone()).unwrap();
+    for x in 0..6 {
+        let (u, e) = feed(&wb, x);
+        peer.apply(x, &u, Some(&e)).unwrap();
+    }
+    let head = peer.sign_head().unwrap().auditor_tree_head;
+    let root = peer.root().unwrap();
+    assert_eq!(
+        a.check_peer_head(&peer_key, 0, &head, &root),
+        Err(AuditError::PeerFork)
+    );
+}
+
+#[test]
+fn a_rotation_statement_names_one_key_for_one_slot() {
+    let old = SecretKey::from_seed(&SEED).public_key().to_bytes();
+    let new = SecretKey::from_seed(&SUCCESSOR_SEED)
+        .public_key()
+        .to_bytes();
+    let sig = sign_rotation(&SEED, "example", &new);
+    assert!(verify_rotation(&old, "example", &new, &sig));
+    assert!(!verify_rotation(&old, "another", &new, &sig));
+    assert!(!verify_rotation(&new, "example", &new, &sig));
+    assert!(!verify_rotation(&old, "example", &old, &sig));
+    assert!(!verify_rotation(&old, "example", &new, &sig[..63]));
 }

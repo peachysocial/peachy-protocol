@@ -129,7 +129,7 @@ final class CarriedCommitFixtureTests: XCTestCase {
         guard case .proposalQueued = try ada.processMessage(groupID: group, message: again[0]) else {
             return XCTFail("Ada did not queue the second proposal")
         }
-        let leave = try XCTUnwrap(try cy.commitProposedLeaves(groupID: group))
+        let leave = try XCTUnwrap(try cy.commitProposals(groupID: group))
         _ = try cy.mergePendingCommit(groupID: group)
         guard case let .commit(_, _, _, left) = try ada.processCommit(groupID: group, message: leave.commit)
         else {

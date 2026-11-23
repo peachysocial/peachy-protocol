@@ -18,7 +18,7 @@ use crate::error::Error;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FailureKind {
     /// Evidence against the log: a bad signature, a failed consistency proof,
-    /// a missing or stale auditor head, a head outside the clock window,
+    /// fewer fresh auditors than the quorum, a head outside the clock window,
     /// timestamps out of order, or a view that forks from one the client
     /// retained. The client keeps its last good view.
     LogFault,
@@ -32,8 +32,9 @@ pub enum FailureKind {
     NotFound,
     /// A verified answer that the version asked for has expired (draft §7.2).
     Expired,
-    /// A head signed for an auditor key the client has not accepted: read the
-    /// live auditor's key from its attested service once, hand it to
+    /// A head whose quorum the live auditor slot would complete, signed for
+    /// an auditor key the client has not accepted: read the live auditor's
+    /// key from its attested service once, hand it to
     /// [`ClientState::accept_auditor_key`](super::ClientState::accept_auditor_key),
     /// then retry.
     NeedAuditorKey,
@@ -96,14 +97,19 @@ pub enum VerifyError {
         /// The auditor slot's index in the deployment.
         slot: usize,
     },
-    /// No auditor head (or no log signature) for a slot the build carries.
-    #[error("no head from auditor {slot}")]
-    MissingAuditor {
-        /// The auditor slot's index in the deployment.
-        slot: usize,
+    /// Fewer slots fresh in the head than the build's quorum: auditors
+    /// absent from it, or further behind than their lag bound
+    /// (the key transparency design).
+    #[error("{fresh} auditors fresh, below the quorum of {quorum}")]
+    BelowQuorum {
+        /// The slots fresh in the head.
+        fresh: u8,
+        /// The build's quorum.
+        quorum: u8,
     },
-    /// Some slot has no accepted head, and the head carries keys this client
-    /// has not accepted: read the live auditor's key and retry.
+    /// The head carries no log signature under any key this client
+    /// accepted for the live slot, names keys in no slot, and the live slot
+    /// would complete the quorum: read the live auditor's key and retry.
     #[error("tree head signed for auditor keys this client has not accepted")]
     UnknownAuditorKeys(Vec<[u8; 32]>),
     /// An auditor head whose signature does not verify.
@@ -112,16 +118,11 @@ pub enum VerifyError {
         /// The auditor slot's index in the deployment.
         slot: usize,
     },
-    /// An auditor head over more entries than the log's head (§11.3 step 3).
+    /// An auditor head under a carried key over no entries or more entries
+    /// than the log's head (§11.3 step 3), or timestamped after the log's
+    /// rightmost entry (§11.3 step 2).
     #[error("auditor head ahead of the log (auditor {slot})")]
     AuditorAheadOfLog {
-        /// The auditor slot's index in the deployment.
-        slot: usize,
-    },
-    /// An auditor head timestamped after the log's rightmost entry, or more
-    /// than `max_auditor_lag` behind it (§11.3 step 2).
-    #[error("auditor head too far behind the log (auditor {slot})")]
-    AuditorLag {
         /// The auditor slot's index in the deployment.
         slot: usize,
     },
@@ -176,6 +177,10 @@ pub enum VerifyError {
     /// No auditor slot by that id in the deployment.
     #[error("no such auditor slot")]
     NoSuchSlot,
+    /// A deployment whose auditor set the quorum rule or the set format
+    /// refuses (the key transparency design): a build bug.
+    #[error("bad deployment: {0}")]
+    BadDeployment(&'static str),
     /// Client state bytes that do not decode.
     #[error("bad client state: {0}")]
     BadState(&'static str),
@@ -192,10 +197,9 @@ impl VerifyError {
             | HeadNotNewer
             | EmptyTree
             | BadTreeHeadSignature { .. }
-            | MissingAuditor { .. }
+            | BelowQuorum { .. }
             | BadAuditorSignature { .. }
             | AuditorAheadOfLog { .. }
-            | AuditorLag { .. }
             | AuditorStartPosition { .. }
             | TooFarAhead { .. }
             | TooFarBehind { .. } => FailureKind::LogFault,
@@ -210,9 +214,8 @@ impl VerifyError {
             VersionExpired => FailureKind::Expired,
             UnknownAuditorKeys(_) => FailureKind::NeedAuditorKey,
             UnknownDistinguished { .. } => FailureKind::NeedDistinguished,
-            NoView | OwnerState(_) | RequestMismatch(_) | NoSuchSlot | BadState(_) => {
-                FailureKind::Usage
-            }
+            NoView | OwnerState(_) | RequestMismatch(_) | NoSuchSlot | BadDeployment(_)
+            | BadState(_) => FailureKind::Usage,
         }
     }
 }

@@ -122,7 +122,7 @@ fn settle(all: &mut [Client], from: usize, envelopes: Vec<Vec<u8>>) {
 }
 
 /// `start` for `participant`, as every client asks it: the id, session and
-/// tracks from the JoinCall answer.
+/// tracks from the media server's join answer.
 fn start(
     member: &mut Client,
     participant: &str,
@@ -138,7 +138,7 @@ fn start(
 }
 
 /// A `Joined` as every client builds it: participant, session and tracks
-/// from the JoinCall answer, no media key (the core fills it in for a v2
+/// from the media server's join answer, no media key (the core fills it in for a v2
 /// participant and strips the session).
 fn client_joined(member: &Client, participant: &str, session: &str) -> CallSignal {
     CallSignal::new(

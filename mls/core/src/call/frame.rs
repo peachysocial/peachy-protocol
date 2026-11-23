@@ -19,7 +19,7 @@
 //! always puts `Offer`, `Answer`, `Hangup`, `Remove`, `Direct` and the
 //! in-call controls (`RaiseHand`, `React`, `RemoteMute`, `Media`) here, so a
 //! member cannot ring as somebody else, cannot forge "answered elsewhere" to
-//! silence a ring, an admin's `Remove` can be checked against who sent it,
+//! silence a ring, a `Remove` can be checked against who sent it,
 //! and every control names its sender (docs/calls.md §In-call
 //! controls). These go through the mailbox (`SendSealed`; `Offer`, `Answer`
 //! and `Hangup` marked urgent, nothing else), so a locked phone gets them.

@@ -2,14 +2,16 @@
 # Delivery
 
 **Status:** describes the protocol as implemented by the `peachy-protocol`
-0.2.0 release. **Revision:** 1, 2026-11-19. **Editor:** Peachy Social, Inc.
+0.3.0 release. **Revision:** 2, 2026-11-22. **Editor:** Peachy Social, Inc.
 
 This document specifies how a client moves sealed bytes through the Peachy
 server: conversation handles, the wrapped envelope, the per-device mailbox,
 commits and Welcomes, the KeyPackage directory, the realtime pokes and sealed
 media. The server is an MLS (RFC 9420) Delivery Service that decrypts
-nothing. Of a Welcome it reads the cleartext KeyPackageRefs
-([A Welcome names a package its device published](#a-welcome-names-a-package-its-device-published)).
+nothing. Of a Welcome it reads the cleartext KeyPackageRefs and the Welcome's
+length, which is padded
+([A Welcome names a package its device published](#a-welcome-names-a-package-its-device-published),
+[The padded Welcome frame](#the-padded-welcome-frame)).
 A send does not tell it which conversation the envelope belongs to; a commit
 names its conversation's opaque handle. What the server learns is stated in
 [Metadata](metadata.md). What goes inside
@@ -40,13 +42,14 @@ shown here.
 - Errors are Connect codes, written in their wire spelling
   (`invalid_argument`, `permission_denied`, ...).
 - The ciphersuite is `0x004F`, MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519.
-  The wire format policy is pure ciphertext: every handshake is a
-  `PrivateMessage` (`PEACHY_WIRE_FORMAT_POLICY` in `mls/core/src/group.rs`).
+  The wire format policy is pure ciphertext: every handshake but a resync's
+  external commit is a `PrivateMessage` (`PEACHY_WIRE_FORMAT_POLICY` in
+  `mls/core/src/group.rs`).
 
 The rpcs in scope are `CreateHandle`, `FetchConversationHead`, `SubmitCommit`,
 `SendSealed`, `FetchMailbox`, `AckMailbox`, `SendSelfNote`,
 `PublishKeyPackages`, `FetchKeyPackages`, `FetchKeyPackagesAnonymous`,
-`KeyPackagePoolStatus`, `SetAccessKey`, `CreateUpload`,
+`ListPeopleDevices`, `KeyPackagePoolStatus`, `SetAccessKey`, `CreateUpload`,
 `CreateSealedMetaUpload`, `GetCallTokenKeys`, `IssueCallTokens`,
 `AbandonUpload`, `DeleteSealedObject`, `StreamEvents`, `BeatStream`,
 `GetMinSupportedVersion` and `FetchVerifierAt`. Group links, join inboxes,
@@ -57,14 +60,13 @@ out of scope. Call signals travel as envelopes of kind 6
 ## Handles and sender-addressed delivery
 
 Every DM and private group is **member-rostered**. Its members are the leaves
-of its MLS tree and nothing else. The server holds no group row, no member
-list and no group id, except for the demo conversations of Peachy's
-store-review login, whose other members are devices the server runs
-([Metadata](metadata.md#what-the-server-never-holds)). While a commit or a
-Welcome waits to be collected,
-though, the rows it wrote tie the handle to the devices still owed it and to
-their accounts ([The verifier log](metadata.md#the-verifier-log)). It keys
-the conversation by an opaque handle, and every send names its recipient
+of its MLS tree and nothing else. The server holds no group row and no group
+id, and no member list except in the conversations
+[Metadata](metadata.md#what-the-server-never-holds) names: one that seats a
+bot, a community's or organization's own group, and the store-review demo.
+While a commit or a Welcome waits to be collected, its rows tie the handle
+to the devices owed it ([The verifier log](metadata.md#the-verifier-log)). It
+keys the conversation by an opaque handle, and every send names its recipient
 devices itself.
 
 ### The derived values
@@ -107,6 +109,7 @@ handle   = 82e34558853d8a1d2d9a2f84db0f092338b8f6c1fd25736c7bd032d7557e2e34
 | `SendSealed` | none, or a session | every recipient account's **access key**, or a session |
 | `FetchKeyPackagesAnonymous` | none | the target account's **access key** |
 | `FetchKeyPackages` | required | the session |
+| `ListPeopleDevices` | required | the session |
 | `SetAccessKey` | required | the session |
 | `FetchMailbox`, `AckMailbox` | required | the session, and a device that registered under that session |
 | `SendSelfNote` | required | the session; a named target is any live device of that account |
@@ -129,10 +132,9 @@ Every account has one access key, derived from its profile key
   `invalid_argument`. A new call replaces the old key.
 - Peers learn it from the `ak` field of the transcript frames it writes, and
   of a hello ([Hellos](sealed-messages.md#hellos)), and keep it in the
-  `contact` record of their own account store. No other frame, nor the
-  group's state, nor a Welcome carries it. Every member device sends a hello
-  after it joins and after an account new to the tree is added, within about
-  30 seconds.
+  `contact` record of their own account store; nothing else carries it.
+  Every member device sends a hello within about 30 seconds of joining and of
+  an account new to the tree being added.
 - A client MUST NOT present its own account's key until `SetAccessKey` for
   that key has succeeded. Until then it sends identified.
 - A client MUST NOT change where its key travels because it blocked
@@ -142,8 +144,9 @@ Every account has one access key, derived from its profile key
   is in [G5](metadata.md#what-the-server-never-holds).
   Removing a member from a group does not change any key.
 
-**The check.** For a sessionless call the server computes, for every account
-the call names, `SHA-256(presented key)` and compares it in constant time with
+**The check.** For a sessionless call the server computes, for every person's
+account the call names (a send or commit needs no key for a bot:
+[Bot accounts](bots.md#bot-accounts)), `SHA-256(presented key)` and compares it in constant time with
 the stored hash, each account on its own key. A missing key, a wrong key, a
 key of the wrong length, an account that never set a key, or an unknown
 account all fail the **whole** call with one `permission_denied` ("access
@@ -151,8 +154,7 @@ denied"). Every account is compared whether or not an earlier one failed.
 A deleted account has no key and passes whatever is presented for it (a
 dummy is still compared): a send or commit places nothing for its devices,
 which come back in `stale_device_ids`, and `FetchKeyPackagesAnonymous`
-answers with no packages. So a conversation that
-still seats a deleted person's devices goes on sending without a session.
+answers with no packages.
 
 **Meters come after the check.** `FetchKeyPackagesAnonymous` is metered per
 connecting IP address and per named account. The account's meter is charged
@@ -161,17 +163,17 @@ without the key cannot spend a live person's meter.
 
 **Identified sends.** A call that carries a session is authorized by the
 session alone and ignores `access_keys`. A client SHOULD go sessionless when
-it holds the key of every account it names and MUST otherwise send with its
+it holds the key of every person it names and MUST otherwise send with its
 session ([G7](metadata.md#what-the-server-never-holds)).
 
 **The sessionless transport.** A sessionless call MUST travel on a connection,
 TCP and TLS, that has never carried `authorization`, and MUST NOT resume a TLS
-session from one that has. It MUST NOT carry a cookie, or any header that
-names the account, the device or the build; the user agent says only which
-kind of app it is. A client SHOULD close an idle sessionless connection after
-a short while, so that one connection does not string a long run of
-sessionless calls together. The IP address is not hidden
-([Metadata](metadata.md#what-the-server-never-holds)).
+session from one that has. It MUST NOT carry a cookie or a header naming
+the account or the device; the user agent names only the kind of app.
+Peachy's native apps also name their build on `GetUsers`, which shares that
+connection, and their notification extensions on `FetchVerifierAt`. A client
+SHOULD close an idle sessionless connection after a short while. The IP
+address is not hidden ([Metadata](metadata.md#what-the-server-never-holds)).
 
 ### The wrapped envelope
 
@@ -207,19 +209,20 @@ version 3:  under the epoch envelope and route keys of the epoch it was sealed a
   `aad`): a version 3 envelope relabeled `0x02` opens under no key.
 
 **Which version is sent.** A member MUST seal version 3 into every group it
-holds, or send nothing. Version 2 is sent only for a seat ask (kind 3) and
-a link preview (kind 5), whose reader holds no epoch of the group. A member
+holds, or send nothing. Version 2 is sent only for a seat ask (kind 3), a
+link preview (kind 5) and a resync answer (kind 7), whose reader holds no
+epoch of the group, and for a new device's external commit (kind 2), whose
+sender holds none yet ([A device back in by itself](#a-device-back-in-by-itself)). A member
 MUST NOT seal a message, commit, typing frame or call signal by the group
-id: it would open for a removed member or a link holder, and its version
-byte would set the client that sent it apart. A receiver still opens and
-routes a version-2 envelope of kinds 1, 2, 4 and 6; what is inside
-authenticates itself.
+id: it would open for a removed member or a link holder. A receiver still
+opens and routes a version-2 envelope of kinds 1, 2, 4 and 6.
 
-`Client::seal_envelope` in `mls/core` seals by this rule, and refuses a
-message, commit, typing frame or call signal for a group the device does not
-hold (`NO_SUCH_GROUP`). The core's clientless door (`envelope::seal_envelope`,
-`peachy_mls_seal_envelope`, the free `sealEnvelope` in wasm) seals only kinds
-3 and 5 and refuses every other.
+`Client::seal_envelope` in `mls/core` seals kinds 1 to 6 by this rule, and
+refuses a message, commit, typing frame or call signal for a group the
+device does not hold (`NO_SUCH_GROUP`); the core's resync calls seal kind 7
+and the external commit themselves. The core's clientless door
+(`envelope::seal_envelope`, `peachy_mls_seal_envelope`, the free
+`sealEnvelope` in wasm) seals only kinds 3 and 5 and refuses every other.
 
 **The epoch sealed at.** A message, a typing frame and a call signal are
 sealed at the sender's current epoch. A commit is wrapped after the
@@ -227,13 +230,11 @@ committer merged it, when its receivers are still an epoch behind: kind 2
 (and kind 1, which carries a carried commit) is sealed at the epoch the MLS
 message inside says it was built in, read from its clear header. A member
 keeps the epoch envelope secret of its current epoch and the 31 before it
-(`ENVELOPE_PAST_EPOCHS`), so a sender one commit behind still reaches the
-members that moved on, and a reseat can hand a returning device the epochs it
-missed ([Rejoin with a sealed seat ask](#rejoin-with-a-sealed-seat-ask)).
-That is more than the four past epochs whose message secrets it keeps
-(`RETAINED_PAST_EPOCHS`): an envelope secret opens only the envelope. With
-each secret the member keeps a digest of the device keys the commit that left
-that epoch added (`added_next`).
+(`ENVELOPE_PAST_EPOCHS`), more than the four whose message secrets it keeps
+(`RETAINED_PAST_EPOCHS`), so a sender one commit behind still reaches the
+members that moved on and a reseat can hand back the epochs missed. With
+each secret it keeps a digest of the device keys the commit that left that
+epoch added (`added_next`).
 
 A client MUST NOT send a message or commit made at an epoch its copy no
 longer keeps, nor anything but a seat ask or a link preview from a copy no
@@ -244,11 +245,12 @@ never resends the old bytes. The client's door refuses the first with
 | Kind | Name | Inner bytes | Sent through |
 |---|---|---|---|
 | 1 | MESSAGE | an MLS `PrivateMessage` of content type application | `SendSealed` |
-| 2 | COMMIT | an MLS `PrivateMessage` carrying a commit | `SubmitCommit` |
+| 2 | COMMIT | an MLS `PrivateMessage` carrying a commit, or a resync's external commit (a `PublicMessage`, [A device back in by itself](#a-device-back-in-by-itself)) | `SubmitCommit` |
 | 3 | SEAT_ASK | the seat-ask JSON ([Rejoin with a sealed seat ask](#rejoin-with-a-sealed-seat-ask)) | `SendSealed` |
 | 4 | TYPING | a typing frame ([Typing](#typing)) | `SendSealed` with `ephemeral` |
 | 5 | LINK_PREVIEW | reserved for group links, out of scope | never in a mailbox |
 | 6 | CALL | a call signal ([Calls](calls.md)) | `SendSealed` |
+| 7 | RESYNC | a resync answer ([A device back in by itself](#a-device-back-in-by-itself)) | `SendSealed`, to the asking device alone |
 
 A receiver MUST refuse any other kind. A Welcome is never wrapped: it is
 sealed to one device's init key and routed by device.
@@ -284,10 +286,6 @@ d69928d71fd6e88c60291f7ca4 …        AES-256-GCM(0x01 ‖ 00000005 ‖ "hello" 
 … 0ac0959e39ecf1dc2b884e7a          GCM tag, the last 16 bytes
 ```
 
-The fixture also pins a commit, a seat ask and a typing frame, and opening
-among several groups or epochs, a non-member, another epoch, a version 3
-envelope tried by group id, a tampered byte, a relabelled version, an unknown
-version and a non-envelope.
 
 ### Founding a conversation
 
@@ -309,14 +307,11 @@ version and a non-envelope.
       `FetchKeyPackages` with its session for the rest, skipping no device
       of its own account ([G7](metadata.md#what-the-server-never-holds)).
       Fetch the accounts sorted bytewise by account id, the founder's own
-      among them, never in the order she picked people in. Fetch once and
-      never repeat: a repeat only a founder makes would tell the server who
+      among them, once and never again: a repeat would tell the server who
       founded. If this device's own package did not come back, or
-      `key_package_identity` does not read it as a valid KeyPackage of
-      this device's own id and device key, fail the founding.
-      The server labels each package with a device id of its choosing;
-      `seat_founding` refuses any other package as this device's seat, but
-      only after `CreateHandle`.
+      `key_package_identity` does not read it as a valid KeyPackage of this
+      device's own id and device key, fail the founding (`seat_founding`
+      checks it again after `CreateHandle`).
    2. Take the other packages in the order of the device ids the server
       labeled them with (sorted bytewise), up to `FOUNDING_MAX_SEATS` (32)
       with this device's own. Leave out every package `founding_refusals`
@@ -330,18 +325,11 @@ version and a non-envelope.
       id an earlier accepted package carries, and one the MLS founding commit
       would refuse (another cipher suite, leaf capabilities that don't list
       the group's suite or credential type, or keys another package or leaf
-      already uses). A package that commit refuses is left out before the
-      other checks run again, so it claims no device id or account key ahead
-      of a later package. The founder's own
-      other devices are judged by these rules alone, with no call to the
-      server. If the founding means to seat another person, packages of
-      another person came back, and none of them is left, fail the founding.
-      If no other person's package came back at all, go on with the
-      founder's own devices: each other person is added one commit each once
-      a package of theirs appears. A founding that means to seat only the
-      founder's own devices (a note to self, a community's own group) fails
-      only when some came back and none is left; with no other device to
-      seat, there is no seating commit.
+      already uses), left out before the other checks run again. If another
+      person's packages came back and none is left, fail the founding; if
+      none came back, go on, and add each other person one commit each once
+      a package of theirs appears. A founding of only the founder's own
+      devices fails only when some came back and none is left.
    3. Build **one commit** (`seat_founding`) that adds every device left
       but this one. Its one Welcome carries a secrets entry for each, plus
       one sealed to this device's own fetched KeyPackage, as long as the
@@ -350,8 +338,9 @@ version and a non-envelope.
    4. Submit it addressed to nobody, with that Welcome to every device it
       seats and to this one, listed in device-id order, and merge it once
       accepted.
-   5. Then add each device left out or past the cap one commit each. A
-      left-out package is refused there too, except one left out only
+   5. Then add the devices past the cap a batch per commit
+      (`add_members`, fewer than the cap's seats each), and each device
+      left out one commit each. A left-out package is refused there too, except one left out only
       because an earlier package carried, as its HPKE init key, this
       package's init key or leaf key: init keys are not in the tree, so that
       add can seat it.
@@ -360,13 +349,11 @@ A founding never falls back to one add per commit. Only a package whose
 credential lapses between steps 5.2 and 5.3 can fail the founding after
 `CreateHandle`.
 
-The founder's own Welcome entry does not open: the core erases a one-time
-package's private half once it seals the entry. Her device sweeps the heads
-for the page that holds it, as every recipient does for a page holding a
-Welcome, and acknowledges it like any Welcome it cannot open
+The founder's own Welcome entry does not open (the core erases the
+package's private half once it seals the entry); her device sweeps for its
+page and acknowledges it like any Welcome it cannot open
 ([Two seats under one group id](#two-seats-under-one-group-id)). A reader
-finds its own entry by its KeyPackageRef and ignores the others (RFC 9420
-§12.4.3.1).
+finds its own entry by its KeyPackageRef (RFC 9420 §12.4.3.1).
 
 `CreateHandle` is sessionless and metered per IP. `handle` and `verifier`
 MUST be 32 bytes (`invalid_argument` otherwise). It opens the head at epoch 0.
@@ -399,7 +386,7 @@ it.
 
 | Field | Rule |
 |---|---|
-| `payload` | the wrapped envelope. 1 byte to 1 MiB, or 1 to 4096 bytes when `ephemeral` |
+| `payload` | the wrapped envelope. 1 byte to 1 MiB; 1 byte to 4 MiB for a stored send that is not `urgent` and names exactly one device (a resync answer, which carries the whole ratchet tree); 1 to 4096 bytes when `ephemeral` |
 | `recipients` | `SealedRecipient { user_id, device_id }`. Required; empty is `invalid_argument` |
 | `access_keys` | `RecipientAccessKey { user_id, access_key }`, one per account named, for a sessionless send |
 | `urgent` | set exactly when the content hint is 1 or 3 ([The urgent bit](#the-urgent-bit)). Drives push and the rate lane |
@@ -411,15 +398,13 @@ its current tree, **its own device included**, and its own account's other
 seated devices with them, and no other device. A device of its account that
 holds no leaf in this conversation gets nothing until it is seated
 ([Seating your own new devices](sealed-messages.md#seating-your-own-new-devices)).
-So every send from a device at the same epoch names the same set.
 A sender MUST list `recipients` sorted bytewise by device id (the canonical
 lowercase UUID string), once each, and `access_keys` in the order their
 accounts first appear in `recipients`, then in `welcomes`; the same holds for
 `SubmitCommit`, which lists its `welcomes` sorted by device id too. A sender
 MUST NOT list `recipients` in the tree's leaf order, which is join history.
 Neither the server nor a receiver checks the order. If the only leaf is the
-sender's own device, the client sends nothing. This holds for every frame,
-receipts and typing included.
+sender's own device, the client sends nothing.
 
 One exception: a group ring's `*_elsewhere` reply is sent to the replier's
 own devices alone
@@ -429,37 +414,35 @@ own devices alone
 
 1. Payload size, `recipients` present, and a `client_message_id` that is a
    UUID when present (`invalid_argument`). A request that sets
-   `sealed_attachments` (field 7) is refused (`invalid_argument`), and so is a
+   the retired field 7 is refused (`invalid_argument`), and so is a
    version 1 envelope (`failed_precondition`, `peachy-refusal:
    envelope-retired`; [Retired builds](#retired-builds)).
-2. At most 1024 recipient devices and 256 distinct accounts
+2. At most 10,240 recipient devices and 5,120 distinct accounts
    (`invalid_argument`). Pairs whose ids are not UUIDs are ignored.
 3. Authorization ([Access keys](#access-keys)).
-4. Rate meters: per IP for sessionless calls, per caller for identified ones,
-   and per recipient account, in three lanes: urgent (messages, reactions,
+4. Rate meters: per IP for sessionless calls (one token per started 1,024
+   devices the send names), per caller for identified ones (one per started
+   256 accounts), and per recipient account, in three lanes: urgent (messages, reactions,
    edits, deletes, call rings), not urgent (control frames such as
    receipts), and ephemeral (typing frames, live-lane call frames). Each
    sender (the caller, or a sessionless call's IP address or IPv6 /64) has
-   an allowance of its own in each lane, which no other sender draws on. A
-   send inside it is charged to no recipient. Only a send past it is
-   charged to each account it names, from that account's budget, which
-   only senders past their allowances share. So a send is refused only
-   when its sender is past its allowance and some account it names is
-   spent. A sender within its allowance is never refused because of another
-   sender's traffic; senders past theirs share each recipient's budget. An
-   exceeded meter is `resource_exhausted` for the whole send, and nothing
-   is charged. A client MUST back off and retry later. It MUST NOT spread
+   an allowance of its own in each lane. Only a send past it is charged to
+   each account it names, from a budget that only senders past their
+   allowances share, so a sender within its allowance is never refused
+   because of another's traffic. An exceeded meter is `resource_exhausted`
+   for the whole send, and nothing is charged. A client MUST back off and retry later. It MUST NOT spread
    one send across smaller calls to dodge the meter.
 5. For each pair, the device must be that account's own, unrevoked, approved
    device that has a mailbox (a device gets one when it first publishes
-   KeyPackages). Pairs that fail are **dropped silently**. Device ids that do
+   KeyPackages). Pairs that fail are dropped with no error, and are absent
+   from `placement` ([Placement](#placement)). Device ids that do
    not exist or are revoked come back in `stale_device_ids`. A device marked
    retired gets nothing and comes back in `retired_device_ids`
    ([Retired devices](#retired-devices)).
 
 The server then stores the payload once, with one mailbox entry per accepted
 device, and returns `SendSealedResponse { id, received_at, stale_device_ids,
-stale_revocations, retired_device_ids }`.
+stale_revocations, retired_device_ids, throttled_device_ids, placement }`.
 
 - `id` is the envelope's UUID, the same in every recipient's mailbox. Members
   use it to name a sealed message to each other outside the ciphertext (for
@@ -474,6 +457,23 @@ leaves from the group in a later commit, each one the core allows on the
 account's revocation in `stale_revocations` (the signature `ListDevices`
 shows as `Device.revocation`) or a lapsed credential (see
 [Revocation reaches a seated leaf through the roster](identity.md#revocation-reaches-a-seated-leaf-through-the-roster)).
+
+#### Placement
+
+`placement.device_ids` lists the devices this call gave a mailbox entry, and
+no others: never a device dropped in step 5, a stale or retired device, or a
+throttled bot device ([Throttling](bots.md#throttling)). The server always
+sets `placement`; a typing frame's list is empty. A retry answered by its
+retry key ([Idempotency](#idempotency)) answers what the first call placed,
+cut to the devices the retry names, while the server still holds that (in
+memory, up to 15 minutes), and an empty list after. Placed is not read: an
+entry can still expire unread, or go with a device revoked a moment later.
+
+A client that needs to know who a frame reached, such as the key
+transparency writer marking the proofs a frame carried as delivered, uses
+this list. An empty list marks nothing, so what the frame carried goes again
+with a later one. With `placement` unset, the client takes the devices it
+named, less those listed as stale, retired or throttled.
 
 #### The urgent bit
 
@@ -499,9 +499,12 @@ back ([MailboxKind](#mailboxkind)).
 
 Every stored send carries a retry key in `client_message_id`. When an
 envelope with that key is still stored anywhere, the server places nothing
-and returns the earlier `id` and `received_at`. After every recipient has
+and returns the earlier `id` and `received_at`, with the first call's
+placement while it holds it ([Placement](#placement)). After every recipient has
 acknowledged the envelope, or after 30 days, a retry with the same key is a
-new send. A stored send without a key is placed with no dedupe.
+new send. A stored send without a key is placed with no dedupe, so a
+receiver treats a message whose id it already holds from the same sender as
+that message again, and handles it once.
 
 The key MUST be one nobody but the sending device can compute, because
 whoever can present it learns from the answer whether the envelope is still
@@ -520,9 +523,8 @@ waiting:
 
 Every stored send keeps its key from when it is queued until it is placed,
 and presents it on every retry. A client MUST NOT derive the key of a lane
-frame from the message it names or from its content: two frames about one
-message would share a key. Every urgent send is retried under the same
-policy, in order per conversation.
+frame from the message it names or from its content. Every urgent send is
+retried under the same policy, in order per conversation.
 
 `retryKey` in `mls/fixtures/formats/content-hint.json`
 ([Formats](formats.md#content-hintjson)) pins the derivation. A device that
@@ -543,10 +545,8 @@ decrypt a device's own application message. So:
 - When an envelope with a remembered nonce comes back through its mailbox, the
   device MUST acknowledge it **without processing it**, with the rest of its
   page, at the page's floor ([The ack's floor](#the-acks-floor)).
-- An own envelope the device no longer remembers is harmless: each door
-  answers an own message, or a commit still staged, as an echo, and an own
-  commit already merged is below the local epoch and is skipped
-  ([A commit this device cannot apply](#a-commit-this-device-cannot-apply)).
+- An own envelope the device no longer remembers is harmless: the doors
+  answer it as an echo, or skip it as below the local epoch.
 
 ### Typing
 
@@ -592,13 +592,17 @@ atomic step. So:
 |---|---|
 | `handle` | 32 bytes |
 | `epoch` | the epoch the commit was built in |
-| `commit` | the wrapped commit (envelope kind 2). 1 byte to 4 MiB |
+| `commit` | the wrapped commit (envelope kind 2), 1 byte to the size [The group's size](#submitcommit) gives |
 | `send_key` | the send key of `epoch`, 32 bytes |
 | `next_verifier` | `SHA-256` of the send key the commit produces, 32 bytes |
 | `recipients` | every device in the tree **before** the commit, the committer's own included; none for a founding's commits addressed to nobody ([Founding a conversation](#founding-a-conversation)) |
-| `welcomes` | `MlsWelcome { recipient_device_id, recipient_user_id, welcome }`, at most 512, each 1 byte to 4 MiB |
+| `welcomes` | `MlsWelcome { recipient_device_id, recipient_user_id, welcome }`, at most 512, each 1 byte to the size [The group's size](#submitcommit) gives |
 | `access_keys` | for every account in `recipients` and `welcomes`, for a sessionless commit |
 | `meta_object_keys` | at most 4 `sealed-meta/<uuid>.bin` keys the new group state points at |
+| `stamp` | empty, or 64 bytes: an admin device's stamp ([Commit stamps](#commit-stamps)) |
+| `stamp_set` | empty (no change), or the handle's new stamp set ([Commit stamps](#commit-stamps)) |
+| `scope` | `COMMIT_SCOPE_OWN` for an own-scope commit, unstamped ([Own-scope commits](#own-scope-commits)), else unspecified |
+| `rewind` | true for an admin's stamped commit built below the head ([Rewinding a wedged head](#rewinding-a-wedged-head)) |
 
 Server behavior:
 
@@ -608,20 +612,26 @@ Server behavior:
    refused with `failed_precondition`, and any other commit that is not a
    version 2 or 3 envelope with `invalid_argument`, both with
    `peachy-refusal: envelope-retired` ([Retired builds](#retired-builds)).
+   A `stamp` of another length than 0 or 64, or a malformed `stamp_set`, is
+   `invalid_argument`; a commit the handle's stamp set does not allow,
+   `permission_denied` ([Commit stamps](#commit-stamps)).
 2. Authorization, exactly as for `SendSealed`, over `recipients` plus every
-   Welcome recipient: at most 1024 devices and 256 distinct accounts counted
-   together (`invalid_argument`), then [Access keys](#access-keys).
+   Welcome recipient: at most 10,240 devices and 5,120 distinct accounts
+   counted together (`invalid_argument`), then [Access keys](#access-keys).
 3. Every Welcome's device MUST be its named account's live device; otherwise
-   the whole commit is `invalid_argument`. Every Welcome MUST name a package
+   the whole commit is `invalid_argument`, naming those devices
+   ([A refused add](#submitcommit)). Every Welcome MUST name a package
    that device published, which the server checks
    ([A Welcome names a package its device published](#a-welcome-names-a-package-its-device-published)).
 4. Lock the head. No head: `not_found` ("no such conversation"). A head at
-   another epoch: `failed_precondition`. `SHA-256(send_key)` not equal to the
+   another epoch: `failed_precondition`, but for a rewind, taken below the
+   head ([Rewinding a wedged head](#rewinding-a-wedged-head)). `SHA-256(send_key)` not equal to the
    head's verifier, or a send key that is not 32 bytes: `permission_denied`
    ("not allowed").
    Then the handle's commit budget, and each Welcome's person's
    ([Welcomes are metered per person](#welcomes-are-metered-per-person)): a
-   short one is `resource_exhausted`, and nothing is placed or charged.
+   short one is `resource_exhausted`, naming the Welcomes of every person
+   whose bucket is short, and nothing is placed or charged.
 5. Move the head to `epoch + 1` with `next_verifier`. Mark the group-photo
    objects in `meta_object_keys` taken, so the sweep keeps them; one minted
    with a session is left as it was ([Abandon, delete](#abandon-delete)).
@@ -634,12 +644,32 @@ Server behavior:
    made with a session also pokes the caller's account with
    `STATE_DOMAIN_MLS`.
 
-**The group's size.** Since every commit names every device in the tree, a
-tree of more than 1024 member leaves or 256 accounts could take no further
-commit. A device stages no commit that leaves more, nor one that brings in a
-leaf node over 12 KiB (`MAX_LEAF_NODE_BYTES`), and a receiver refuses such a
-commit (`mls/core/src/policy.rs`). Every member pads its commits to carry the
-largest leaf.
+**A refused add.** A commit refused for its Welcomes (step 3, or a person's
+Welcome budget in step 4) carries the response header
+`peachy-welcome-refused`: the refused Welcomes' device ids, lowercase,
+sorted and comma-separated; the head did not move. A client committing
+several things at once SHOULD rebuild the commit once without those adds
+(`commit_proposals_without`) and submit it, so one refused add does not hold
+back the leaves and key updates queued with it; the adds left out are tried
+again later, one at a time. Other refusals name no add to leave out, a
+bot's seat gate (`bots-gate`) among them.
+
+**The group's size.** A receiver refuses a commit that leaves more than
+10,240 member leaves or 5,120 accounts, or that brings in a leaf node over
+12 KiB (`MAX_LEAF_NODE_BYTES`). A device stages no commit past 1,024 leaves
+or 256 accounts unless every remaining member and every joiner lists
+`peachy_large_trees` (0xF1B0) (`mls/core/src/policy.rs`). Past 1,024 members
+a commit is padded to the largest path any member of that tree could send
+([Size-hiding padding](sealed-messages.md#size-hiding-padding)). Every member
+pads its commits to carry the largest leaf.
+
+The size limits count every device the commit reaches (`recipients`, every
+Welcome's device, and the committer): 4 MiB each, or past 1,024 devices 64
+KiB plus 1.5 KiB a device for the commit and 5 KiB a device for each Welcome
+when that is more. A Welcome gets 32 KiB and 1 KiB a device more at any width, for a
+key transparency proofs block. The API reads no request over 80 MiB
+(`resource_exhausted`), so adds of many devices into a very wide tree go in
+several commits.
 
 The response is `SubmitCommitResponse { seq, epoch, stale_device_ids,
 stale_revocations, retired_device_ids }`, where `epoch` is the new epoch and
@@ -656,6 +686,166 @@ commit may have been taken. Before treating it as refused, the client MUST
 read the head with `FetchConversationHead`. If the head's epoch is
 `epoch + 1` and its verifier equals the `next_verifier` the commit carried,
 the commit was taken: the client merges it.
+
+### Commit stamps
+
+A handle MAY hold a stamp set: the Ed25519 public keys of a governed group's
+admins ([A commit the policy refuses](#a-commit-the-policy-refuses)). The
+server then takes a commit only under a stamp by one of those keys, or marked
+own-scope ([Own-scope commits](#own-scope-commits)). It reads no group state
+and grants nothing; it only refuses. Devices judge every commit against the
+sealed policy, and honor the server's set only if it equals the keys the
+sealed state names in `stk` (`stamp_set_honored`).
+
+An admin's stamp key for a group is their account's, not a device's: an
+Ed25519 key whose seed is `HKDF-SHA256(store key, salt = empty, info =
+"peachy stamp key v2" ‖ 0x00 ‖ group id)` ([The held account key](account-store.md#the-held-account-key)),
+the same on every device of the account, one restored from the PIN
+included.
+
+#### The stamp keys are the leaves'
+
+Every leaf a device makes carries its person's public stamp key for the
+group in the leaf-node extension `peachy_stamp_key` (`0xF1B2`, the 32-byte
+key), and lists that extension in its capabilities. A key package carries
+none, so in a governed group a device seated from one renews its leaf at
+once (`leaf_capabilities_stale`, by a proposal an admin's device commits).
+Commit padding counts every leaf as carrying the key. A reader that does not
+know `0xF1B2` carries it unread (RFC 9420 §7.3).
+
+`stk` (entries `{a, k}`, at most 64) is computed, never written by hand: for
+each admin, in `adm` order, the key their leaves carry (`keys_from_leaves`);
+of one person's leaves that disagree, the key of the leaf whose credential
+was issued last, then the lower key. The core writes it on every commit that
+sets the state or changes an admin's leaves. Every device judges every
+commit's new state (`judge_leaf_keys`): a `stk` other than the computed one,
+or naming no key, is refused (`stamp_keys_invalid`, 33), and so is making an
+admin of a person none of whose leaves carries a key
+(`admin_needs_stamp_key`, 34).
+
+```text
+set        = k1 ‖ k2 ‖ … ‖ kn            1 ≤ n ≤ 64, 32 bytes each, strictly ascending
+set_digest = SHA-256("peachy stamp set v1" ‖ set)
+stamp      = Ed25519(key, "peachy commit stamp v1" ‖ handle ‖ BE64(epoch)
+                          ‖ SHA-256(commit) ‖ new_set_digest)
+```
+
+`epoch` is `SubmitCommitRequest.epoch`, `commit` its bytes exactly as sent,
+and `new_set_digest` the digest of `stamp_set`, or 32 zero bytes when it is
+empty. Each key MUST be a valid Ed25519 point that is not of small order.
+
+| The handle holds | `stamp_set` | The server |
+|---|---|---|
+| no set | empty | takes the commit; a stamp is ignored |
+| no set | a set | enrolls it, only with the handle's founding commit (epoch 0): `stamp` MUST verify under a key of the new set |
+| a set | empty | `stamp` MUST verify under a key of the set |
+| a set | a set | `stamp` MUST verify under a key of the current set; the new set replaces it with the commit |
+
+**Who enrolls.** Only a handle's founding commit enrolls a set, signed in,
+from a session that the roster of the community `enroll_community_id` or the
+organization `enroll_organization_id` (one of the two) names owner or admin;
+never on a call link's handle. A group founded ungoverned comes under the
+rule only by being founded again
+([A commit the policy refuses](#a-commit-the-policy-refuses)).
+
+**A community's group handle.** A community claims its group's handle
+through an rpc outside the published subset, first or replacing another, and
+only onto a fresh head: one the caller's own signed-in `CreateHandle`
+opened, still at epoch 0 and holding no set (`failed_precondition`
+otherwise), so the claim comes between `CreateHandle` and the founding
+commit. A device opens
+sessionless every head it will not claim.
+A claimed head still at epoch 0 is replaced by the next owner's or admin's
+claim: at once by the caller who opened it, by anybody after 10 minutes
+without a commit. A founded head is never replaced, so a client that claims a
+community's handle MUST NOT lose a founding commit the server may have taken: it stages the commit only once
+the claim won, stored before it is sent
+([A commit saved across a restart](mls-core.md#a-commit-saved-across-a-restart)),
+and keeps the founding's group, epoch and next verifier until a head read
+settles it. A client told another handle won waits to be admitted.
+
+**An admin's new device.** Another admin's device seats it; with none online
+it joins by itself ([A device back in by itself](#a-device-back-in-by-itself))
+and stamps once its copy is confirmed. A person who signs in again with no
+PIN holds no account key, so the group works on without an admin device
+of theirs: messages flow and members renew their own devices, while adds,
+removals and changes to the group wait for another admin's device.
+
+**The group link.** Group links and join inboxes use rpcs outside the
+published subset. On a handle with a set, the server takes a change to its
+link or listing only with a `stamp` by a key of the set, in the commit
+stamp's form with no set and, in the commit's place, over the link's fields
+(a link with no join key hash signs an empty reader key hash; vectors in
+`mls/fixtures/stamps.json`):
+
+```text
+statement = "peachy link stamp v1" ‖ u8 len ‖ join_key_hash ‖ u8 closed
+            ‖ u8 len ‖ reader_key_hash ‖ SHA-256(preview)       each len 0 or 32
+```
+
+**Waiting for an admin's device.** In a governed group everything but an
+own-scope commit takes effect only once an admin's device commits it, with
+no bound on the wait. Until then a leaver's or revoked device's leaf keeps
+the epoch secrets, so it could read what is sent meanwhile if it obtained the
+ciphertext, and a key update gives no post-compromise security. A device
+that commits MUST run `commit_proposals` and remove stale devices
+each time it wakes, not only after a drain that brought a proposal.
+
+A refused stamp, enrollment or link change is `permission_denied` marked
+`peachy-refusal: unstamped`, and the head does not move; a client stops
+retrying it. A set is never removed
+([What the server learns](metadata.md#commit-stamps)).
+
+Golden vectors: `mls/fixtures/stamps.json` (`mls/core/src/stamps.rs`).
+
+#### Own-scope commits
+
+In a governed group a member's device commits by itself, unstamped, a change
+to its own account's leaves alone: its own leaf's renewal, the add of a
+device certified by the account key its leaves carry, the removal of its
+account's other leaves under that key, and a new device's external join
+([A device back in by itself](#a-device-back-in-by-itself)). A bot's device
+does the same for its own bot leaves only, and adds nobody. Such a commit
+carries no one else's proposal and no change to the group's state;
+`commit_stamp` answers `own` for it, and it goes with
+`scope = COMMIT_SCOPE_OWN` and no `stamp` or `stamp_set`. An admin's device
+stamps every commit; an unconfirmed copy's
+([Confirming a copy](#confirming-a-copy)) stamps nothing and adds no device.
+Anything else from a plain member is refused (`commit_needs_admin`, 32;
+`is_own_scope` in `mls/core/src/policy.rs`, golden cases `own-scope/*` in
+`mls/fixtures/rosters.json`).
+
+On a handle with a set the server takes a commit marked own-scope unstamped,
+records its epoch as own-scope in the verifier log, and meters them
+(`resource_exhausted`; a client backs off and tries again). A member, from
+several addresses, can use up a governed group's own-scope allowance and
+delay every member's renewals until an admin removes it. An
+own-scope commit
+with a `stamp`, a `stamp_set`, an enrollment or `rewind`, or from a bot with
+any Welcome, is `invalid_argument`. On any handle, one that carries a Welcome
+goes signed in with every Welcome naming the caller's own account, or is
+`invalid_argument`.
+
+#### Rewinding a wedged head
+
+A modified client can mark any commit own-scope. Every honest device refuses
+one that is not (`commit_needs_admin`) and waits at its epoch
+([A commit this device cannot apply](#a-commit-this-device-cannot-apply)).
+An admin's device then removes the committer's leaves (`refused_committer`)
+in a stamped commit built at its own epoch, submitted with `rewind = true`
+and that epoch. The server takes a rewind only on a handle with a set, stamped by
+a key of it (`permission_denied`, `peachy-refusal: unstamped`), built below
+the head with every commit above that epoch own-scope, under the send key of
+that epoch (`failed_precondition` or `permission_denied` otherwise). It drops
+the verifier log above that epoch and moves the head to the next under the
+rewind's `next_verifier`. A stamped commit is never rewound.
+
+For a commit that does not open, which names no committer, an admin's
+device rewinds with its own update, and the offender stays. A wedge lasts
+until an admin's device runs; with none left, it lasts. A device that meets a refused or
+unopened commit at the epoch it holds **waits** there, kept in its store
+until its copy moves on. An admin whose devices all lost the group rewinds
+from members' answers ([The asker](#the-asker)).
 
 ### The carried commit
 
@@ -683,8 +873,9 @@ commits a given leave carries the same proposal bytes.
 
 ### FetchConversationHead
 
-Each `ConversationHead { handle, epoch, verifier }` gives a head's epoch and
-that epoch's verifier. A member compares the verifier with `SHA-256` of its
+Each `ConversationHead { handle, epoch, verifier, stamp_set_digest }` gives a
+head's epoch, that epoch's verifier, and the digest of the handle's stamp set
+([Commit stamps](#commit-stamps)), empty when it holds none. A member compares the verifier with `SHA-256` of its
 own send key to learn whether its tree is the one the head was built on. A
 list of handles read together is a list of one device's conversations, so the
 call has two forms.
@@ -697,61 +888,16 @@ another page follows. The sweep requires a session and is metered per IP;
 `handles` beside `every`, or an `after` of another length, is
 `invalid_argument`. A client MUST use the sweep whenever it checks more than
 the one handle it just committed to. It MUST read every page of a sweep it
-starts, to the last, whatever it finds on the way. It stops after 1,000
-pages (5,000,000 heads) and takes what those pages hold. It SHOULD reuse one
-sweep for 30 seconds.
-
-A reused sweep can be older than a commit the device
-has applied since, so a head from it below the local epoch says nothing yet:
-the client MUST judge such a head only on a sweep begun after it read its
-local epoch ([A commit the server refuses](#a-commit-the-server-refuses)).
+starts, to the last, stopping after 1,000 pages (5,000,000 heads). It SHOULD
+reuse one sweep for 30 seconds, but MUST judge a head below its local epoch
+only on a sweep begun after it read that epoch
+([A commit the server refuses](#a-commit-the-server-refuses)).
 
 **By handle**, `FetchConversationHead { handles }`, is sessionless and metered
 per IP. At most 500 handles (`invalid_argument` otherwise). Handles that are
 not 32 bytes are ignored; unknown handles are absent from the answer. A
 client MUST use it only for the handle of a commit it just submitted itself
 (a submit whose answer was lost, or one the server refused).
-
-### The sealed stamp
-
-On every commit the server seals what it was told, under a key only members
-of the commit's epoch derive, and attaches it to the commit's mailbox entry
-(`MailboxEnvelope.commit_stamp`):
-
-```text
-key   = HKDF-SHA256(ikm = send_key_E, salt = empty, info = "peachy commit stamp v1")
-plain = S ‖ K ‖ M                                                     96 bytes
-stamp = 01 ‖ nonce(12) ‖ AES-256-GCM(key, nonce, plain, aad = 01 ‖ BE64(E))   125 bytes
-```
-
-`S` is the `next_verifier` the commit was submitted with. `K` is a steward
-key the server holds for the handle and `M` a MAC from the committer, each
-32 zero bytes when there is none. No client supplies either, so the server
-seals zeros for both. Receivers still read them: `K` against the steward key
-a group's meta names (`stw.k`), and `M` to tell `blame` from `repair`. No
-commit is taken or refused for either; a `K` that is not zero only narrows
-when a head reads as rolled back
-([A commit the server refuses](#a-commit-the-server-refuses)). A stamp names
-no handle.
-
-A receiver hands the stamp to the core before the commit door
-(`note_commit_stamp`), and after the merge takes the core's check
-(`take_commit_check`). The core opens the stamp with the epoch's send key,
-computes `V`, the verifier the commit really produces, and compares:
-
-| Observation | Verdict | Meaning |
-|---|---|---|
-| no stamp | `absent` | the server sent none |
-| the stamp does not open | `unopened` | not this epoch's stamp |
-| `S = V` | `match` | the head is the one the group holds |
-| `S ≠ V`, `M` a valid MAC | `blame` | the committer named a verifier its commit does not produce |
-| `S ≠ V`, otherwise | `repair` | the server or the committer named a verifier the commit does not produce, and the two cannot be told apart |
-| the commit removed this device | `unjudged` | no `V` to compute |
-
-The check also compares `K` with the steward key the meta names once the
-commit merges (`mismatch`). A stamp the core cannot check (the copy cannot
-export its keys) is `unjudged`. No commit is refused for its stamp; a verdict
-other than `match` is logged, and the person is shown nothing.
 
 ### FetchVerifierAt
 
@@ -762,16 +908,12 @@ logged: the server writes the row for epoch 0 at `CreateHandle`, and the row
 for each epoch the head moves to in the transaction that moves it
 (`SubmitCommit`, a group link's or a call link's commit, the founding of a
 call link), so a Welcome placed by a commit always has its row. The log
-keeps a handle's last 4096 epochs, trimmed by count
-in the statement that writes a row, never by age; a row holds the handle, the
-epoch and the verifier, and no timestamp, though its transaction id orders it
-among the server's other writes ([The verifier log](metadata.md#the-verifier-log)).
+keeps a handle's last 4096 epochs, trimmed by count, never by age
+([The verifier log](metadata.md#the-verifier-log)).
 
 `kept_from` is the first epoch of the unbroken run of rows that ends at the
-head's own epoch. It is absent when the head's own epoch has no row. The
-floor is kept on the head, moved in the statement that
-writes each row; it is only ever at or above the run's true start, so it
-never refuses a real Welcome.
+head's own epoch, absent when the head's own epoch has no row. It is never
+below the run's true start.
 
 The call is sessionless and authorized by nothing: every verifier it answers
 is one the head showed to anybody who asked by handle. It is metered per IP.
@@ -809,7 +951,7 @@ through the door for its kind (`process_message` or `process_commit`). When
 the commit door refuses an entry, the client MUST decide among three
 outcomes, using `commit_strands(group_id, message)` in `mls/core`
 (`peachy_mls_group_commit_strands` in the C ABI), never the server's label on
-the entry. It answers true exactly when the group is held and active, the
+the entry. It answers true exactly when this device holds the group, active, the
 bytes are the commit at the device's local epoch that the commit door refused
 last, and that commit **opened and verified** before it was refused: a member
 of the group at this epoch built it, and this device's own checks (the group
@@ -825,12 +967,75 @@ at most once a minute per group.
 |---|---|
 | A transient failure: storage error, closed client, a panic, `commit_strands` itself failing | **hold**: do not acknowledge; stop the page; try again on the next drain |
 | `commit_strands` true | **strand**: forget the group and ask back in ([Rejoin](#rejoin-with-a-sealed-seat-ask)) |
-| A commit framed at or above the local epoch that did not open | **skip**, and read the head: `behind` with the commit framed above the local epoch, `behind` that does not clear, or `forked` rejoins |
+| `commit_strands` false and `refused_committer` names a leaf | **wait**: acknowledge and keep the copy at its epoch until an admin's device rewinds the head; on an admin's device, rewind ([Rewinding a wedged head](#rewinding-a-wedged-head)) |
+| A commit framed at or above the local epoch that did not open | **skip**, and read the head: `behind` with the commit framed above the local epoch, `behind` that does not clear, or `forked` rejoins, but a settled copy of a governed group stuck behind is **held** ([Holding a copy](#holding-a-copy)). One framed at the local epoch is kept as the device waiting there |
 | Anything else: a commit below the local epoch (a duplicate or replay), not a commit, unparseable, another group's | **skip**: acknowledge and go on |
+
+In a governed group a member's commit that every honest device refuses
+strands none of them. A device that forgets the group anyway takes a Welcome
+back only from a person in `adm` of the state it kept, never from the
+committer's fork.
 
 Once the rejoin's Welcome lands, every commit that stranded the device is
 below its epoch and is skipped. A group already waiting on a rejoin is
 forgotten again if it came back, but no second ask is sent.
+
+### A commit the policy refuses
+
+Every receiver judges every commit against the group's sealed policy
+([Group policy](sealed-messages.md#policy)), so a commit the policy refuses
+is never merged on an honest device.
+
+A group is **governed** when its state says `pol.meta: "adm"`, names admins
+in `adm`, and names their stamp keys in `stk`
+([The stamp keys are the leaves'](#the-stamp-keys-are-the-leaves)). A state
+that only says `pol.meta: "adm"` is not governed: a member's commit is judged
+by its policy alone, and a refused one strands as any other. In a governed
+group:
+
+- only an admin's device commits (`commit_needs_admin`, 32), but for a
+  member's own-scope commit ([Own-scope commits](#own-scope-commits)). A
+  member leaves, and brings in a device of its own, by a proposal an admin's
+  device commits (`commit_proposals`, which skips a proposal it cannot take
+  and commits the rest), and proposes no one else's add. `commits_here` tells
+  a device which it does. Only a committing device answers a seat ask with a
+  Welcome; any member's device answers with a resync
+  ([A device back in by itself](#a-device-back-in-by-itself));
+- each commit is stamped by the committing device (`commit_stamp`), and one
+  that changes `stk` carries the new set;
+- a Welcome back into the group is taken only from a person in `adm` of the
+  state the device kept
+  ([A Welcome into a group this device knew](#a-welcome-into-a-group-this-device-knew)).
+
+**Bringing a group under the rule.** No group is brought under it in place:
+the core refuses a state that names stamp keys where the one before named
+none (`stamp_keys_invalid`), and the server takes a set only at a founding.
+An admin founds the group again, by hand; nothing does it on its own. The
+core says when (`governance_step`, from the head's set digest and epoch, its
+own epoch, whether the community's roster names the person owner or admin,
+and `commits_here`; [Governing a group](mls-core.md#governing-a-group)): it
+answers `update`, only at the head's epoch, to a community admin for a group
+that is not governed or whose handle holds a set its state does not name, and
+to a person in `adm` of a governed group with no device holding their key;
+else `governed` or `none`. The new group's state, written by the core
+(`refounding_meta`), names the old group as `prev`; its people are seated in
+batches of at most 128, one key-package fetch each (`refounding_batches`), and
+each bot by the admin's own add (`refounding_bot_entry`). The old group's
+listing inbox is closed and its link turned off.
+
+A member follows a re-founding only when the core honors it
+(`honor_refounding`): its state names the old group as `prev`, is governed,
+and names as an admin the person whose Welcome seated the device, who was in
+`adm` of the old state, by account. The old state is the one a settled copy
+of the old group holds (`refounding_facts`). Any other group naming the old
+one is ignored. The device that follows writes the move into the account
+store, so every device of the account follows it too
+([`chat`](account-store.md#chat)); a record that already names a successor
+keeps it. A community's claim may name the group its new handle replaces, a
+hint for a joiner only: no device follows or moves anything on it.
+
+**An admin's new device** stamps once its copy is settled
+([Confirming a copy](#confirming-a-copy)).
 
 ### A message that will not open
 
@@ -841,15 +1046,13 @@ groups.
   envelope id: `Error::Duplicate` (`PEACHY_MLS_ERR_DUPLICATE`, 20), said only
   when the core's own record shows it opened exactly these bytes
   ([Receiving](mls-core.md#receiving)). The client acknowledges it and drops
-  it in silence: no placeholder, no resend ask, no decrypt-health report, no
-  notification, no head read.
+  it in silence, with no placeholder, resend ask or head read.
 - **From a device no longer in the group.** It opened and its signature
   verified, at an epoch the device still holds keys for, but the leaf that
   signed it is not in the current tree: `Error::NotFromAMember`
-  (`PEACHY_MLS_ERR_NOT_FROM_A_MEMBER`, 17). The client drops it in silence,
-  as above. A message a member sealed just before its removal and delivered
-  after it is dropped the same way. A message from a current member sealed at
-  a past epoch still opens.
+  (`PEACHY_MLS_ERR_NOT_FROM_A_MEMBER`, 17), even one sealed just before its
+  sender's removal. The client drops it in silence. A message from a current
+  member sealed at a past epoch still opens.
 - **Transient**: held, as for a commit.
 - **Sealed past this copy's epoch**: `Error::StaleCopy`
   (`PEACHY_MLS_ERR_STALE_COPY`, 23). The copy is behind or forked. The
@@ -862,13 +1065,11 @@ groups.
   attributed.
 
 **An envelope that opens for no group.** A version 2 envelope that no held
-group opens is for a group this device is not in, and is acknowledged and
-dropped. A version 3 envelope that opens for no group may be that too, or one
-sealed at an epoch this device's copy never reached, the only trace a copy
-that fell behind or forked sees. The client MUST then check every group it
-holds against its head, as after a lost mailbox ([Retention](#retention)),
-and SHOULD do so at most once every ten minutes. The envelope itself is
-acknowledged.
+group opens is acknowledged and dropped. A version 3 one may also be sealed
+at an epoch this device's copy never reached, so the client MUST then check
+every group it holds against its head, as after a lost mailbox
+([Retention](#retention)), and SHOULD do so at most once every ten minutes.
+The envelope itself is acknowledged.
 
 Before acknowledging a version 3 message envelope (mailbox kind MLS) that
 opened for no group, the client hands it to its core to keep
@@ -877,23 +1078,15 @@ and an empty seal). The same bytes are held once, whatever mailbox id they
 come under. The core keeps at most 100 (`HELD_ENVELOPES_KEPT`; the oldest
 goes first) and none older than 30 days (`HELD_ENVELOPE_MAX_AGE_MS`).
 
-After every mailbox pass the client asks for each one that opens now
-(`Client::next_reopenable`, oldest first, until it answers none) and takes it
-through the same path as a fresh envelope, unacknowledged. The core keeps
-each one it hands out until the client releases it (`Client::release_held`),
-which the client does only once the placeholder and the owed resend ask are
-stored, or once it finds it is not a message. The owed ask is settled once
-the server took it, or once the group is inside its rejoin window, where the
-device rejoins instead.
-
-A reseat's gap block ([The padded Welcome frame](#the-padded-welcome-frame))
-makes a held envelope open: it puts the device back at the group's epoch; the
-envelope opens, and the message inside, sealed at an epoch whose message
-secrets the device never had, does not decrypt, so its content hint and
-author's commitment make a placeholder and a resend ask to the person the
-commitment names ([sealed-messages.md](sealed-messages.md#content-hints)).
-Only messages are taken back; a commit, a typing frame or a call signal is
-stale by the time it opens.
+After every mailbox pass the client takes each one that opens now
+(`Client::next_reopenable`, oldest first) through the path of a fresh
+envelope, unacknowledged, and releases it (`Client::release_held`) once the
+placeholder and the owed resend ask are stored, or it is not a message. A
+reseat's gap block ([The padded Welcome frame](#the-padded-welcome-frame))
+is what opens one: the message inside does not decrypt, so its content hint
+and author's commitment make a placeholder and a resend ask
+([sealed-messages.md](sealed-messages.md#content-hints)). Only messages are
+taken back.
 
 ### A commit the server refuses
 
@@ -908,7 +1101,7 @@ state:
 |---|---|
 | no head | retry |
 | head epoch above the local epoch | **behind**: drain, apply, rebuild, resubmit |
-| head epoch below the local epoch and below an epoch the group's own head stood at on this copy, naming the verifier this copy had there (or below every epoch it keeps, on a copy that kept 64 since its seat, opened a stamp since then, and has never seen a steward key) | **rolled back**: keep the copy |
+| head epoch below the local epoch and below an epoch the group's own head stood at on this copy, naming the verifier this copy had there (or below every epoch it keeps, on a copy that has walked more than 64 epochs since its seat) | **rolled back**: keep the copy |
 | head epoch below the local epoch, anything else | **forked** |
 | same epoch, verifier equals `SHA-256` of the local send key | retry |
 | same epoch, verifier differs | **forked** |
@@ -925,14 +1118,11 @@ client MAY run the same comparison when a group's messages keep failing to
 open with no commit of its own in flight, taking the head from a sweep
 ([FetchConversationHead](#fetchconversationhead)).
 
-A client also runs it when the person opens a conversation whose head it last
-read a week ago or more, never read for the copy
-it holds, or read at a time its clock now places in the future. The time of
-the last head read that answered is kept in the group's own records in the
-MLS store (`note_head_read` / `last_head_read` in `mls/core`), dropped with
-the copy. A read made while a fork rejoin of the group is still in its
-backoff is not kept. The read is under the same once-a-minute limit per
-group, and the conversations opened share at most one sweep per ten minutes.
+A client also runs it when a conversation is opened whose head it last read
+a week ago or more, never for the copy it holds, or at a time its clock now
+places in the future (`note_head_read` / `last_head_read` in `mls/core`,
+kept with the copy, not during a fork backoff), under the once-a-minute limit
+per group and at most one sweep per ten minutes.
 
 - **Behind that does not clear is stranded.** If the client reads `behind` at
   the same local epoch twice with a complete mailbox drain begun between the
@@ -944,17 +1134,12 @@ group, and the conversations opened share at most one sweep per ten minutes.
 - **`forked`** rejoins: forget the group, ask back in.
 - **Rolled back** keeps the copy (`head_rolled_back` in `mls/core`). Within
   the last 64 epochs the copy keeps verifiers for (`COPY_VERIFIERS_KEPT`), the
-  head's epoch and verifier must be one this copy itself held. Below all of
-  them, the head reads rolled back only on a copy that has kept 64 epochs
-  since its seat and opened at least one of the server's stamps on a commit
-  it merged since its seat, when every stamp it opened since then named no
-  steward key (`K` zero) and nothing it holds names one. Below a seat the
-  copy still keeps, such a head reads `forked`. The group's own head
-  counts as having stood at an epoch of the copy when a head read under the
-  group's handle named the copy's verifier there, when the copy was seated by
-  a Welcome at such a head, or when the device merged its own commit there
-  (`head_vouched`); a commit merely placed for the device vouches for nothing.
-  The device neither forgets the group nor spends the fork backoff; its own
+  head's epoch and verifier must be one this copy itself held; below them,
+  only a copy that has walked more than 64 epochs since its seat reads rolled back, and a
+  head below a kept seat reads `forked`. The head stood at an epoch of the
+  copy when a head read named the copy's verifier there, the copy was seated
+  at such a head, or the device merged its own commit there
+  (`head_vouched`). The device keeps the group and spends no backoff; its
   commits are refused until the head comes back up to it, and its messages
   still go out at its own epoch.
 - **Fork rejoins are rate-limited per group**: after the first, the next may
@@ -988,6 +1173,13 @@ The inner bytes are JSON:
 {"d":"<asking device id>","a":"<asking actor id>","p":"<proof, standard padded base64>"}
 ```
 
+An ask into a governed group, and only there, may also carry `"r"`, a
+restored device's proof in the same encoding
+([Restored from the PIN](#restored-from-the-pin)); `"c": 1`, from a device
+that holds the group unconfirmed ([Confirming a copy](#confirming-a-copy));
+and `"t"`, the actor ids the ask was sent to when that is not the whole tree.
+A reader ignores a key it does not know.
+
 The proof is 89 bytes (`mls/core/src/join_request.rs`,
 `sign_join_request`):
 
@@ -1013,11 +1205,27 @@ signing key over `statement`. `mls/fixtures/join-request.json` pins it.
    - **replace** when it holds a leaf and the local epoch has not moved since
      this device drained the ask;
    - **drop** otherwise.
-4. Fetch exactly that device's KeyPackage: `FetchKeyPackagesAnonymous` with
-   the asker's actor id, the access key this device holds for that account
-   and `only_device_ids: [d]`; without the key, or when the asker is this
-   device's own person, `FetchKeyPackages` with `user_ids: [asker]` and
-   `only_device_ids: [d]` (`only_device_ids` filters within `user_ids`).
+
+   In a governed group (`seatAskStep`), where a committing device would add
+   or replace, any other answers by resync at its rank
+   ([A device back in by itself](#a-device-back-in-by-itself)). A plain ask
+   from a device `d` that holds a leaf after the local epoch moved, and a
+   `c` ask from one that holds a leaf, draw a confirm frame from a settled
+   copy and nothing from an unconfirmed one. A `c` ask from a device that
+   holds no leaf draws a resync answer only from a device waiting at its
+   epoch. A bot's device answers nothing.
+
+   **The rank** (`resyncAnswerRank`): the devices of the people `t` names,
+   or of the whole tree, are ordered, people by
+   `SHA-256("peachy resync rank v2" ‖ 0x00 ‖ group ‖ 0x00 ‖ asker device ‖ 0x00 ‖ the ask's proof ‖ 0x00 ‖ actor)`
+   (ids in lowercase, the proof as received), each person's devices by the
+   same hash over the device id, round-robin: every person's first device,
+   then every second. Two ranks answer at once, each later one 20 seconds
+   after the one before, and none past the eighth.
+4. Fetch exactly that device's KeyPackage, `only_device_ids: [d]`:
+   `FetchKeyPackagesAnonymous` with the access key this device holds for the
+   asker, or, without it or for this device's own person,
+   `FetchKeyPackages` with `user_ids: [asker]`.
 5. Verify the proof against the KeyPackage's credential key
    (`verify_join_request`). The credential must name the same actor and
    device. The ask must be at most 86,400 seconds old and at most 60 seconds
@@ -1036,56 +1244,39 @@ signing key over `statement`. `mls/fixtures/join-request.json` pins it.
      commit it applied, or left out of the Welcome that brought it back) is
      verdict 7 even when `pending_actors` names them, until they hold a leaf
      again.
-6. Judge the tree again (the fetch awaited). On a store two processes share,
-   the verdict of step 5 is taken from the store as it stands after the fetch,
-   and the commit follows it with no request to the delivery service in
-   between, except, for a device of this device's own person, `ListDevices`.
-   Then commit: `add_member_for_ask(group_id, key_package, pending_actors)`
-   for an add, which judges the ask again on the store it commits on, under
-   the same write lock; `replace_member(group_id, leaf_index, key_package)`
-   for a replace (Remove and Add in one commit), which needs the device's own
-   leaf still at that index. The core refuses a replace that would give the
-   leaf to another device or account, or to the same device id under another
-   device key, and an add for a device id that already holds a leaf. The
-   Welcome goes to device `d`.
+6. Judge the tree again after the fetch, on the store as it stands then,
+   with no request in between but `ListDevices` for this device's own
+   person. Then commit: `add_member_for_ask(group_id, key_package,
+   pending_actors)` for an add, which judges the ask again under the same
+   write lock; `replace_member(group_id, leaf_index, key_package)` for a
+   replace (Remove and Add in one commit), which needs the device's leaf
+   still at that index. The Welcome goes to device `d`. The core refuses,
+   and a receiver refuses, a commit that gives a leaf to another device or
+   account, seats a second leaf for one device id, or re-seats a device id
+   under another device key.
 
-   A receiver refuses a commit that seats a
-   second leaf for one device id, or re-seats a device id under another
-   device key.
-
-Messages the device missed while off the ratchet stay undecryptable to it;
-that is the forward secrecy MLS provides. A reseat's Welcome carries a gap
-block, the envelope secrets of the epochs the device's seat was held through
-while it could not follow
+Messages the device missed while off the ratchet stay undecryptable to it.
+A reseat's Welcome carries a gap block, the envelope secrets of the epochs
+the seat was held through
 ([The padded Welcome frame](#the-padded-welcome-frame)), so each envelope the
 device kept ([A message that will not open](#a-message-that-will-not-open))
-opens, and the message inside becomes a placeholder and a resend ask to its
-author. The member who made the reseat walks its kept epochs from the newest
-down and stops at the first it holds no secret for, whose adds it does not
-know, or whose commit added the device being reseated. A plain add carries
-no gap block.
+opens and becomes a placeholder and a resend ask to its author. The reseating
+member walks its kept epochs from the newest down and stops at the first it
+holds no secret for, whose adds it does not know, or whose commit added the
+device being reseated. A plain add carries no gap block.
 
 **A rejoin forgets MLS state, not history.** `forget_group` drops the
-group's secrets and tree; the conversation and its placeholders stay on the
-device. Once the Welcome lands, each placeholder can be asked for again
-([sealed-messages.md](sealed-messages.md)): the line a device draws for
-"sent before this device joined" is its first join. The author answers the
-re-seated leaf, which carries the same device id, under the usual rules;
-what an author has answered is kept in memory for one run, keyed by the
-author's epoch when it answered. The forget and the Welcome re-arm the
-group's asks, inside the 14 days that began when the message arrived
-([Rejoining](sealed-messages.md#rejoining)).
+group's secrets and tree; the conversation and its placeholders stay. Once
+the Welcome lands, each placeholder can be asked for again, within 14 days
+of the message's arrival ([Rejoining](sealed-messages.md#rejoining)); "sent
+before this device joined" means before its first join.
 
 **Asking without forgetting.** A device also sends a seat ask, but keeps the
-group, when it is no longer seated while its person still is: a commit removed
-this device while the tree it last saw still holds another of its account's
-devices, or its own leaf credential lapsed past its grace period (see
-[Refreshing a seated leaf](identity.md#refreshing-a-seated-leaf)). If the
-last tree it saw holds none of its account's devices, the removal was real and
-it MUST NOT ask.
-
-A rejoin needs another member's device to drain the ask; the ask waits in
-mailboxes for up to 30 days.
+group, when a commit removed it while the tree it last saw still holds
+another of its account's devices, or its leaf credential lapsed past its
+grace period ([Refreshing a seated leaf](identity.md#refreshing-a-seated-leaf)).
+If the last tree it saw holds none of its account's devices, the removal was
+real and it MUST NOT ask. An ask waits in mailboxes for up to 30 days.
 
 ### Seat asks are taken in once
 
@@ -1096,6 +1287,182 @@ proof's nonce and its signature, until the proof is too old to verify
 ask is checked on arrival, and one seen before is acknowledged and dropped. A
 stale, future-dated or malformed proof is not recorded; the verdict refuses
 it anyway. The record is per device and pruned by the device's clock.
+
+### A device back in by itself
+
+In a governed group a person's new device, or a bot's device that lost its
+state, joins with no admin's device online by an external commit (RFC 9420
+§12.4.3.2) built from a **resync answer** to its seat ask. Any member's
+device but a bot's answers when the asker is certified by the account key a
+leaf of its person (or bot) carries (`resync_answer(group_id, key_package)`,
+after `verify_join_request`). An answer is one `SendSealed` payload of at
+most 4 MiB, so in a tree wider than about 1,300 leaves no answer fits; there
+a device is back only once a committing device adds it.
+
+**Words.** A copy that came by a founding or a Welcome is **settled**, except
+a Welcome's copy on a device asking by resync (it holds a resync record) when
+the group is governed by the Welcome's state or by this device's own records
+(a `rejoin` record names it, it holds a copy there, or the state it kept is
+governed) and the signer is not a trusted device of its own person: that
+copy, like one that came by a resync, is **unconfirmed**. **People** are the
+other people this account's records name for the group: the `rejoin` field of
+its `chat` record ([`chat`](account-store.md#chat)), or the roster the device
+kept when it forgot the group; never this device's person or bots, and never
+widened by a tree handed over in an answer. **Need** is one when People is
+exactly one person, else two.
+
+#### The answer
+
+The answer is an envelope of kind 7, keyed by the group id as a seat ask is,
+sent with `SendSealed` to the asking device alone. Beside the key package's
+reference it carries, HPKE-sealed to the key package's init key (info
+`"peachy resync v1"` and the group id, aad the reference):
+
+```text
+plaintext = opaque group_info<V> ‖ opaque send_key<V> ‖ uint8 claims ‖ opaque signature<V>
+claims    = bit 0: settled (the answering copy is settled)
+            bit 1: waits   (the answering device waits at this epoch)
+signature = Ed25519(answering leaf's signature key, "peachy resync claims v1"
+                    ‖ group_id ‖ u64be(epoch) ‖ claims ‖ the key package's reference)
+```
+
+`group_info` is signed by the answering device and carries the ratchet tree
+and the external public key; `send_key` is the epoch's; **waits** is as in
+[Rewinding a wedged head](#rewinding-a-wedged-head). An unconfirmed device's
+answer, settled bit clear, can seat a device but confirms nobody. No mailbox
+door opens kind 7: the asker hands it to `resync_offer`.
+
+#### The asker
+
+A device asks while it should be in a group it does not hold, holds
+unconfirmed, or holds settled but cannot follow
+([Holding a copy](#holding-a-copy)); the core keeps the resync record across
+restarts. `resync_offer(group_id, answer, now)` verifies the answer's tree as
+a Welcome's joiner does. The signer, the leaf whose key verifies the
+GroupInfo and the claims, counts only as a verified leaf of a person in
+People. Then, against the head the client reads:
+
+| This device | Answer | What happens |
+|---|---|---|
+| holds an unconfirmed copy | settled, at the joined or the current context | the signer confirms the copy |
+| holds no copy | at the head (`SHA-256(send_key)` is the head's verifier) | it joins at once, own-scope, unstamped; settled answers at the head that agree confirm it |
+| holds no copy | below the head, not waiting | dropped; the ask is due again at once |
+| any | below the head, settled and waiting | kept; when Need people's kept answers agree (same context, tree and send key) and this account is an admin whose stamp key the answer's state names, it joins by a stamped rewind, replacing an unconfirmed copy if one is held, settled from the start |
+| holds a settled copy it cannot follow | at the head, settled | kept; when Need people's kept answers agree, an own-scope join replaces the copy, settled from the start |
+
+It answers `confirmed`, `kept` (the client then reads the head and calls
+`resync_join`) or `ignored`. Kept answers are at most six per group, one per
+person, and lapse after 30 days. Nothing joins because a timer ran out.
+
+A join is an external commit (ExternalInit, and the removal of a leaf of its
+own device key, if one is left), merged at once and submitted in a version 2
+envelope of kind 2 with the answer's epoch and send key, own-scope and
+unstamped but for the rewind. A refused submit forgets that copy
+(`resync_refused`), keeps the epoch mark where it stood, and the ask is due
+again at once, then after 30 seconds, 5 minutes and an hour.
+
+#### Confirming a copy
+
+A copy is settled once Need people of People have confirmed it from settled
+copies. The record then goes, and the device behaves as any member's. A
+confirmation is either a settled resync answer whose group context is the one
+the device joined at or holds now, or a **confirm frame**,
+`{"peachy":"resync-confirm","v":1}`
+([Lane frames](sealed-messages.md#lane-frames)), which a settled device sends
+when it takes a seat ask from a device that holds a leaf in its tree
+(`resync_confirm`), at an epoch descending from the join. The message door
+records the sender when it is a person in People.
+
+While unconfirmed, a device reads and sends messages, renews its leaf and
+removes its account's lost leaves, all own-scope. It stamps nothing, acts as
+no admin (`commits_here` is false), adds no other device of its account,
+sends no confirm frame, and confirms nobody. It asks with `c` 20 hours after
+the last ask, then every 20 hours for 30 days, then weekly, to up to 16 of
+People who have not confirmed, admins first, the rest in an order that
+changes with each ask, whether or not they hold a leaf in its tree.
+
+A Welcome settles the copy only on a device that isn't asking, or one
+welcomed by its own person's trusted device. Any other Welcome into a group
+governed by the Welcome's state or by this device's own records, to a device
+holding a resync record, seats it unconfirmed: the record and its kept
+answers stay, its signer counts as one confirmation when People names them,
+and a `c` ask is due at once. An unconfirmed copy's state is never the state
+the rejoin rule judges a later Welcome against.
+
+An unconfirmed copy speaks only for itself: no account-store record is
+written or dropped from it, no re-founding honored, no pin set or read, and
+no order, guest order or key link taken, until `settled(groupId)` answers
+true (the group is held, active or not, and no resync record holds it
+unconfirmed; a store that cannot answer reads as not settled).
+`resync_status(group_id)` reads `none`, `asking`, `holding` or
+`unconfirmed`.
+
+A bot's device joins on the first answer at the head and is always settled:
+it has no authority, answers no asks and confirms nobody. So a lying server,
+with anyone who knows the group id, can seat a resyncing bot on a branch it
+chooses.
+
+#### Holding a copy
+
+In a governed group a settled copy stuck behind is **held** (`hold`, 13, in
+[A commit this device cannot apply](#a-commit-this-device-cannot-apply))
+rather than forgotten: the device keeps it, answers others from it, and asks.
+It moves on when the missing commit or an admin's rewind arrives, or when
+Need people's settled answers at the head agree. A forked or lost copy is
+still forgotten, and comes back unconfirmed.
+
+A device that holds none of the group (its person's other devices all gone)
+learns the group and whom to ask from its account's `chat` records, and
+addresses its seat ask to every device `ListPeopleDevices` lists for those
+people.
+
+#### What every member checks
+
+Every member judges a resync commit (`judge_resync` in
+`mls/core/src/policy.rs`; golden cases `resync/*` in
+`mls/fixtures/rosters.json`): a governed group; a joiner whose person, not
+banned, holds a leaf there of the joiner's kind (a person's or a bot's) under
+the joiner's account key, or a person restored from the PIN whose proof holds
+(below); removing only that person's leaves under that key; from a device no
+kept leaf holds. Every other external join is refused (`external_join`, 1).
+A device that kept the state of a refused commit takes no resync: its way
+back is a Welcome from an admin.
+
+An answer comes from a member's own copy, which a modified client can forge;
+a device seated on it is unconfirmed, and its commit stays own-scope and is
+rewound. Need people of People who lie can still confirm a device on a
+branch of their making, and so can the server, which vouches for every
+device ([Security considerations](identity.md#security-considerations)),
+with anyone who knows the group id.
+
+#### Restored from the PIN
+
+A device restored from the PIN in the two-key form holds the account's store
+key under a new identity root
+([The held account key](account-store.md#the-held-account-key)), so no leaf
+of its person carries its account key, but every one carries its stamp key
+([Commit stamps](#commit-stamps)). It proves itself with that key:
+
+```text
+restore_proof = Ed25519(stamp key, "peachy restore v1" ‖ 0x00
+                         ‖ u32be(len) ‖ group_id ‖ leaf signature key(32))
+```
+
+`restore_proof(group_id)` makes it, 64 bytes, sent as `"r"` in the seat ask.
+A member's device answers with `resync_answer_restored(group_id,
+key_package, proof)` when the proof verifies, over the key package's leaf
+key, under a stamp key a leaf of the asker's person carries. The resync
+commit carries the proof as its authenticated data; every member checks it
+the same way, and that the new leaf carries that key (golden cases
+`resync/restored-*`). The person keeps their seat and role. `replaced` names
+the leaves of its person under the old account key. Since a device refuses a
+Welcome into a tree that holds one person under two account keys, the
+restored device removes them: an admin's device by a stamped removal once its
+copy is confirmed, anyone else's by proposing each removal.
+
+Whoever holds the store key can make the proof, so it is only as strong as
+the PIN and the registration lock that guard the vault
+([Who may certify](identity.md#who-may-certify)).
 
 ## The mailbox
 
@@ -1123,25 +1490,17 @@ only inside `MAILBOX_KIND_COMMIT`, and `MAILBOX_KIND_COMMIT` carries only kind
 2. Any other pairing is acknowledged and dropped, since a commit that went
 through `SendSealed` skipped the head.
 
-The engine's message door and commit
-door each refuse the other MLS content type unread, but they cannot see the
-mailbox kind: a client that picks the door from the envelope kind alone
-would merge a kind-2 commit a member sealed into a `MAILBOX_KIND_MLS` entry.
-The core's mailbox door (`process_mailbox_entry`;
-`peachy_mls_group_process_mailbox_entry` in C, `processMailboxEntry` in
-wasm and in the Swift package) takes both kinds and refuses any other pairing unread, and
-`envelope_door` answers the table itself. A client routes through those, not
-by the envelope kind. `process_mailbox_entry` keeps nothing of what it opened,
-so a message whose words are lost before the archive takes them reads as a
-duplicate when it comes again. A client that leaves envelopes for the next
-drain (below) asks `envelope_door` first and hands a message entry to
+A client routes by both kinds through the core's mailbox door
+(`process_mailbox_entry`; `peachy_mls_group_process_mailbox_entry` in C,
+`processMailboxEntry` in wasm and Swift), which refuses any other pairing
+unread, or asks `envelope_door` and hands a message entry to
 `process_message_as` with the entry's id, which keeps the words with the key
-they spent ([Receiving](mls-core.md#receiving)).
+they spent ([Receiving](mls-core.md#receiving)); a client that leaves
+envelopes for the next drain (below) does the latter. Never by the envelope
+kind alone.
 
-`MailboxEnvelope { id, kind, payload, received_at, commit_stamp }`: `id` is a
-UUID and `received_at` has whole-second precision. `commit_stamp` is a COMMIT
-entry's sealed stamp, empty for every other kind
-([The sealed stamp](#the-sealed-stamp)). What an envelope that will not open
+`MailboxEnvelope { id, kind, payload, received_at }`: `id` is a UUID and
+`received_at` has whole-second precision. What an envelope that will not open
 was is read from its content hint, inside the envelope (see
 [Sealed messages](sealed-messages.md)).
 
@@ -1152,7 +1511,9 @@ the device that registered under that session. An unknown or other
 account's device is `not_found`. Another device of the same account is
 `permission_denied`, and so is a revoked device. A device still waiting
 for approval reaches its own mailbox. `limit` 0 means 200; the
-maximum is 500. The response is `{ envelopes, more, lost, server_time }`:
+maximum is 500. A page also stops before the entry that would take it past
+8 MiB, and says `more`; its first entry comes whatever its size. The
+response is `{ envelopes, more, lost, server_time }`:
 
 - `envelopes`: the oldest entries, in placement order.
 - `more`: more entries remain after this page.
@@ -1160,6 +1521,12 @@ maximum is 500. The response is `{ envelopes, more, lost, server_time }`:
   last fetch. The server reports it once and clears it.
 - `server_time`: the server's clock, to compute an envelope's age as
   `server_time - received_at`.
+
+An identified send carries `report_token`, 32 opaque bytes, only to a
+recipient it reached first or seated in a group, and who has not written back
+since; the field is empty on every other envelope. A client MAY keep the
+latest one per sender to hand back when it reports that sender; the server
+keeps only a hash bound to the envelope, sender and recipient.
 
 Reading removes nothing. `AckMailbox { device_id, ids }` removes entries,
 under the same device rule as `FetchMailbox`: at most 1000 ids per call
@@ -1182,31 +1549,20 @@ durable. A payload is deleted when its last entry is.
 **An envelope left for the next drain.** A message that opened but whose
 words the client's archive would not take, or whose handling failed after
 the open, is **left**: not acknowledged, its words kept with the key it spent
-([Receiving](mls-core.md#receiving)), and the page goes on past it. Every
-later page of the same drain passes over it, and a page holding nothing but
-envelopes left ends the drain. Once one has failed 5 times over at least an
-hour, the client gives it up: it draws the message as one that did not open,
-by its content hint, arms the resend ask, and acknowledges it; an envelope
-that is not a message, or a message already stored, is acknowledged and
-dropped. The count is kept per envelope on the device, and is dropped at the
-ack, at sign-out, or after 31 days.
-
-Only a failure of that envelope counts. Before counting one, the client
-writes a probe record of its own to the same store; a store that takes no
-write at all is down, so nothing is counted and the envelope is held as in
-step 4: nothing behind it applies until the store recovers, or the server
-expires the envelope after 30 days ([Retention](#retention)).
-
-A drain that left an envelope whose words are kept is still a complete
-drain. One whose handling failed before the client knew what it carried is
-not.
+([Receiving](mls-core.md#receiving)), and the drain goes on past it; a page
+of nothing but left envelopes ends the drain, which still counts as
+complete. Once one has failed 5 times over at least an hour, the client
+draws it as a message that did not open, arms the resend ask, and
+acknowledges it (anything else, or a message already stored, is just
+acknowledged). The count is kept per envelope, dropped at the ack, at
+sign-out, or after 31 days, and only a failure of that envelope counts: if a
+probe write to the same store also fails, the envelope is held as in step 4.
 
 A message with nothing in it (no words, no attachments, no place and no story
 mention, for example a frame of nothing but extras, `0xFF 0x05 {"i": …}`, or
 one whose only extras are unknown or malformed) is what the archive refuses.
 A client MUST treat such a frame as unreadable before it asks its store,
-drawing it as a message that did not open, so no member can leave an
-envelope that no try will ever store.
+drawing it as a message that did not open.
 
 A client SHOULD keep the ids it has processed (for at least 35 days) so that a
 redelivery after a crash between steps 2 and 3 is harmless.
@@ -1225,12 +1581,9 @@ redelivery after a crash between steps 2 and 3 is harmless.
 #### The ack's floor
 
 `AckMailbox` is made with the session, and a device's own copies are
-acknowledged unprocessed, so a device that acknowledged each page the moment
-it was done would name the maker of a sessionless commit and the sender of a
-sessionless send.
-
-So when a page's `FetchMailbox` answer arrives, before it looks at the page,
-the client MUST draw the page's floor, uniformly between 1 and 3 seconds,
+acknowledged unprocessed, so an immediate ack would name the sender of a
+sessionless send. When a page's `FetchMailbox` answer arrives, before it
+looks at the page, the client MUST draw the page's floor, uniformly between 1 and 3 seconds,
 and MUST NOT acknowledge the page sooner than that after the answer. It
 acknowledges it at the floor, or once step 2 is durable if that takes
 longer. The rule holds for every page, whatever it holds. The last page's
@@ -1269,9 +1622,7 @@ inside are listed in [Sealed messages](sealed-messages.md).
 | A head | the server keeps it; it holds a handle, an epoch, a verifier and the time of its last commit, to the second |
 | A spent token's hash ([Tokens](#upload)) | its key expires (at most two weeks), then the next sweep (at most hourly, on a key fetch) |
 
-The receive time of an envelope is kept to the second, and only while the
-envelope is undelivered; the head keeps its latest commit's. An envelope that
-expires uncollected sets that device's `lost` flag.
+An envelope that expires uncollected sets that device's `lost` flag.
 
 ### The client contract on `behind_retention`
 
@@ -1313,10 +1664,13 @@ group it is for, so the committer says which device gets it.
   ([Two seats under one group id](#two-seats-under-one-group-id)). The local
   conversation is built entirely from the group: the members are the leaves,
   and the name, photo, admins and other state come from `peachy_group_meta`.
-- `welcome_sender` names the adder. A client decides from it, and from its own
-  account store, whether the new conversation is a request. It names the
-  actor, not the device. One from a device the account forgot is refused
-  (error 18).
+- `welcome_sender` names the adder, the actor (not the device) whose device
+  signed the Welcome: the committer, also when it commits a member's
+  proposed add. A client decides from it, and from what the account holds
+  itself (its account store; for a community's group, the `adm` of the
+  community's own group), never the server's roster, whether the new
+  conversation is a request. A Welcome signed by a device
+  the account forgot is refused (error 18).
 - A Welcome for a group the device holds and is still active in is refused by
   the engine (`ALREADY_A_MEMBER`, 12) and acknowledged, unless it is at the
   head and the held copy is not, when it replaces the copy
@@ -1330,17 +1684,14 @@ group it is for, so the committer says which device gets it.
   (`ALREADY_A_MEMBER`, 12), acknowledged and dropped, before anything is
   judged or kept, whatever head is given. The mark is the highest epoch the
   head vouched for on this device: the epoch of a seat taken against the
-  head, and every epoch a copy reaches while **confirmed** (once a head named
-  it or its own commit merged). A seat taken below the head raises the mark
-  only to its own epoch. A seat taken with no head, the later epochs of a copy
-  no head confirmed, and the epochs a copy reaches after a head found it
-  beside the group (same epoch, another verifier) raise nothing. No head ever
-  lowers the mark. The mark survives a removal, a leave and a forget. A
-  Welcome sealed to a last-resort key package is taken once: the device
-  records the seat it opened (the group, epoch and transcript its signed
-  group info names) until it drops that package, and refuses that seat again
-  with the same error, however the Welcome around it was re-encoded
-  (`mls/core/tests/stale_welcome.rs`, `mls/core/tests/epoch_mark_squat.rs`).
+  head (a seat below the head, only its own epoch), and every epoch a copy
+  reaches while **confirmed** (once a head named it or its own commit
+  merged). An open raises it for a copy with no head record, a resync lowers
+  it only to undo its own raise, and it survives a removal, a leave and a forget. A Welcome sealed to a last-resort key
+  package is taken once: the device records the seat it opened (group, epoch
+  and transcript) until it drops that package, and refuses it again however
+  re-encoded (`mls/core/tests/stale_welcome.rs`,
+  `mls/core/tests/epoch_mark_squat.rs`).
 - A Welcome that cannot be processed because of a transient local failure is
   held, like a commit.
 
@@ -1355,20 +1706,17 @@ is a package of the Welcome's recipient device that the directory handed
 out: consumed, or that device's last-resort package. The server counts a
 Welcome that names no such package, and still places it.
 
-It does not bind a Welcome to its commit, which the server cannot read, nor a
-package to whoever fetched it, which the directory does not record. The refs
-it reads are not kept; the meter below keeps a count per person.
+It does not bind a Welcome to its commit, nor a package to whoever fetched
+it, and keeps no refs.
 
 ### Welcomes are metered per person
 
 Each `SubmitCommit` charges every person it welcomes one seat, however many
 of their devices it names, all or none, after the head has proved the send
-key, from buckets a server restart does not refill. What is kept is, for each
-person and bucket, what is left and when a seat was last taken, to the
-millisecond, until the bucket would read full again (at most about two
-hours). The row names no group, handle or committer, but it is written in the
-commit's own transaction, so until then it ties the person to the
-conversation ([The verifier log](metadata.md#the-verifier-log)).
+key, from buckets a server restart does not refill. The bucket's row,
+written in the commit's transaction, ties the person to the conversation
+until it reads full again, at most about two hours
+([The verifier log](metadata.md#the-verifier-log)).
 
 | Who commits | Bucket | Size |
 |---|---|---|
@@ -1384,21 +1732,38 @@ off and retries, as for any meter on this door.
 
 ### The padded Welcome frame
 
-Every Welcome is sent framed and padded:
+The server parses every Welcome (below), so a Welcome is padded inside its
+encryption, in the GroupInfo, and the frame then rounds it up for the
+network:
 
 ```text
 raw    = MLSMessage(Welcome)               starts 00 01 (the MLS version)
 framed = ff 50 57 01 ‖ uint32 len ‖ welcome ‖ zero fill
 ```
 
+**The GroupInfo's pad.** The GroupInfo carries `peachy_welcome_pad`
+(`0xF1B4`, private use), a body of zeros of at least 64 bytes, sized so the
+GroupInfo is one length with its tree taken at a bound read from the tree's
+shape alone (its width, its member count and its leaves' sizes, every parent
+counted filled and every leaf as a commit re-signs it) and its GroupContext's
+extensions rounded up to 256 bytes, every length prefix counted. A pad due
+at 16,388 or 16,389 bytes, lengths no single extension takes (the body's
+length prefix steps from two bytes to four), is split: `peachy_welcome_pad`
+68 bytes shorter, and `peachy_welcome_pad_split` (`0xF1B8`, private use)
+with 64 zeros beside it. The writer builds the commit without the pad to
+measure it, then with it. The extension
+is in the GroupInfo only, never the GroupContext, and no leaf lists it; a
+joiner ignores it (`groupInfoPad` in `mls/fixtures/welcome-frame.json` pins
+the sizing). Welcomes from builds older than 0.3.0 are not padded: their
+length shows which part of the tree the adding device sits in and the group
+state's exact size.
+
 `len` is big-endian and names the Welcome's own bytes. The fill is zeros, and
-the frame's whole length is the Welcome with its tree taken at a bound read
-from the tree's shape alone (its width, its member count and its leaves'
-sizes, every parent counted filled and every leaf as a commit re-signs it)
-and the rest, the group state included, at its true size, plus the 8-byte
-header, rounded up to 256 bytes
-(`mls/core/src/welcome_frame.rs`, the target in
-`mls/core/src/commit_padding.rs`; `mls/fixtures/welcome-frame.json`). Adds,
+the frame's whole length is the Welcome plus the 8-byte header, rounded up
+to 256 bytes
+(`mls/core/src/welcome_frame.rs`, the pad in
+`mls/core/src/commit_padding.rs`; `mls/fixtures/welcome-frame.json`;
+`mls/core/tests/welcome_inner_length.rs`). Adds,
 reseats (`replace_member`) and a device seating its own person's new device
 all pad this way.
 
@@ -1407,7 +1772,9 @@ whose length runs past its end, that holds no Welcome, or whose fill is not
 all zeros.
 
 The server checks the KeyPackageRefs inside
-([A Welcome names a package its device published](#a-welcome-names-a-package-its-device-published)).
+([A Welcome names a package its device published](#a-welcome-names-a-package-its-device-published)),
+so it reads `len` and the encrypted GroupInfo's length: the tree's shape and
+the group state's size to the 256-byte block.
 
 **The gap block.** A reseat (`replace_member`) sends a version 2 frame,
 which carries the envelope secrets of the epochs the returning device missed
@@ -1428,7 +1795,46 @@ after it is not all zeros; a block that does not open, opens to more than 32
 entries or to fill that is not zeros, is ignored and the Welcome is taken
 without it. The joiner keeps the secrets of epochs before the one the
 Welcome seats it at beside its copy (`envelope_gap`) until the copy is
-replaced or forgotten. Adds send version 1 frames.
+replaced or forgotten.
+
+**The proofs block.** Versions 3 and 4 are versions 1 and 2 with a proofs
+block after the Welcome (and the gap block), before the fill: the key
+transparency proofs of the tree's leaves, sealed to the new epoch:
+
+```text
+version 3    = ff 50 57 03 ‖ uint32 len ‖ welcome ‖ proofs block ‖ zero fill
+version 4    = ff 50 57 04 ‖ uint32 len ‖ welcome ‖ gap block ‖ proofs block ‖ zero fill
+proofs block = uint32 n ‖ nonce(12) ‖ AES-256-GCM(key, uint32 m ‖ proof set ‖ zeros) ‖ tag(16)
+key          = MLS-Exporter("peachy welcome kt v1", group_id, 32) of the epoch the Welcome opens
+```
+
+The associated data is the label `peachy welcome kt v1`. Both lengths are
+big-endian: `n` counts the nonce, the ciphertext and the tag, and `m` the
+proof set's bytes, the proof set a transcript frame's `kt` key carries
+([Keys of a frame](sealed-messages.md#keys-of-a-frame)). The plaintext is
+zero-filled to whole 4,096-byte blocks (`WELCOME_PROOFS_BLOCK`): 4 blocks plus
+one for every 4 occupied leaves of the tree the Welcome opens, joiners
+included, at most 256 blocks (1 MiB, `WELCOME_PROOFS_MAX`), so the length
+follows the member count alone. The set holds at most 128 accounts
+(`WELCOME_PROOFS_MAX_ACCOUNTS`), cut by whole accounts to fit.
+
+A reader refuses as malformed a frame whose proofs block runs past its end,
+is longer than 1 MiB, does not open, is not whole blocks, has fill that is
+not zeros, or holds a set that does not decode. A set under a configuration
+version or format the reader does not carry reads as no set. A set is
+evidence only: the joiner checks, leaf by leaf, the proofs of at most 128
+accounts that match a leaf of its tree
+([Key transparency doors](mls-core.md#key-transparency-doors)), and never
+decides by them whether the Welcome is taken.
+
+**Which version is sent.** An add sends version 3 and a reseat version 4 when
+key transparency is not off on the writing device and every joiner lists
+`peachy_kt_proofs` (`0xF1B6`,
+[Extensions and capabilities](mls-core.md#extensions-and-capabilities)) in
+its leaf, or the one-way floor `kt.proofs_in_band.floor` is held; otherwise
+version 1 or 2. A device that reads Welcome frames MUST read all four
+versions before its leaves list `0xF1B6` (`mls/fixtures/welcome-frame.json`;
+`mls/core/src/welcome_frame.rs`).
 
 ### Two seats under one group id
 
@@ -1448,12 +1854,9 @@ page was fetched, and calls
 
 **The sweep follows the page, not the Welcome.** A device begins the sweep
 once it has fetched a mailbox page holding any `WELCOME` entry it has not
-seen, before it reads any Welcome on the page, and it does so for every such
-page, including one whose Welcome `welcome_group` cannot read: whether a
-device sweeps must not depend on whether the Welcome opens. It acknowledges
-the page only after the sweep. The join reads its head out of that sweep. A
-sweep that fails holds the page at its first unseen Welcome, before reading
-it.
+seen, before reading any Welcome on it, even one `welcome_group` cannot read,
+and acknowledges the page only after the sweep. A sweep that fails holds the
+page at its first unseen Welcome.
 
 | Welcome | Held copy | Result |
 |---|---|---|
@@ -1469,37 +1872,28 @@ it.
 | below the head, nothing logged at its epoch | active | keep the held copy; the Welcome is dropped (`already a member`) |
 | at or below the epoch mark | any | refused (`already a member`), whatever the head says |
 
-Since only an epoch the head vouched for raises the mark, a group somebody
-founded under the id raises it no further than the real group's head. A copy
-no head ever matched is the one kind of live copy a Welcome at the head may
-replace at or below the copy's own epoch.
 
-The client hands every head it reads (a Welcome's, the fork check's, the
-lost-mailbox check's) to `confirm_head`, a head below the copy included. A
-copy at the head is confirmed. A confirmed copy at the head's epoch under
-another verifier **lapses**: the mark is first raised to its epoch, and its
-later epochs raise nothing until a head matches it again. A confirmed or
-lapsed copy is not judged by a head below it. A merge of the device's own
-commit confirms the copy too, and a group the device founded starts
-confirmed. Only a confirmed copy raises the mark as it moves. A group with no
-head at all is joined with `join_from_welcome`, which reads none, so the seat
-is unconfirmed; a device that cannot read the heads holds the Welcome in its
-mailbox and tries again.
+The client hands every head it reads to `confirm_head`. A copy at the head
+is confirmed, as is one whose own commit merged and a group the device
+founded. A confirmed copy at the head's epoch under another verifier
+**lapses**: the mark is first raised to its epoch, and its later epochs raise
+nothing until a head matches it again. A confirmed or lapsed copy is not
+judged by a head below it. A group with no head is joined with
+`join_from_welcome`, unconfirmed; a device that cannot read the heads holds
+the Welcome and tries again.
 
-**A copy no head has matched yet is held to its own history.** For the copy
-it holds, the device keeps the verifier of each of the copy's last 64 epochs,
-and, for a seat taken below the head, the head it was taken against. A head
-at one of those epochs, or the seat's own head once the copy's commits carry
-it to that epoch, confirms the copy when the verifiers match. When they
-differ, the copy is **contested**: the server holds another group under the
-id. A later head that matches the copy's history still confirms it, and so
-does a merge of the device's own commit. A contested copy vouches for
-nothing, so the real group's Welcome at the head can still replace it, and
-the conversation says so once: "This chat's members couldn't be confirmed
-with the server". The same line is drawn when the delivery service refuses
-16 of the device's own commits in a row in a copy no head has matched (each
-staged commit cleared without a merge counts). A head above the copy, or at
-an epoch the copy has no verifier for, changes nothing.
+**A copy no head has matched yet is held to its own history.** The device
+keeps the verifier of each of the copy's last 64 epochs and, for a seat taken
+below the head, the head it was taken against. A head at one of those
+epochs, or the seat's own head once the copy's commits reach that epoch,
+confirms the copy when the verifiers match. When they differ, the copy is
+**contested**: the server holds another group under the id. A later matching
+head, or a merge of the device's own commit, still confirms it. A contested
+copy vouches for nothing, so the real group's Welcome at the head can still
+replace it, and the client tells the person once; it does the same after the
+delivery service refuses 16 of the device's own commits in a row in a copy no
+head has matched. A head above the copy, or at an epoch the copy has no
+verifier for, changes nothing.
 
 **A Welcome below the head is held to the verifier log.** The device reads
 the verifier the head held at the Welcome's own epoch
@@ -1508,18 +1902,16 @@ Welcome, founded under the id at an epoch the real group also passed
 through, carries another send key there and is refused
 (`mls/core/tests/impostor_welcome_guard.rs`).
 
-The head never moves a group silently: a Welcome that replaces anything is drawn against the roster
-of the copy it would replace, or the one kept when the device forgot the
-group ([A Welcome into a group this device knew](#a-welcome-into-a-group-this-device-knew)),
-and is never passed over as a first join (`mls/core/tests/head_lapse.rs`).
+A Welcome that replaces anything is drawn against the roster of the copy it
+replaces, or the one kept when the device forgot the group
+([A Welcome into a group this device knew](#a-welcome-into-a-group-this-device-knew)),
+never as a first join (`mls/core/tests/head_lapse.rs`).
 
-`join_from_welcome`, which reads no head, keeps a Welcome into a group the
-device is active in as the **contested Welcome**
-(`contested_welcome_group_id`), for `join_contested_welcome(head_epoch,
-head_verifier)`, which replaces the held copy only when the copy is not at
-the head and the Welcome is, under the same mark, rollback and roster rules
-as `join_from_welcome_at_head`. Only the latest contested Welcome is kept,
-and only until the next Welcome.
+`join_from_welcome` keeps a Welcome into a group the device is active in as
+the **contested Welcome** (`contested_welcome_group_id`), for
+`join_contested_welcome(head_epoch, head_verifier)`, under the same rules as
+`join_from_welcome_at_head`; only the latest is kept, until the next
+Welcome.
 
 ### A Welcome into a group this device knew
 
@@ -1531,23 +1923,18 @@ except a device the account removed.
 
 - **What is kept.** `forget_group` keeps the roster of the copy it forgets:
   each person's actor id with their account identity key, the device's own
-  person included, and the group's state (its admins and policy) when a head
-  matched the copy once. A copy the device still holds, active or ended by a
-  removal while another device of its own person is still seated, is drawn
-  against by its own roster. Every leaf of a held copy counts, read from its
-  credential without verifying it again. A held group with no leaf of its
-  person left is a real removal and keeps nothing. The kept roster loses each
-  person the device sees leave afterwards, by any commit it applies or seat it
-  takes, and never gains anyone; who left is kept too, so a seat ask from them
-  is not answered ([Rejoin with a sealed seat ask](#rejoin-with-a-sealed-seat-ask)).
-  That holds for a seat no head has confirmed too. All of it survives a
-  restart, and goes once a copy in the id is confirmed. A Welcome into an id
-  the device holds a copy of that it still has a claim on (active, or with
-  another device of its person seated), or kept a roster for, is always
-  drawn, even when that copy names nobody but the device's own person. Any
-  other Welcome is a first join, with no report: into an id the device never
-  held, one it left on purpose (`forget_remembered_roster`), or one it was
-  removed from together with its person.
+  person included, and the group's state (admins and policy) when a head
+  matched the copy once. A copy still held, active or ended by a removal
+  while another device of its person is seated, is drawn against by its own
+  roster, every leaf counted. A held group with no leaf of its person left is
+  a real removal and keeps nothing. The kept roster loses each person the
+  device sees leave afterwards and never gains anyone; who left is kept, so a
+  seat ask from them is not answered. All of it survives a restart, and goes
+  once a copy in the id is confirmed. A Welcome into an id the device still
+  has a claim on, or kept a roster for, is always drawn. Any other Welcome is
+  a first join, with no report: into an id the device never held, left on
+  purpose (`forget_remembered_roster`), or was removed from with its
+  person.
 - **What is refused.** A Welcome signed by a device the account forgot (by
   its id or by any key it was seen holding) is refused with `welcome from
   outside the group` (error 18), into this group or any new one. A Welcome
@@ -1556,49 +1943,37 @@ except a device the account removed.
   account keys, or this device's person under another key, is refused with
   `group policy refused` (error 3)
   ([One account key per person](identity.md#one-account-key-per-person)).
+  A Welcome back into a governed group from anyone not in `adm` of the
+  state the device kept is refused with `group policy refused` (error 3),
+  reason `rejoin_needs_admin`
+  ([A commit the policy refuses](#a-commit-the-policy-refuses)).
   Nothing changes; the client acknowledges and drops it. A device waiting to
   rejoin keeps waiting after the first, and asks again after the second (at
   most once per group per ten minutes).
 - **What is told.** Every other such Welcome is taken, and leaves a **rejoin
   report**: who re-seated the device and from which of their devices,
-  whether that device is one of the device's own person that it does not
-  trust (`readded_by_untrusted`), whether the admins changed against the
-  state it kept, every person the new tree holds whom the roster did not,
-  every person of the roster it leaves out, and every device of a person it
-  keeps that the new tree leaves out (`dropped_devices`, actor and device
-  id, matched against the devices of the copy held or kept when the device
-  forgot the group; this device's own and its person's forgotten devices
-  excepted). People are matched by actor and account key, but the report
-  names actors only. Each Welcome leaves its own report, kept in order until
-  the client drops it. Past 32 waiting, a new report is folded into the
-  newest, which keeps every flag and everybody either names as added or gone,
-  but names only the newest re-adder, or an untrusted earlier one over a
-  trusted newer one (a report of a contested copy alone names none, and
-  leaves the earlier one). Every report carries a random nonzero id.
-  **A report is kept until it is drawn.** The client peeks the oldest
-  (`peek_rejoin_report(group, now_ms)`), draws it, and only then drops it by
-  its id (`drop_rejoin_report`). The first peek fixes `drawn_at_ms`, which
-  every later peek answers, so a draw repeated after a crash writes the same
-  rows; a client passes `now_ms` plus the report's place in the pass. Peek and
-  drop run under the store's write lock
+  whether that device is an untrusted one of its own person
+  (`readded_by_untrusted`), whether the admins changed against the state it
+  kept, who the new tree adds to the roster and who it leaves out, and every
+  device of a kept person the new tree leaves out (`dropped_devices`; this
+  device's own and its person's forgotten devices excepted). People are
+  matched by actor and account key; the report names actors. Reports are
+  kept in order, with a random nonzero id each; past 32 waiting, a new one is
+  folded into the newest, keeping every flag and person. The client peeks the
+  oldest (`peek_rejoin_report(group, now_ms)`), shows it to the person, and
+  only then drops it (`drop_rejoin_report`); the first peek fixes
+  `drawn_at_ms`, so a repeat after a crash shows the same. Peek and drop run
+  under the store's write lock
   ([A store two processes share](mls-core.md#a-store-two-processes-share));
-  `take_rejoin_report` does both in one step. The client draws
-  each report: "{name} re-added this device", unless that is the device's own
-  person; "{name} changed who the admins are"; "{name} was added while this
-  device was away" for each newcomer; and "{name} is no longer in this chat"
-  for each person gone, named through the client's one identity resolver. A
-  contested copy draws "This chat's members couldn't be confirmed with the
-  server". A dropped device draws no line: one of the device's own person's
-  sets the own-seat pass going at once
-  ([Seating your own new devices](sealed-messages.md#seating-your-own-new-devices)),
-  and another person's waits for that device to ask back in itself.
-- **One's own devices.** A Welcome signed as the device's own person is drawn
-  as one of its own, and draws no re-add line, only when the signing device is
-  not this device's own id, is not one the account forgot, was not seen seated
-  from outside the own-device check
-  ([What the adder checks](identity.md#what-the-adder-checks)), and is on
-  this device's approval chain. Any other draws "A device that isn't one of
-  yours added this device back to the chat" in place of the re-add line.
+  `take_rejoin_report` does both. A dropped device of the own person sets the
+  own-seat pass going
+  ([Seating your own new devices](sealed-messages.md#seating-your-own-new-devices));
+  another person's device asks back in itself.
+- **One's own devices.** A Welcome signed as the device's own person counts
+  as one of its own only when the signing device is not this device's own id,
+  is not one the account forgot, was not seen seated from outside the
+  own-device check ([What the adder checks](identity.md#what-the-adder-checks)),
+  and is on this device's approval chain; any other is reported as untrusted.
 - **Leaving on purpose.** A person who leaves calls
   `forget_remembered_roster` after `forget_group`. A later Welcome into the
   id is then a new invitation, and any report not yet dropped goes with the
@@ -1669,6 +2044,18 @@ SHOULD use it whenever it holds the person's access key. Only
 (its key is stale). On `resource_exhausted` from
 `FetchKeyPackagesAnonymous` a client MUST back off and retry later, and MUST
 NOT fall back to `FetchKeyPackages`.
+
+`ListPeopleDevices { user_ids }` needs a session: 1 to 128 user ids, and for
+each, in the order named, `{ user_id, device_ids }`, the devices
+`FetchKeyPackages` would hand a package each, with no package spent; a bot or
+an unknown account answers none. It addresses a seat ask to people a device
+holds no tree of ([A device back in by itself](#a-device-back-in-by-itself)).
+Each person listed counts toward the caller's daily people cap shared with
+`FetchKeyPackages` (once within a minute), plus one token per person per
+caller, and per (caller, person) three at once and then one a minute; the
+caller's own account costs nothing. A refusal is `resource_exhausted` with a
+`retry-after` (the daily one waits until midnight UTC). A client treats any
+error as "not known", never as "no devices".
 
 A device seating its own account's other devices passes its own id in
 `skip_device_ids`, except at a founding, which needs its own package too
@@ -1757,14 +2144,10 @@ using the page when an empty-payload envelope on it is one the client has not
 processed and does not hold from an earlier page, which is the case for
 anything left or held by an earlier drain.
 
-A server that does not do this ignores the field, and the stream carries
-pokes as before. A server may also turn it off, and then pokes every stream;
-a client handles both.
+A server may ignore the field and poke instead; a client handles both.
 
-**Nothing changes in what the server learns.** The stream is the session's
-own, the device is checked as `FetchMailbox` checks it, and the bytes are the
-ones `FetchMailbox` would hand the same session. There is no fetch for the
-server to time.
+The server learns nothing more: the bytes are the ones `FetchMailbox` would
+hand the same session.
 
 **A send need not drain first.** While its stream is open, every placement
 for the device reaches it on the stream, so a client whose last drain was
@@ -1773,37 +2156,21 @@ It MAY then seal without draining first, within 60 seconds of that drain
 ending, and only while the stream has sent it something within the last 25
 seconds. A refusal for a stale epoch still drains and re-seals.
 
-That rests on the stream being live, and a stream can die without either end
-knowing: a network path that changes under it (Wi-Fi to cellular, a NAT
-rebind) is noticed only when the stream stays silent past its heartbeat,
-while other calls already go the new way. So on every network path change it
-is told of, a client MUST stop treating the mailbox as quiet until it knows
-its stream still reaches it: the beat it asks for arrives
-([A network change](#a-network-change)), or a new stream's opening page has
-been drained. A heartbeat or page that arrives meanwhile does not count; it
-may have been on its way before the change. Not every change is told: a
-desktop browser reports only going offline and coming back online, so a move
-from Wi-Fi to Ethernet or a NAT rebind there passes unseen. What bounds
-those is the heartbeat. The server sends something on every stream at least
-every 20 seconds, so a stream silent for 25 has stopped vouching, whatever
-the client was told.
-
-Two races are left. The first is the one any drain before a send leaves: a
-commit placed after the drain's last read while the stream is live, its page
-or poke still on the way when the send seals. The second: a commit that lands
-after the drain's last read, on a stream that has died with no path change
-the client was told of, and a send within 25 seconds of the last thing that
-stream sent. Either way the message is sealed at the epoch before the commit.
-Every member still opens it (`RETAINED_PAST_EPOCHS`), and so does a member
-that commit removed. A drain before every send left the first race too,
-between its fetch and the send, only narrower.
+A stream can die unnoticed when the network path changes under it. So on
+every network path change it is told of, a client MUST stop treating the
+mailbox as quiet until it knows its stream still reaches it: the beat it asks
+for arrives ([A network change](#a-network-change)), or a new stream's
+opening page has been drained. A heartbeat or page that arrives meanwhile
+does not count. The server sends something on every stream at least every 20
+seconds, so a stream silent for 25 has stopped vouching, whatever the client
+was told; not every path change is told. A message sealed in the race that
+remains is sealed at the epoch before a commit, which every member still
+opens (`RETAINED_PAST_EPOCHS`), a member that commit removed included.
 
 ### A network change
 
-When the network moves under a client (Wi-Fi to cellular, offline and back),
-its stream may have died without either end knowing, or may be fine. Rather
-than end a stream that may be fine, which costs a reconnect and a catch-up,
-the client probes it:
+When the network moves under a client, it probes its stream rather than end
+it:
 
 1. It waits until the changes have stopped for a second: a burst of them is
    one change.
@@ -1819,14 +2186,15 @@ the client probes it:
 `BeatStream` is rate-limited per session (`resource_exhausted`). Nothing is
 written; the server only sends the beat.
 
-A client that does not probe ends its stream on every change it is told of,
-and loses only the reconnect, and a client that never calls `BeatStream` is
-never sent a beat.
+A client that does not probe ends its stream on every change it is told
+of.
 
 ## Sealed media
 
 A sealed attachment is ciphertext in public storage. The pointer that names
 it, and the encryption format, are in [Sealed messages](sealed-messages.md).
+
+A bot downloads attachments like any member ([Bots](bots.md#files)).
 
 ### Upload
 
@@ -1845,12 +2213,11 @@ it, and the encryption format, are in [Sealed messages](sealed-messages.md).
 | ATTACHMENT | `sealed/<uuid>.bin` | 100,000,000 bytes | 30 days after upload |
 | META (a group photo, or a sealed profile's photo) | `sealed-meta/<uuid>.bin` | 8,000,000 bytes | until deleted with its token |
 
-A group photo MUST go up with no session, so nothing the server records
-ties the object, or the commit that later names its key, to an account; the
-request's address and timing remain
-([G7](metadata.md#what-the-server-never-holds)). A META object
+A group photo MUST go up with no session; the request's address and timing
+remain ([G7](metadata.md#what-the-server-never-holds)). A META object
 minted with `CreateUpload` is the account's own: the server records the
-account against it, only that account's `SetSealedProfile` keeps it, and a
+account against it, only that account's sealed-profile write keeps it
+([Writing a profile](profiles.md#writing-a-profile)), and a
 commit that names it leaves it pending ([Abandon, delete](#abandon-delete)).
 
 `CreateSealedMetaUpload { content_length, token }` is sessionless and metered
@@ -1930,13 +2297,9 @@ A client that cannot use the parts falls back to `upload_url`. A part,
 `list_parts_url` or complete answered with a refusal that waiting will not
 change (a `4xx` other than `404`, `408` and `429`, or a `501`) makes the
 client give the upload up and send the object by one `PUT` to a new
-`CreateUpload` that does not ask for parts, once per object. A browser cannot
-use parts until the storage's CORS policy allows the `POST` and `DELETE` and
-exposes each part's answer. A complete that gets no answer while
-`list_parts_url` still answers, twice, is that refusal; once is the network.
-
-The server keeps nothing about a resumable upload: not its id, not its key,
-not who asked.
+`CreateUpload` that does not ask for parts, once per object. A complete that
+gets no answer while `list_parts_url` still answers, twice, is that refusal.
+The server keeps nothing about a resumable upload.
 
 ### Abandon, delete
 
@@ -1944,8 +2307,8 @@ not who asked.
   after 7 days is deleted. A group photo (minted by `CreateSealedMetaUpload`)
   is kept by an accepted `SubmitCommit` that lists it in `meta_object_keys`,
   and the server records no uploader for it. A META object minted by
-  `CreateUpload` names its account, and only that account's `SetSealedProfile`
-  keeps it; a commit naming it leaves it pending. `SetSealedProfile` also
+  `CreateUpload` names its account, and only that account's sealed-profile
+  write keeps it; a commit naming it leaves it pending. That write also
   keeps a pending group-photo object it names, which becomes the account's.
 
 - An account keeps at most 4 META objects for its profile, ordered by when its
@@ -1956,11 +2319,8 @@ not who asked.
 
 - `AbandonUpload` does not apply to sealed objects: it returns
   `{ abandoned: false }`. A canceled attachment expires with its prefix.
-- **Orphans expire by age.** An attachment uploaded and never sent costs
-  storage until the 30 days every `sealed/` object gets. A multipart upload
-  nobody finished is aborted by the server's sweep 8 to 14 hours after it
-  began (its URLs die at 6; the sweep runs every 6 hours and waits 2 past
-  that), and by the storage's lifecycle rule a day after.
+- **Orphans expire by age**: an unsent attachment after 30 days; an
+  unfinished multipart upload 8 to 14 hours after it began.
 - `DeleteSealedObject { object_key, delete_token }` is sessionless and metered
   per IP. The key MUST be a `sealed-meta/` key and the token MUST hash to the
   stored hash; otherwise `permission_denied` ("not allowed"). An unknown or
@@ -1994,29 +2354,22 @@ its platform's minimum (the last component of the version
 `GetMinSupportedVersion` answers: `1.0.100` is build number 100) is refused
 before its handler runs: `failed_precondition`, `peachy-refusal:
 update-required`.
-So a retired build can no longer drain its mailbox, open its stream, publish
-key packages or send identified. Build numbers only rise. A build at the
-minimum is served. So is a build an app store is still reviewing, which the
-operator may exempt from the minimum; it runs an older core that differs from
-these documents.
+Build numbers only rise. A build at the minimum is served, and so is a build
+an app store is still reviewing, which the operator may exempt; it runs an
+older core that differs from these documents.
 
-**The sessionless door.** Sealed-sender sends and commits carry no session
-and, on purpose, no build, which would narrow an anonymous send to the
-installs on that build. So this door judges the envelope's version byte,
-which is in the clear. No build at or above any platform's minimum seals
-version 1 (unpadded, keyed by the group id), so the server refuses a version
-1 envelope as a `SendSealed` payload or a `SubmitCommit` commit:
-`failed_precondition`, `peachy-refusal: envelope-retired` (the format is
-refused, not a build), and a retired build's commit never moves a head that
-current devices cannot follow. Version 1 envelopes already in mailboxes are
-not touched. A `SubmitCommit` commit must be a version 2 or 3 envelope, the
+**The sessionless door.** Sessionless sends and commits carry no build, so
+this door judges the envelope's clear version byte. The server refuses a
+version 1 envelope (unpadded, keyed by the group id) as a `SendSealed`
+payload or a `SubmitCommit` commit: `failed_precondition`, `peachy-refusal:
+envelope-retired`. Version 1 envelopes already in mailboxes are not
+touched. A `SubmitCommit` commit must be a version 2 or 3 envelope, the
 only versions current readers open; any other version byte, or bytes too
 short to be an envelope, is `invalid_argument` with the same mark.
 
 **The published core counts too.** A client built on the published core
-(`peachy-protocol`) has no minimum the server can hold it to. So a format is
-refused only while the published core writes a version the server still
-takes; otherwise the refusal holds off.
+(`peachy-protocol`) has no minimum, so an envelope version is refused only
+once the published core seals no kind of envelope in it.
 
 ### The protocol floor
 
@@ -2024,19 +2377,16 @@ Every `GetMinSupportedVersion` answer carries `protocol`, a `ProtocolFloor`:
 the envelope versions `SendSealed` and `SubmitCommit` take now
 (`envelope_versions`), and, when one is scheduled, the version to be
 refused next (`next_refused_envelope_version`, 0 for none) and from when
-(`next_refused_at`). It is the same in every answer, whatever the platform
-asked and whoever asks: it says nothing about the caller, and the caller
-says nothing to get it. A client that is not one of Peachy's apps asks with
-the platform `protocol`, which has no minimum, and SHOULD ask at start-up
-and plan for the date.
+(`next_refused_at`), the same in every answer. A client that is not one of
+Peachy's apps asks with the platform `protocol`, which has no minimum, and
+SHOULD ask at start-up and plan for the date.
 
 `client_refusals` names checks switched on for every client; a client keeps
 each name it knows for good, so the server can turn a check on and never off.
 
-A signed-in caller's answer also carries `account_client_refusals`: checks
-switched on for its account alone, so that one can be tried on a share of
-accounts before everyone. It is empty without a session, and a client keeps
-those names the same way, for good. A client hands both lists to its core
+A signed-in caller's answer also carries `account_client_refusals`, checks
+switched on for its account alone, kept the same way. A client hands both
+lists to its core
 (`Client::adopt_client_refusals`, `peachy_mls_client_adopt_refusals`), which
 keeps every name it knows and ignores the rest. The names are listed in
 [Client refusals](CHANGELOG.md#client-refusals).
@@ -2044,38 +2394,22 @@ keeps every name it knows and ignores the rest. The names are listed in
 **It fails open.** Only a request positively identified as a retired build is
 refused. A request with no build header, a header that is not a number, an
 app or script that is not Peachy's, a platform with no minimum, or a minimum
-that does not end in a number is served.
+that does not end in a number is served. A minimum is raised only once each
+platform's store serves a build at or above it. The web sends no build and
+is never refused. The operator can turn the session's door off, which also
+releases every retired device (below); the envelope refusal stays.
 
-**Lockout only with somewhere to go.** The refusal reads the same minimum the
-clients read, and Peachy raises a minimum only once the store each
-platform's installs update from serves a build at or above it. So a build is
-refused only when a build to update to is available.
-
-The web is never refused: a web bundle sends no build, and an open tab asks
-the minimum again each time it returns to the foreground.
-
-The operator can turn the session's door off. Turned off, it also releases
-every retired device (below): no mark holds while it is off. The envelope
-refusal is held apart from it: current readers drop a version 1 envelope
-whatever the server does, so taking one again would let a version 1 commit
-become a group's head that current members silently skip.
-
-**The build refuses itself too.** A current build that learns it is retired
-(its own minimum check, its build expiry reaching the wall, or any answer
-carrying `peachy-refusal: update-required`) stops sending on both doors
-before a request leaves: sealed sends, commits, join asks and the other writes
-into group state. Reads stay open, so the wall can still learn there is a
-build to update to. This covers the sessionless door, which the server cannot
-judge by build.
+**The build refuses itself too.** A build that learns it is retired (its own
+minimum check, its build expiry, or any `peachy-refusal: update-required`)
+stops sealed sends, commits, join asks and other group writes on both doors;
+reads stay open.
 
 ### Retired devices
 
-Refusing a build does not stop current devices sealing to it, and its leaf
-stays in their trees. So the server marks the devices a refused login speaks
-for as retired, with the build number of the minimum it fell below, which is
-public, never the device's own build.
-While a device is marked, and its platform's minimum is still at or above that
-number:
+The server marks the devices a refused login speaks for as retired, with the
+build number of the minimum it fell below (public, never the device's own
+build). While a device is marked, and its platform's minimum is still at or
+above that number:
 
 - **It is sent nothing.** A sender that names it gets nothing placed for it,
   as for a revoked device. A Welcome to it is still placed, so a device that
@@ -2092,30 +2426,21 @@ number:
   A client forgets each id ten minutes after it was last told.
 - **Nobody seats it again.** Its key packages are not handed out.
 
-Retired ids travel apart from `stale_device_ids` on purpose: a client may
-remember a stale id for as long as it runs, which would remove an updated
-device again each time it asked back in. A retired id is a note, forgotten
-after ten minutes; the server's next answer is the truth.
-
-An updated device's first served call clears the mark, relaunched or not. It
-finds itself behind or removed and asks back in with the ordinary sealed seat
-ask (envelope kind 3), visible in no transcript.
+Retired ids travel apart from `stale_device_ids`, which a client may keep
+for as long as it runs. An updated device's first served call clears the
+mark; it finds itself behind or removed and asks back in with the ordinary
+seat ask (envelope kind 3).
 
 **What a current device drops.** A frame a retired device seals after its leaf
-is gone, at an epoch it was in, is refused by the core as not from a member
-(code 17). A version 1 envelope, which only builds below every minimum seal, is
-not opened at all. Both are acknowledged and dropped: no head check, no count
-toward being behind, no reset, no rejoin and no row. Only an unopenable
-version 3 envelope, which names an epoch the device does not hold, leads to a
-head check. A frame in a retired form is never evidence that this device is
-behind ([Retiring a wire format](formats.md#retiring-a-wire-format)).
+is gone is refused as not from a member (code 17), and a version 1 envelope
+is not opened. Both are acknowledged and dropped, with no head check, and
+are never evidence that this device is behind
+([Retiring a wire format](formats.md#retiring-a-wire-format)).
 
 ## Third-party client conformance
 
-A client other than Peachy's apps, such as a bot or a relay built on the
-published core, is held to every rule in these documents. These are the ones
-such a client most often gets wrong. Most are enforced by the core or the
-server; the rest only the client can keep.
+A client other than Peachy's apps is held to every rule in these documents.
+These are the ones most often missed:
 
 - **Seal through the client** (`Client::seal_envelope`,
   `peachy_mls_client_seal_envelope`), by the epoch, so a removed member
@@ -2128,22 +2453,21 @@ server; the rest only the client can keep.
   service.** A refused frame still spends its key package, so keep the pool
   full ([The padded Welcome frame](#the-padded-welcome-frame)).
 - **Remove a stale or retired leaf only through `remove_stale_leaf`**, never
-  this device's own; while signed revocations are not enforced, it takes one
-  on the server's word that the person keeps another live leaf
+  this device's own ([Retired devices](#retired-devices)); while signed
+  revocations are not enforced, it takes one on the server's word that the
+  person keeps another live leaf
   ([Revocation reaches a seated leaf through the roster](identity.md#revocation-reaches-a-seated-leaf-through-the-roster)).
-  Forget a retired id ten minutes after the server last named it
-  ([Retired devices](#retired-devices)).
-- **Keep the store encrypted, its key apart, and its files private.** Open
-  it with a key; one found in the clear (`PLAINTEXT_STORE`) is encrypted in
-  place, never replaced, and a long-running client reopens it with
-  `peachy_mls_client_open_existing` ([Backends](mls-core.md#backends)). The
-  bundled SQLite trusts a `-wal` file beside the store; the core refuses
-  files group or others can write (`INSECURE_STORE`), and the directory is
-  yours to keep private.
+- **Keep the store encrypted, its key apart, and its directory private**
+  ([Backends](mls-core.md#backends): `PLAINTEXT_STORE`, `INSECURE_STORE`,
+  `peachy_mls_client_open_existing`).
 - **Detect a copy behind or forked, and ask back in**, as the core's
   recovery steps say ([Group recovery](mls-core.md#group-recovery)), never
   on `STALE_COPY` alone, keeping the backoff the core keeps
   ([Rejoin with a sealed seat ask](#rejoin-with-a-sealed-seat-ask)).
+- **In a governed group, stamp or propose**: submit each commit with the
+  stamp and set `commit_stamp` writes, or propose as a plain member; honor
+  the server's set only when the sealed state names it
+  ([A commit the policy refuses](#a-commit-the-policy-refuses)).
 - **Derive `own_account_identity` on the device** from the account key it
   holds: one read off its own credential, or handed over by the server,
   passes the check for any credential
@@ -2157,12 +2481,10 @@ server; the rest only the client can keep.
   ([Which approver to believe](identity.md#fetching-and-opening-the-account-key)).
 - **Send hellos and `ak`**, or every co-member's send to this client is
   identified ([G7](metadata.md#what-the-server-never-holds)). Its own sealed
-  sends are still told apart by its address and client fingerprint.
+  sends stay linkable to it by address and client fingerprint.
 - **Do not present as an app.** Send no `x-peachy-build` and no Peachy app's
-  user agent: one that copies a retired build's header is refused, its
-  devices are marked retired, and its peers remove its leaves where
-  [Retired devices](#retired-devices) allows (a person's last leaf only
-  after its grace).
+  user agent: a copied retired build's header gets the client's devices
+  marked retired ([Retired devices](#retired-devices)).
 
 ## Security considerations
 
@@ -2171,8 +2493,11 @@ What the server holds is in [Metadata](metadata.md). Beyond that:
 - **The server is trusted for availability, not for content.** It can
   withhold, delay or drop envelopes and commits, and it decides which of two
   competing commits comes first ([The ordering rule](#the-ordering-rule)). It
-  cannot read or forge them, except in the store-review login's demo
-  conversations, where it runs the other members' devices
+  cannot read or forge them, except through a device it certifies under an
+  account identity key of its own making, which comparing security codes
+  catches ([Security considerations](identity.md#security-considerations)),
+  and in the store-review login's demo conversations, where it runs the
+  other members' devices
   ([Metadata](metadata.md#what-the-server-never-holds)).
 - **The web client is the server's to send.** Peachy's web client is loaded
   from Peachy's server each time it opens, so a person using it trusts that

@@ -45,7 +45,7 @@ const { evaluateFixtureCase, signingKeyPublicKey, accountIdentityPublicKey, MlsC
 const fixture = JSON.parse(readFileSync(resolve(here, '../../../fixtures/welcome-frame.json'), 'utf8'));
 
 const FORMAT_VERSION = 1;
-const CALLS = ['constants', 'frame', 'paddedLen', 'unframe', 'sealGap', 'openGap'];
+const CALLS = ['constants', 'frame', 'paddedLen', 'unframe', 'sealGap', 'openGap', 'groupInfoPad', 'sealProofs', 'openProofs', 'proofsBlocks', 'fitProofs', 'sealProofsTo'];
 
 test('the fixture declares its format and every case its kind', () => {
   assert.equal(fixture.version, FORMAT_VERSION);

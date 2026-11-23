@@ -187,9 +187,8 @@
 //! unsigned, as before; so does a clock off by more than an hour, and a
 //! device on this one's chain, such as the one that let it in before.
 
-use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, VerifyingKey};
 
-use crate::account_store::{hkdf32, ACCOUNT_KEY_BYTES};
 use crate::credential::{ED25519_PUBLIC_KEY_BYTES, ED25519_SIGNATURE_BYTES};
 use crate::error::{Error, Result};
 use crate::group::{Client, RosterEntry};
@@ -226,24 +225,16 @@ pub fn device_revocation_statement(device_key: &[u8]) -> Result<Vec<u8>> {
 }
 
 /// Sign [`device_revocation_statement`] for `device_key` with the identity key
-/// derived from `account_key`. Deterministic (RFC 8032), so a golden fixture
-/// pins the bytes.
+/// derived from `account_key` (either form: its identity root,
+/// [`crate::account_identity::account_identity_root`]). Deterministic
+/// (RFC 8032), so a golden fixture pins the bytes.
 pub fn sign_device_revocation(
     account_key: &[u8],
     device_key: &[u8],
 ) -> Result<[u8; DEVICE_REVOCATION_BYTES]> {
-    if account_key.len() != ACCOUNT_KEY_BYTES {
-        return Err(Error::invalid(format!(
-            "an account_key must be exactly {ACCOUNT_KEY_BYTES} bytes, got {}",
-            account_key.len()
-        )));
-    }
+    let signing = crate::account_identity::identity_signing_key(account_key)?;
     let statement = device_revocation_statement(device_key)?;
-    let seed = hkdf32(
-        account_key,
-        crate::account_identity::ACCOUNT_IDENTITY_DOMAIN.as_bytes(),
-    )?;
-    Ok(SigningKey::from_bytes(&seed).sign(&statement).to_bytes())
+    Ok(signing.sign(&statement).to_bytes())
 }
 
 /// Whether `signature` is the account identity key `account_public_key`
@@ -1152,6 +1143,7 @@ mod tests {
                 expires_at: exp,
                 issued_at: iat,
                 account_key: None,
+                bot: None,
             }),
             leaf_key: Vec::new(),
         }

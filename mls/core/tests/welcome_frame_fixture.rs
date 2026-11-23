@@ -71,6 +71,12 @@ fn every_welcome_frame_case_gets_the_verdict_it_expects() {
         "unframe",
         "sealGap",
         "openGap",
+        "sealProofs",
+        "openProofs",
+        "groupInfoPad",
+        "proofsBlocks",
+        "fitProofs",
+        "sealProofsTo",
     ] {
         assert!(calls.contains(call), "no `{call}` case");
     }

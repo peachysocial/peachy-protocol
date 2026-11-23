@@ -260,7 +260,7 @@ test("v2: only participants get each other's media keys, through callMedia", (t)
   const leafOf = (client) => media(client, { op: 'keys' }).ownLeaf;
   const joined = (participantId, leafIndex, sessionId) => JSON.stringify({ version: 1, callId: CALL_ID, type: 'joined', participantId, sessionId, trackNames: [`${sessionId}-audio`], leafIndex });
 
-  // `start` names the participant id the server's JoinCall answered.
+  // `start` names the participant id the server answered the join with.
   assert.throws(() => media(ada, { op: 'start', sessionId: 'sess-ada', trackNames: [] }), /participantId/);
   media(ada, { op: 'start', participantId: 'p-ada', sessionId: 'sess-ada', trackNames: ['sess-ada-audio'] });
   const adaLeaf = leafOf(ada);

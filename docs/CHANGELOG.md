@@ -14,7 +14,184 @@ with the platform `protocol`
 ([The protocol floor](delivery.md#the-protocol-floor)). Ask it at start-up:
 that answer, not this file, is the live source.
 
-## 2026-11-19: peachy-protocol 0.2.0, the first public release
+## 2026-11-22: peachy-protocol 0.3.0
+
+The core is `peachy-mls-core` 0.3.0, and its C ABI version is 3. Unless an
+item says otherwise, a 0.2.0 reader skips each addition as an unknown field,
+key or extension.
+
+### Upgrading from 0.2.0
+
+- **Rebuild** against C ABI version 3 and regenerate the bindings
+  ([The C ABI contract](mls-core.md#the-c-abi-contract)).
+- **Drop the steward** (0.2.0's admin veto, never turned on). Nine doors are
+  gone: `peachy_mls_group_judge_veto`, `_note_commit_stamp`,
+  `_open_fetched_commit`, `_hold`, `_enter_hold`, `_release_hold`,
+  `_take_commit_check`, `_check_repair_notice` and `_commit_proposed_leaves`
+  (use `_commit_proposals`). Recovery steps 3
+  (`HELD`) and 4 (`HOLD_ENTERED`) are retired, and step 13 (`HOLD`) is new
+  ([Group recovery](mls-core.md#group-recovery)). `steward.json` is gone,
+  and `MailboxEnvelope.commit_stamp` (9) is reserved.
+- **Hand the core the account key** (`set_account_key`) after every start,
+  and stamp every commit as `commit_stamp` answers
+  ([Commit stamps](delivery.md#commit-stamps)).
+- **Read the two-key account key.** A held key is 32 bytes, or 64 in the
+  two-key form (store key, then identity root); its `account_key_box` is 93
+  or 1,213 bytes (hybrid) for a 32-byte key, and 125 or 1,245 for a 64-byte
+  key. A 0.2.0 reader opens only the first two. The store key seals the
+  store and derives the stamp keys and the lock token, the identity root
+  only the account identity key; a PIN restore keeps the store key under a
+  new root ([The held account key](account-store.md#the-held-account-key)).
+  Accept both forms, refuse any other length, and keep the store floor per
+  store key.
+- **Take the new proto fields:** `SubmitCommitRequest` `stamp` (14),
+  `stamp_set` (15), `enroll_community_id` (16), `enroll_organization_id`
+  (17), `scope` (18, `CommitScope`) and `rewind` (19);
+  `ConversationHead.stamp_set_digest` (4); `SendSealedResponse.placement`
+  (7, [Placement](delivery.md#placement)) and `throttled_device_ids` (6);
+  `MailboxEnvelope.report_token` (11), which a report hands back in
+  `ReportUserRequest.report_token` (20); `FetchMailboxResponse` and
+  `AckMailboxResponse` `acked_count`, a bot device's ack cursor that reads 0
+  for a person's; `RegisterDeviceRequest.restore_lock_token` (11)
+  ([RegisterDevice](identity.md#registerdevice)); the sign-up checks,
+  `StartPhoneVerificationRequest` fields 3 to 7 and the response's `check`
+  (`SignupCheck`); and `User.kind` (14), `User.bot` (15), `User.organization`
+  (20), `GetMeResponse` `feature_gates` (4) and `bots_paused` (5), the
+  `ProtocolFloor` fields 5 to 7, and `STATE_DOMAIN_BOTS` (23) and
+  `STATE_DOMAIN_REMOTE_CONFIG` (24) ([Bots](bots.md)).
+- **Take the new rpcs:** `ListPeopleDevices`
+  ([What each value authorizes](delivery.md#what-each-value-authorizes)),
+  `GetRemoteConfig` ([Remote flags](mls-core.md#remote-flags)), `GetBot`,
+  `RedeemBotConnectCode`, `ReportBotCommit` and `ReportUser`.
+- **Read before you list:** list a code point only once you read its form
+  in every path that receives it; carry every state key you don't change;
+  read `pdc3` leaves (`member_kind`); the server serves bot facts only to
+  bots, browsers and Peachy's own apps at or above the bots build floor (a
+  `GetBot` without a session answers for a listed bot), so another client's
+  sends reach a seated bot with no read notice ([Bots](bots.md#conventions));
+  fetch a mailbox page while `more` is set.
+
+### What's new on the wire
+
+- **Governed groups.** The state names the admins' stamp keys (`stk`), which
+  their leaves carry (`peachy_stamp_key`); only an admin's device commits,
+  under a stamp the server checks against the handle's set, and a member
+  proposes ([Governing a group](mls-core.md#governing-a-group)). Every device
+  of an account derives the same stamp key from the store key
+  ([Key derivation domains](account-store.md#key-derivation-domains);
+  `stamps.json`, `stamp/two-key-form`). A
+  group is governed only from its founding; an older one is founded again
+  with `prev`. A member's device commits its own renewal and its own
+  account's devices unstamped (`COMMIT_SCOPE_OWN`), and the server meters
+  them (`resource_exhausted`; a client backs off and tries again)
+  ([Own-scope commits](delivery.md#own-scope-commits)).
+- **Back in by itself.** A new or forked device joins a governed group by
+  external commit after a signed resync answer (envelope kind 7), the one
+  `PublicMessage` the core takes (in an envelope of kind 2), and stays
+  unconfirmed until one or two people confirm it
+  ([A device back in by itself](delivery.md#a-device-back-in-by-itself),
+  [Resync confirmations](sealed-messages.md#resync-confirmations)). A PIN
+  restore carries a restore proof; an admin's device rewinds a wedged head
+  ([Rewinding a wedged head](delivery.md#rewinding-a-wedged-head)).
+  Version 2 now also carries a resync answer (kind 7) and a new device's
+  external commit (kind 2)
+  ([The wrapped envelope](delivery.md#the-wrapped-envelope)).
+- **Communities.** New state keys `xdir`, `lst`, `sh`, `wj`, `pol.post`,
+  `pol.join`, `lr`, `dto`, `ra`, `dl`, and `adm`, `own` and `org` in a
+  community's or organization's own group ([The value](sealed-messages.md#the-value));
+  lane frames `order`, `order-done` and `guest-order`
+  ([Admin orders](sealed-messages.md#admin-orders),
+  [Guest orders](sealed-messages.md#guest-orders)); directory asks and
+  suggestions (`dra`, `sga`, `sgc`); a link key in the URL fragment
+  ([The community link's key](sealed-messages.md#the-community-links-key));
+  and a listed group's own inbox
+  ([A listed group's inbox](sealed-messages.md#a-listed-groups-inbox)).
+- **Long forms.** `"dl": true` allows 200 `dir` entries, written only when
+  every leaf lists `0xF1B7` ([A long directory](sealed-messages.md#a-long-directory)).
+  A topic may be 1,000 scalars and 4,000 bytes; a 0.2.0 reader refuses the
+  whole state past 500 or 1,000 ([Long topics](sealed-messages.md#long-topics)).
+  `inv.dn` marks an invitation served for the whole account
+  ([Invites](sealed-messages.md#invites)).
+- **Bots** ([Bots](bots.md)): the `pdc3` credential; the state keys `bot`,
+  `pol.bot`, `bots`, `bat`, `bap` and `rb`, under a required `0xF1AB`; the
+  lane frames `bot-ask` and `bot-decline`; the account store's `bot` record
+  and `account.botRequests`; and a version floor for the platform `bot`.
+- **Wide trees.** Up to 10,240 leaves and 5,120 accounts, grown past 1,024
+  and 256 only while every leaf and joiner lists `0xF1B0`. Past 1,024
+  devices a commit may be 64 KiB plus 1.5 KiB per device and is padded, a
+  Welcome 5 KiB per device; every Welcome gets 32 KiB plus 1 KiB per device
+  more; a mailbox page stops at 8 MiB with `more`
+  ([SubmitCommit](delivery.md#submitcommit),
+  [Size-hiding padding](sealed-messages.md#size-hiding-padding)).
+- **Welcomes.** The GroupInfo is padded (`peachy_welcome_pad`, and
+  `peachy_welcome_pad_split`, `0xF1B8`, beside it when a pad is due at
+  16,388 or 16,389 bytes; `welcome-frame.json`, `group-info-pad/*`). Key
+  transparency proofs travel in Welcome frames of version 3 and 4 and in a
+  frame's `kt` key, written only while key transparency is on
+  ([The padded Welcome frame](delivery.md#the-padded-welcome-frame)). A
+  reader of your own MUST read all four Welcome versions and `kt` before its
+  leaves list `0xF1B6`, and MUST NOT list it otherwise.
+- **Removal and history.** `remove_person` removes a person in one commit; a
+  signed `removed` group event is kept only when the group agrees
+  ([Removal](sealed-messages.md#removal)). Shares carry system rows that
+  decide nothing ([System rows in history](sealed-messages.md#system-rows-in-history)).
+- **Calls.** A bot's `Joined` answers a call ([Calls](bots.md#calls)); a
+  stale participant's rules are written down
+  ([Participant media keys](calls.md#participant-media-keys)).
+
+### Doors and capability code points
+
+- **Code points** ([Extensions and capabilities](mls-core.md#extensions-and-capabilities)):
+  the core lists `0xF1AB`, `0xF1B0`, `0xF1B2`, `0xF1B6` and `0xF1B7`; apps
+  declare `0xF1AD`, `0xF1AE`, `0xF1AF`, `0xF1B1` and `0xF1B5`; `0xF1B4` and
+  `0xF1B8` are GroupInfo extensions only; `0xF1B3` is retired.
+- **New doors:** governing (`commit_stamp`, `link_stamp`, `stamp_key_entry`,
+  `governance_facts`, `refounding_facts`, `commits_here`, `propose_add`,
+  `commit_proposals`, `commit_proposals_without`, `add_members`,
+  `refused_committer`, `propose_update`, `staged_joiners`, the `resync_*`
+  doors and `restore_proof`); guest orders (`guest_host`, `guest_sent`,
+  `guest_sign`); members (`member_credential`, `supports`, `settled`);
+  removal (`remove_person`); a second process on one store
+  (`process_peer_rotation`,
+  [A store two processes share](mls-core.md#a-store-two-processes-share));
+  capabilities and flags (`declare_app_capabilities`,
+  `advertised_capabilities`, `key_packages_support`,
+  `own_leaf_capability_drift`, `adopt_remote_flags`,
+  `remote_flags_evaluate`); the roots door (`roots_evaluate`); the listing
+  inbox (`listing_inbox`); [Bot doors](mls-core.md#bot-doors);
+  and [Key transparency doors](mls-core.md#key-transparency-doors)
+  (`peachy_mls_kt_*`), off by default.
+
+### New refusals
+
+- **Deny codes** ([The proposal rules](mls-core.md#the-proposal-rules)): 25
+  `bot_meta_needs_adder`, 26 `bot_entry_mismatch`, 28
+  `bot_seated_when_disallowed`, 29 `no_admin_left`, 30 `rejoin_needs_admin`,
+  32 `commit_needs_admin`, 33 `stamp_keys_invalid` and 34
+  `admin_needs_stamp_key`. Codes 27 and 31 are retired.
+- **A bot's resync takes back only its own device's leaf**; any other bot
+  resync is refused as `external_join`. A bot on a new device comes back
+  only by an add (`rosters.json`, `resync/a-bots-new-device-*`).
+- **Rejection codes** ([Rejection codes](mls-core.md#rejection-codes)): 14
+  `not_in_log`, only in `REQUIRE` mode; 15 `log_fault` is reserved.
+- **`peachy-refusal: unstamped`** (`permission_denied`) on a refused stamp,
+  enrollment or link change is final. **`peachy-welcome-refused`** names the
+  devices a commit's Welcomes were refused for: rebuild once without them.
+- **`merge_pending_commit` answers `SETTLE_FIRST`** for another client's
+  stage on the same store. A Welcome frame of version 3 or 4 with a
+  malformed proofs block is refused.
+- **`resource_exhausted`** answers a request over 80 MiB, and an identified
+  send marked `peachy-refusal: challenge`: back off.
+- **The bot refusals**, each a `peachy-refusal` mark, are in
+  [Versions and refusals](bots.md#versions-and-refusals).
+
+## 2026-11-19: peachy-protocol 0.2.0
+
+The first release published in the open. An earlier one, 0.1.0
+(2026-11-05), was shared while the repository was private and was never
+tagged; everything in this entry is a change from it, and
+[Upgrading from 0.1.0](#upgrading-from-010) lists every proto field and core
+door that differs.
 
 The core is `peachy-mls-core` 0.2.0, and its C ABI version is 2. The server
 and the web client run what this entry describes. Peachy's iOS, Android and
@@ -206,6 +383,82 @@ while in store review differs further
   `PEACHY_MLS_HELD_ORDINARY`, `PEACHY_MLS_HELD_FORMER_MEMBER` or
   `PEACHY_MLS_HELD_ORPHAN`.
   **Do:** read any other value as a former member's.
+
+### Upgrading from 0.1.0
+
+Every behavior above is new since 0.1.0. These are the differences in the
+published proto (`proto/peachy/v1/`) and the core's doors, field by field.
+Regenerate every binding from the new proto and header.
+
+**Removed or reserved in the proto.** A 0.1.0 client that still sets one of
+these gets the answer given.
+
+- **`GetUserByHandleRequest.handle` (1) is reserved.** The server matches
+  `handle_hash` (2) alone, so a lookup that sends only `handle` answers
+  `not_found`, as an unknown handle does. This breaks a 0.1.0 client that
+  looks people up by the plain handle, and the server makes no exception
+  for it: taking the handle in the clear again would hand the server every
+  name a person looks up.
+  **Do:** send `handle_hash`, SHA-256 of `"peachy username v1:"` and the
+  normalized handle ([Handles](profiles.md#handles)).
+- **`SendSealedRequest.sealed_attachments` (7) is reserved**, and the
+  `SealedAttachment` message is gone. A send that sets it is
+  `invalid_argument` (Envelopes, above).
+- **`RegisterDeviceRequest.name` (4) is reserved**; the server drops one a
+  client sends (Builds and devices, above).
+- **`Device.name` (5) is reserved**: no answer carries a device name.
+- **`Session.attending` (7) is reserved**: a session no longer says whether
+  the person is at the device.
+
+**Added to the proto.**
+
+- **`GetMinSupportedVersionResponse`**: `available_version` (2), the newest
+  installable build of an app platform, empty for `protocol`;
+  `server_time` (3); `protocol` (4), a new `ProtocolFloor` with
+  `envelope_versions`, `next_refused_envelope_version`, `next_refused_at`
+  and `client_refusals`; and `account_client_refusals` (5)
+  ([The protocol floor](delivery.md#the-protocol-floor)).
+- **`SendSealedResponse.retired_device_ids` (5)** and
+  **`SubmitCommitResponse.retired_device_ids` (5)**
+  ([Retired devices](delivery.md#retired-devices)).
+- **The mailbox on the stream**: `StreamEventsRequest.mailbox_device_id`
+  (2), and `StreamEventsResponse.mailbox` (19, a `FetchMailboxResponse`)
+  ([The mailbox on the stream](delivery.md#the-mailbox-on-the-stream)).
+- **`BeatStream`**, with `BeatStreamRequest`, `BeatStreamResponse`, and the
+  beat it sends, `StreamEventsResponse.beat` (20, a `StreamBeat`)
+  ([A network change](delivery.md#a-network-change)).
+- **`FetchVerifierAt`**, with `FetchVerifierAtRequest` and
+  `FetchVerifierAtResponse` ([FetchVerifierAt](delivery.md#fetchverifierat)).
+- **`CreateSealedMetaUpload`**, with `CreateSealedMetaUploadRequest`,
+  answered with `CreateUploadResponse` ([Upload](delivery.md#upload)).
+- **`GetCallTokenKeys` and `IssueCallTokens`**, with their requests and
+  responses, `CallTokenKey` and the enum `CallTokenPurpose` (`JOIN`,
+  `LINK_CREATE`, `GROUP_PHOTO`) ([Upload](delivery.md#upload)).
+- **`VerifyPhoneRequest.event_rsvp` (5)**: set only by Peachy's web event
+  page, which shows the event-texts disclosure. **Do:** leave it unset.
+
+Nothing else in the proto changed: no field was renumbered or retyped, and
+no rpc was removed.
+
+**The core's doors.**
+
+- **Removed**: `peachy_mls_account_key_accept` and
+  `peachy_mls_account_key_seal_linked` (the version-2 account-key box; use
+  `account_key_accept_hybrid` and `account_key_seal_hybrid`),
+  `peachy_mls_note_seal` and `peachy_mls_note_open` (the unsigned self-note;
+  use `note_seal_signed`, and `note_sender` then `note_open_signed`), and
+  `peachy_mls_resend_requires_commitment`.
+- **Added**: `peachy_mls_abi_version`, `peachy_mls_client_adopt_refusals`,
+  `peachy_mls_client_open_existing`, `peachy_mls_envelope_door`,
+  `peachy_mls_group_process_mailbox_entry`,
+  `peachy_mls_group_remove_stale_leaf`, `peachy_mls_store_encrypt_in_place`,
+  and the recovery doors `peachy_mls_group_recovery_begin`,
+  `peachy_mls_group_recovery_judge`, `peachy_mls_group_recovery_read_due`
+  and `peachy_mls_recovery_drain_complete` (The core's API, above).
+- **Envelopes**: 0.1.0 sealed version 1 wherever it held no epoch secret;
+  0.2.0 seals version 2 there, and the server refuses version 1
+  (Envelopes, above). A 0.1.0 client cannot send a seat ask, a link preview
+  or anything else it sealed by the group id until it upgrades.
 
 ## Client refusals
 

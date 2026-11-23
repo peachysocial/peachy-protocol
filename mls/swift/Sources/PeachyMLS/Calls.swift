@@ -490,10 +490,12 @@ extension MLSClient {
 
     /// A v2 call's participant media keys (docs/calls.md
     /// §Participant media keys) through the core's one JSON door: `op` is
-    /// `start` (with `participantId`, the server's answer to JoinCall),
+    /// `start` (with `participantId`, the media server's join answer),
     /// `share`, `remove`, `epoch`, `apply`, `end` or `keys`, and the
     /// answer is the core's JSON. `remove` with a `participantId` (an
-    /// admin's honored `Remove`) unbinds that id for the rest of the call.
+    /// honored `Remove`; add `botActor` when it names a bot) unbinds that id
+    /// for the rest of the call. `grantBots` (`callId`, `actors`) names the
+    /// bots this device grants its media keys to.
     /// Each `send` entry it returns is a whole envelope for
     /// `SendSealed`, not urgent. `keys` throws "call state lost" (as sealing
     /// a `Joined` does) when this core holds no participation in the call:

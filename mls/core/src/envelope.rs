@@ -6,7 +6,7 @@
 //!
 //! An MLS `PrivateMessage` carries its `group_id` and `epoch` in the clear
 //! (RFC 9420 §6.3). Once the sender names the recipient devices itself and the
-//! server keeps no roster, that header would be the one thing left in a
+//! server routes without a group roster, that header would be the one thing left in a
 //! mailbox blob that says which conversation it is — and with the recipient
 //! set beside it, who is in it. So every sealed byte a member-rostered
 //! conversation sends (message, commit, seat ask, typing frame) is wrapped:
@@ -48,10 +48,10 @@
 //! ## Which version is sent
 //!
 //! A device seals every envelope of a group it holds by the epoch, as
-//! version 3 ([`crate::group::Client::seal_envelope`]). A seat ask and a
-//! link preview are keyed by the group id, as version 2: the device that
-//! sends a seat ask holds no current epoch of the group, and a preview is for
-//! link holders, who hold none either. Both versions are read; any other
+//! version 3 ([`crate::group::Client::seal_envelope`]). A seat ask, a link
+//! preview, a resync answer and a resync's external commit are keyed by the
+//! group id, as version 2: the asker, a link holder and the resyncing device
+//! hold no current epoch of the group. Both versions are read; any other
 //! version byte is refused.
 //!
 //! The group id is known only to members (the server sees its HANDLE, a hash
@@ -76,7 +76,8 @@
 //! ([`crate::call::CALL_LANE_AAD`]). The kinds:
 //! [`ENVELOPE_KIND_MESSAGE`], [`ENVELOPE_KIND_COMMIT`],
 //! [`ENVELOPE_KIND_SEAT_ASK`], [`ENVELOPE_KIND_TYPING`],
-//! [`ENVELOPE_KIND_LINK_PREVIEW`], [`ENVELOPE_KIND_CALL`].
+//! [`ENVELOPE_KIND_LINK_PREVIEW`], [`ENVELOPE_KIND_CALL`],
+//! [`ENVELOPE_KIND_RESYNC`].
 //!
 //! `mls/fixtures/rosters.json` pins the bytes, replayed through the fixture
 //! door (`kind: "roster"`) in every binding.
@@ -131,6 +132,16 @@ pub const ENVELOPE_KIND_LINK_PREVIEW: u8 = 5;
 /// exporter-keyed live frame ([`crate::call::frame`]). The server sees an
 /// ordinary mailbox envelope and does not learn it is a call.
 pub const ENVELOPE_KIND_CALL: u8 = 6;
+/// A RESYNC ANSWER ([`crate::group::Client::resync_answer`]): a
+/// member's device answering a seat ask in a governed group, to the asking
+/// device alone. Keyed by the group id (version 2), since the asker holds
+/// no epoch of the group; inside, the group's GroupInfo and the epoch's send
+/// key with the answer's signed claims, sealed again to the init key of the
+/// asker's key package, so nobody
+/// else who knows the group id reads them. The asker opens it with
+/// [`crate::group::Client::resync_offer`], never through a mailbox door:
+/// [`envelope_door`] drops it, as it does every kind it has no door for.
+pub const ENVELOPE_KIND_RESYNC: u8 = 7;
 
 /// The kind the delivery service put on a mailbox entry whose payload is an
 /// envelope of anything but a commit (`MailboxKind.MAILBOX_KIND_MLS`).
@@ -301,7 +312,7 @@ impl Keys {
 }
 
 fn check_kind(kind: u8) -> Result<()> {
-    if (ENVELOPE_KIND_MESSAGE..=ENVELOPE_KIND_CALL).contains(&kind) {
+    if (ENVELOPE_KIND_MESSAGE..=ENVELOPE_KIND_RESYNC).contains(&kind) {
         Ok(())
     } else {
         Err(Error::invalid(format!("{kind} is not an envelope kind")))
@@ -338,8 +349,10 @@ pub fn seal_envelope(group_id: &[u8], kind: u8, inner: &[u8]) -> Result<Vec<u8>>
 
 /// [`seal_envelope`] for any kind: the group-id form
 /// [`crate::group::Client::seal_envelope`] takes for a seat ask or a link
-/// preview (any other kind is sealed under an epoch of a held group, or
-/// refused). Public only to the crate's own tests
+/// preview, and that the core takes for a resync answer and a resync's
+/// external commit (any other kind is sealed under an epoch of a held group,
+/// or refused).
+/// Public only to the crate's own tests
 /// and the fixture build, as the fixture's other sealing doors are.
 #[cfg(any(test, feature = "fixture"))]
 pub fn seal_group_id_envelope(group_id: &[u8], kind: u8, inner: &[u8]) -> Result<Vec<u8>> {
@@ -672,7 +685,8 @@ mod tests {
         let a = b"g";
         assert!(seal_group_id_envelope(a, 0, b"").is_err());
         assert!(seal_group_id_envelope(a, ENVELOPE_KIND_CALL, b"").is_ok());
-        assert!(seal_group_id_envelope(a, 7, b"").is_err());
+        assert!(seal_group_id_envelope(a, ENVELOPE_KIND_RESYNC, b"").is_ok());
+        assert!(seal_group_id_envelope(a, 8, b"").is_err());
         // The clientless door: a seat ask and a link preview, nothing else.
         for kind in [ENVELOPE_KIND_SEAT_ASK, ENVELOPE_KIND_LINK_PREVIEW] {
             let sealed = seal_envelope(a, kind, b"ask").unwrap();

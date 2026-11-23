@@ -47,6 +47,7 @@
 use crate::error::{Error, Result};
 use crate::profile::labels::{KIND_ACCOUNT, KIND_AUDITOR_INSTANCE, KIND_HANDLE, KIND_PHONE};
 use crate::suite::{CipherSuite, PublicKey, PUBLIC_KEY_LEN};
+use crate::verify::{AuditorSlot, Deployment, Recency, VerifyResult};
 use crate::vrf::VrfPublicKey;
 use crate::wire::{Configuration, DeploymentMode, ModeConfig};
 
@@ -102,10 +103,19 @@ pub const MAXIMUM_LIFETIME_MS: Option<u64> = None;
 /// version it missed.
 pub const MIN_LIFETIME_WINDOWS: u64 = 30;
 
-/// `auditor_start_pos` for the attested auditor: 0. Every instance verifies
-/// the log from its first entry (a cold start replays it, a handoff resumes
-/// from a predecessor whose lineage did), so the lineage has processed every
-/// entry.
+/// How old a verified proof of a contact's keys may be before it is no
+/// result: 7 days after the time it speaks for (its anchor's timestamp, or
+/// its signed head's for a provisional one). The same span as the recency
+/// window every pinned set carries (a reader keeps distinguished entries
+/// that long, and a credential anchored at an older one has expired), so a
+/// result lapses when its proof could no longer be checked. A `verified`
+/// result this old reads `unverified`, its kept bundle is dropped, and no
+/// writer hands it on (the key transparency design).
+pub const PROOF_MAX_AGE_MS: u64 = 7 * DAY_MS;
+
+/// `auditor_start_pos` for the attested auditor: 0. Every instance, handoff
+/// or cold start, replays the log from its first entry itself before it
+/// signs anything, so every instance has processed every entry.
 pub const ATTESTED_AUDITOR_START_POS: u64 = 0;
 
 /// The most auditors one tree head can carry: a `TreeHead`'s signature list
@@ -203,6 +213,35 @@ impl Profile {
             reasonable_monitoring_window: REASONABLE_MONITORING_WINDOW_MS,
             maximum_lifetime: MAXIMUM_LIFETIME_MS,
         }
+    }
+
+    /// The [`Deployment`] a client build carries for the log whose keys are
+    /// `signature_public_key` and `vrf_public_key`: the profile's
+    /// parameters, the build's definition of `recency`, and its auditor set
+    /// (`slots` and `quorum`, the key transparency design),
+    /// refused as [`Deployment::validate`] refuses. The log signs for a flat
+    /// list of keys ([`Profile::new`]); which of them a build counts, and
+    /// how many it needs, is the deployment's.
+    pub fn deployment(
+        signature_public_key: [u8; PUBLIC_KEY_LEN],
+        vrf_public_key: [u8; PUBLIC_KEY_LEN],
+        slots: Vec<AuditorSlot>,
+        quorum: u8,
+        recency: Recency,
+    ) -> VerifyResult<Deployment> {
+        let deployment = Deployment {
+            signature_public_key,
+            vrf_public_key,
+            max_ahead: MAX_AHEAD_MS,
+            max_behind: MAX_BEHIND_MS,
+            reasonable_monitoring_window: REASONABLE_MONITORING_WINDOW_MS,
+            maximum_lifetime: MAXIMUM_LIFETIME_MS,
+            recency,
+            auditors: slots,
+            quorum,
+        };
+        deployment.validate()?;
+        Ok(deployment)
     }
 
     /// One configuration per auditor, in order: what the log signs a tree

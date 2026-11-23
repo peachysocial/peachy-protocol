@@ -7,6 +7,7 @@
 
 mod verify_support;
 
+use peachy_keytrans::suite::SecretKey;
 use peachy_keytrans::verify::{
     AuditorKey, ClientState, ContactMonitor, FailureKind, OwnerState, Verifier, VerifyError,
 };
@@ -194,7 +195,10 @@ fn tree_head_and_auditor_checks() {
         verifier
             .verify_search(&mut ClientState::new(), &req, &bad, log.now())
             .unwrap_err(),
-        VerifyError::MissingAuditor { slot: 0 }
+        VerifyError::BelowQuorum {
+            fresh: 1,
+            quorum: 2
+        }
     );
 
     // An auditor's head signature broken.
@@ -221,7 +225,10 @@ fn tree_head_and_auditor_checks() {
         verifier
             .verify_search(&mut ClientState::new(), &req, &resp, log.now())
             .unwrap_err(),
-        VerifyError::AuditorLag { slot: 0 }
+        VerifyError::BelowQuorum {
+            fresh: 1,
+            quorum: 2
+        }
     );
     // Within the lag it passes.
     log.auditor_lag[0] = Some(10);
@@ -251,6 +258,60 @@ fn a_live_auditor_key_is_asked_for_then_accepted() {
         .unwrap();
     // A pinned slot takes no run-time key.
     assert!(state.accept_auditor_key(&deployment, 0, key, 0).is_err());
+}
+
+/// A live slot's instance replaced: once a head verifies fresh under the
+/// new instance's key and carries no signature for the old one, the old key
+/// is retired, and a head the old instance signs alone asks for its key
+/// again rather than verifying.
+#[test]
+fn a_replaced_live_auditor_key_is_retired() {
+    let mut log = populated(16);
+    let mut deployment = log.deployment.clone();
+    deployment.auditors[1].key = AuditorKey::Live;
+    let verifier = Verifier::new(deployment.clone()).unwrap();
+    let mut state = ClientState::new();
+    let old_key = log.auditor_keys[1].public_key().to_bytes();
+    state
+        .accept_auditor_key(&deployment, 1, old_key, 0)
+        .unwrap();
+    let (req, resp) = log.search(None, b"alice", None);
+    verifier
+        .verify_search(&mut state, &req, &resp, log.now())
+        .unwrap();
+
+    // A new instance takes the slot.
+    let old = std::mem::replace(&mut log.auditor_keys[1], SecretKey::from_seed(&[0x5e; 32]));
+    let new_key = log.auditor_keys[1].public_key().to_bytes();
+    log.append(&[(b"alice", b"a3")]);
+    log.idle(2);
+    state
+        .accept_auditor_key(&deployment, 1, new_key, 0)
+        .unwrap();
+    assert!(
+        state.is_accepted(&deployment, 1, &old_key),
+        "not seen signing yet"
+    );
+    let (req, resp) = log.search(state.last(), b"alice", None);
+    verifier
+        .verify_search(&mut state, &req, &resp, log.now())
+        .unwrap();
+    assert!(state.is_accepted(&deployment, 1, &new_key));
+    assert!(!state.is_accepted(&deployment, 1, &old_key), "retired");
+
+    // The old instance signing alone again is not accepted.
+    log.auditor_keys[1] = old;
+    log.append(&[(b"alice", b"a4")]);
+    log.idle(2);
+    let (req, resp) = log.search(state.last(), b"alice", None);
+    let before = state.clone();
+    assert_eq!(
+        verifier
+            .verify_search(&mut state, &req, &resp, log.now())
+            .unwrap_err(),
+        VerifyError::UnknownAuditorKeys(vec![old_key])
+    );
+    assert_eq!(state, before);
 }
 
 #[test]

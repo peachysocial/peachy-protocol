@@ -14,6 +14,14 @@
 //! Every one encodes with `to_bytes` and decodes with `from_bytes`: one
 //! format byte, then the TLS presentation-language encoding. The verifier
 //! changes these only after a response verified in full (§13).
+//!
+//! The [`ClientState`] is at format 2, which keeps what it holds per
+//! auditor slot under the slot's id, so a later auditor set that adds or
+//! drops a slot keeps the rest. Format 1 kept it by slot index; it still
+//! opens, through [`ClientState::open`] with the deployment it was written
+//! under, and is written back as format 2; a slot past that deployment's
+//! last is dropped, as it was unreadable there. The other records are
+//! unchanged at format 1.
 
 use tls_codec::{TlsDeserialize, TlsSerialize, TlsSize};
 
@@ -24,21 +32,37 @@ use crate::verify::config::{AuditorKey, Deployment};
 use crate::verify::error::{VerifyError, VerifyResult};
 use crate::wire::{KeyedAuditorTreeHead, LogEntry, MonitorMapEntry, TreeHead};
 
-/// The format byte every encoding here starts with.
+/// The format byte the owner, monitor and pending records start with.
 const FORMAT: u8 = 1;
 
-fn to_bytes<T: tls_codec::Serialize>(value: &T) -> VerifyResult<Vec<u8>> {
-    let mut out = vec![FORMAT];
+/// The format byte a [`ClientState`] starts with.
+pub const CLIENT_STATE_FORMAT: u8 = 2;
+
+/// The client state's earlier format, slots by index.
+const CLIENT_STATE_FORMAT_1: u8 = 1;
+
+fn to_bytes_as<T: tls_codec::Serialize>(format: u8, value: &T) -> VerifyResult<Vec<u8>> {
+    let mut out = vec![format];
     out.extend(encode(value)?);
     Ok(out)
 }
 
-fn from_bytes<T: tls_codec::Deserialize>(bytes: &[u8]) -> VerifyResult<T> {
+fn to_bytes<T: tls_codec::Serialize>(value: &T) -> VerifyResult<Vec<u8>> {
+    to_bytes_as(FORMAT, value)
+}
+
+fn from_bytes_as<T: tls_codec::Deserialize>(format: u8, bytes: &[u8]) -> VerifyResult<T> {
     match bytes.split_first() {
-        Some((&FORMAT, rest)) => decode(rest).map_err(|_| VerifyError::BadState("does not decode")),
+        Some((&f, rest)) if f == format => {
+            decode(rest).map_err(|_| VerifyError::BadState("does not decode"))
+        }
         Some(_) => Err(VerifyError::BadState("unknown format")),
         None => Err(VerifyError::BadState("empty")),
     }
+}
+
+fn from_bytes<T: tls_codec::Deserialize>(bytes: &[u8]) -> VerifyResult<T> {
+    from_bytes_as(FORMAT, bytes)
 }
 
 /// One version of a label: its VRF output and, when it exists, its
@@ -128,6 +152,17 @@ pub struct SlotHead {
     pub timestamp: u64,
 }
 
+/// What one auditor slot showed in the head a view holds.
+#[derive(Debug, Clone, PartialEq, Eq, TlsSerialize, TlsDeserialize, TlsSize)]
+pub struct ViewSlot {
+    /// The slot's id ([`AuditorSlot::id`](super::AuditorSlot::id)).
+    #[tls_codec(with = "b8")]
+    pub id: Vec<u8>,
+    /// The auditor head the slot was fresh with, or `None` when the slot was
+    /// not counted: its auditor absent from the head or behind.
+    pub head: Option<SlotHead>,
+}
+
 /// The view of the log a client holds (draft §4.2, §13).
 #[derive(Debug, Clone, PartialEq, Eq, TlsSerialize, TlsDeserialize, TlsSize)]
 pub struct View {
@@ -139,14 +174,17 @@ pub struct View {
     /// The log entries along its frontier, in frontier order.
     #[tls_codec(with = "v8")]
     pub frontier: Vec<LogEntry>,
-    /// The signed tree head, kept as evidence.
+    /// The signed tree head, kept as evidence: the log's signatures under
+    /// the keys the deployment carries (signatures under any other key are
+    /// not kept).
     pub tree_head: TreeHead,
-    /// The auditor heads that came with it, kept as evidence.
+    /// The auditor heads that came with it under the keys the deployment
+    /// carries, kept as evidence.
     #[tls_codec(with = "v8")]
     pub auditor_tree_heads: Vec<KeyedAuditorTreeHead>,
-    /// Per slot of the deployment, the head that slot was verified with.
+    /// Per slot of the deployment, by id, the head it was fresh with.
     #[tls_codec(with = "v8")]
-    pub slots: Vec<SlotHead>,
+    pub slots: Vec<ViewSlot>,
 }
 
 impl View {
@@ -162,13 +200,34 @@ impl View {
             .zip(self.frontier.iter().copied())
             .collect()
     }
+
+    /// The head the slot named `id` was fresh with in this view.
+    pub fn slot_head(&self, id: &[u8]) -> Option<&SlotHead> {
+        self.slots
+            .iter()
+            .find(|s| s.id == id)
+            .and_then(|s| s.head.as_ref())
+    }
+
+    /// The indexes in [`View::slots`] of the slots not counted in this view:
+    /// absent from the head or behind. Not a failure (the head met its
+    /// quorum); a caller notes it in its own log.
+    pub fn behind_slots(&self) -> Vec<usize> {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.head.is_none())
+            .map(|(i, _)| i)
+            .collect()
+    }
 }
 
 /// An auditor key accepted at run time for a [`AuditorKey::Live`] slot.
 #[derive(Debug, Clone, PartialEq, Eq, TlsSerialize, TlsDeserialize, TlsSize)]
 pub struct AcceptedAuditor {
-    /// The slot's index in the deployment.
-    pub slot: u8,
+    /// The slot's id.
+    #[tls_codec(with = "b8")]
+    pub slot: Vec<u8>,
     /// The instance's key.
     pub public_key: [u8; PUBLIC_KEY_LEN],
     /// The position its auditing starts from (`auditor_start_pos`).
@@ -216,10 +275,10 @@ impl ClientState {
         self.view.as_ref().map(|v| v.tree_size)
     }
 
-    /// Records an auditor key for a [`AuditorKey::Live`] slot, read by the
-    /// caller from the auditor's attested service, with the start position
-    /// the log holds for that instance. Heads that slot's other keys signed
-    /// are refused.
+    /// Records an auditor key for the [`AuditorKey::Live`] slot at index
+    /// `slot`, read by the caller from the auditor's attested service, with
+    /// the start position the log holds for that instance. It is kept under
+    /// the slot's id.
     pub fn accept_auditor_key(
         &mut self,
         deployment: &Deployment,
@@ -235,16 +294,16 @@ impl ClientState {
             return Err(VerifyError::RequestMismatch("the slot's key is pinned"));
         }
         crate::suite::PublicKey::from_bytes(&public_key)?;
-        let slot = u8::try_from(slot).map_err(|_| VerifyError::NoSuchSlot)?;
+        let id = s.id.as_bytes();
         if let Some(a) = self
             .accepted
             .iter_mut()
-            .find(|a| a.slot == slot && a.public_key == public_key)
+            .find(|a| a.slot == id && a.public_key == public_key)
         {
             a.start_position = start_position;
         } else {
             self.accepted.push(AcceptedAuditor {
-                slot,
+                slot: id.to_vec(),
                 public_key,
                 start_position,
             });
@@ -252,20 +311,161 @@ impl ClientState {
         Ok(())
     }
 
+    /// Retires the keys of a [`AuditorKey::Live`] slot that a later instance
+    /// replaced, once `view` verified fresh under one of the slot's keys:
+    /// every key accepted for the slot BEFORE that one, whose start position
+    /// is not after its, and under which the view's head carries no log
+    /// signature, is dropped, so a head its retired instance signs alone is
+    /// no longer accepted. A key accepted after the fresh one is a newer
+    /// instance not yet seen signing, and stays; so does any key the head
+    /// still carries (a handoff's overlap). A pinned slot's keys are the
+    /// build's, and none is dropped.
+    ///
+    /// This is retirement at run time. A stored view of an earlier format
+    /// keeps every key it held ([`ClientState::open`]).
+    pub fn retire_replaced_auditors(&mut self, deployment: &Deployment, view: &View) {
+        for slot in &deployment.auditors {
+            if slot.key != AuditorKey::Live {
+                continue;
+            }
+            let id = slot.id.as_bytes();
+            let Some(fresh) = view.slot_head(id) else {
+                continue;
+            };
+            let Some(at) = self
+                .accepted
+                .iter()
+                .position(|a| a.slot == id && a.public_key == fresh.auditor_public_key)
+            else {
+                continue;
+            };
+            let start = self.accepted[at].start_position;
+            let signed = |key: &[u8; PUBLIC_KEY_LEN]| {
+                view.tree_head
+                    .signatures
+                    .iter()
+                    .any(|s| s.auditor_public_key[..] == key[..])
+            };
+            let mut index = 0;
+            self.accepted.retain(|a| {
+                let earlier = index < at;
+                index += 1;
+                !(earlier && a.slot == id && a.start_position <= start && !signed(&a.public_key))
+            });
+        }
+    }
+
+    /// Whether `public_key` is accepted for the slot at index `slot`.
+    pub fn is_accepted(
+        &self,
+        deployment: &Deployment,
+        slot: usize,
+        public_key: &[u8; PUBLIC_KEY_LEN],
+    ) -> bool {
+        deployment.auditors.get(slot).is_some_and(|s| {
+            self.accepted
+                .iter()
+                .any(|a| a.slot == s.id.as_bytes() && a.public_key == *public_key)
+        })
+    }
+
     /// The recent distinguished entry at `position`.
     pub fn distinguished_at(&self, position: u64) -> Option<&DistinguishedEntry> {
         self.distinguished.iter().find(|d| d.position == position)
     }
 
-    /// Encodes the state.
+    /// Encodes the state, at [`CLIENT_STATE_FORMAT`].
     pub fn to_bytes(&self) -> VerifyResult<Vec<u8>> {
-        to_bytes(self)
+        to_bytes_as(CLIENT_STATE_FORMAT, self)
     }
 
-    /// Decodes a state.
+    /// Decodes a state at [`CLIENT_STATE_FORMAT`]. A state kept at format 1
+    /// needs the deployment it was written under: [`ClientState::open`].
     pub fn from_bytes(bytes: &[u8]) -> VerifyResult<Self> {
-        from_bytes(bytes)
+        if bytes.first() == Some(&CLIENT_STATE_FORMAT_1) {
+            return Err(VerifyError::BadState("format 1 opens with its deployment"));
+        }
+        from_bytes_as(CLIENT_STATE_FORMAT, bytes)
     }
+
+    /// Decodes a kept state at either format. A format 1 state kept each
+    /// slot's head and each accepted key by slot index: slot `i` becomes the
+    /// slot named by `deployment.auditors[i].id`, its head counted as fresh
+    /// (format 1 held a head only when every slot was), and an index past
+    /// the deployment's slots is dropped with what it held. The next head is
+    /// checked for consistency against the view as it was.
+    pub fn open(bytes: &[u8], deployment: &Deployment) -> VerifyResult<Self> {
+        if bytes.first() != Some(&CLIENT_STATE_FORMAT_1) {
+            return Self::from_bytes(bytes);
+        }
+        let old: ClientStateV1 = from_bytes_as(CLIENT_STATE_FORMAT_1, bytes)?;
+        let id = |i: usize| deployment.auditors.get(i).map(|s| s.id.as_bytes().to_vec());
+        Ok(ClientState {
+            view: old.view.map(|v| View {
+                tree_size: v.tree_size,
+                full_subtrees: v.full_subtrees,
+                frontier: v.frontier,
+                tree_head: v.tree_head,
+                auditor_tree_heads: v.auditor_tree_heads,
+                slots: v
+                    .slots
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(i, head)| {
+                        id(i).map(|id| ViewSlot {
+                            id,
+                            head: Some(head),
+                        })
+                    })
+                    .collect(),
+            }),
+            accepted: old
+                .accepted
+                .into_iter()
+                .filter_map(|a| {
+                    id(usize::from(a.slot)).map(|slot| AcceptedAuditor {
+                        slot,
+                        public_key: a.public_key,
+                        start_position: a.start_position,
+                    })
+                })
+                .collect(),
+            distinguished: old.distinguished,
+        })
+    }
+}
+
+/// Format 1 of [`View`]: one head per slot, by index.
+#[derive(TlsDeserialize, TlsSize)]
+struct ViewV1 {
+    tree_size: u64,
+    #[tls_codec(with = "v8")]
+    full_subtrees: Vec<Hash>,
+    #[tls_codec(with = "v8")]
+    frontier: Vec<LogEntry>,
+    tree_head: TreeHead,
+    #[tls_codec(with = "v8")]
+    auditor_tree_heads: Vec<KeyedAuditorTreeHead>,
+    #[tls_codec(with = "v8")]
+    slots: Vec<SlotHead>,
+}
+
+/// Format 1 of [`AcceptedAuditor`]: the slot by index.
+#[derive(TlsDeserialize, TlsSize)]
+struct AcceptedAuditorV1 {
+    slot: u8,
+    public_key: [u8; PUBLIC_KEY_LEN],
+    start_position: u64,
+}
+
+/// Format 1 of [`ClientState`].
+#[derive(TlsDeserialize, TlsSize)]
+struct ClientStateV1 {
+    view: Option<ViewV1>,
+    #[tls_codec(with = "v16")]
+    accepted: Vec<AcceptedAuditorV1>,
+    #[tls_codec(with = "v16")]
+    distinguished: Vec<DistinguishedEntry>,
 }
 
 /// An entry where new versions of an owned label were inserted, and the

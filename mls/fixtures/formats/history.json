@@ -6,7 +6,8 @@
     "`version` 2 is the only version, and a share MUST carry `\"to\": \"person\"`.",
     "A share for several people names the first in `for` and all of them in `with`, written only when there is more than one. A reader's recipients are `with`'s non-empty strings, once each, in order, with `for` first when the list leaves it out; with no `with` (or one that is not an array) they are just `for`. In a parse `expect`, absent `with` is [`for`], or [] for an empty `for`.",
     "Entries carry the frame's optional `i`, `r` and `b`, read with the frame's rules; a bad one never drops the entry. In `expect`, an absent `clientId`, `replyTo` or `broadcast` means \"\", \"\" or false.",
-    "`cost` and `chunk`: the split is arithmetic on UTF-8 byte counts, never on a serialized length, so that every language splits the same way. cost(m) = utf8(m.id) + utf8(m.by) + 2 * utf8(m.text) + `entryOverheadBytes`, plus utf8(i) + utf8(r) when present. A chunk holds messages while `envelopeOverheadBytes` + sum(cost) <= the budget, and never holds none: one oversized message rides alone. The cases use small budgets so the arithmetic is readable; the real budget is `maxChunkBytes`.",
+    "An event card's entry may carry its envelope pointer `ev: {i, k}`, read with the envelope's rules: an `i` that is not a uuid drops the pointer and keeps the entry, a `k` that is not 16 to 64 base64url characters reads as \"\". In `expect`, `event` is {id, cardKey}, absent when there is none. A reader files it with the quotation, which then draws as the card.",
+    "`cost` and `chunk`: the split is arithmetic on UTF-8 byte counts, never on a serialized length, so that every language splits the same way. cost(m) = utf8(m.id) + utf8(m.by) + 2 * utf8(m.text) + `entryOverheadBytes`, plus utf8(i) + utf8(r) when present, plus utf8(ev.i) + utf8(ev.k) + `eventOverheadBytes` when an `ev` is written. A chunk holds messages while `envelopeOverheadBytes` + sum(cost) <= the budget, and never holds none: one oversized message rides alone. The cases use small budgets so the arithmetic is readable; the real budget is `maxChunkBytes`.",
     "`roundTrip`: the messages written must read back equal, thread keys and recipients included.",
     "`seat`: whether words arriving for a message's seat may replace what is held. `held` is null (no row and no words), `unread` (a message this device was sent and could not open), `author` (the author's own words) or `quotation` (a history share); `incoming` is `author` or `quotation`. The author's own words always store; a quotation only fills a seat that holds nothing, never one this device was sent.",
     "`admit`: whether a shared message may make a seat at all: only when its `at` falls in a whole second strictly earlier than the second of `joinedAt`, when this device joined the group (null when unknown, which admits nothing). Both are the server's time to the second; the millisecond of `at` is only the sharer's delivery order. Other entries are dropped and the rest of the share still files.",
@@ -20,6 +21,7 @@
   "maxChunkBytes": 131072,
   "entryOverheadBytes": 64,
   "envelopeOverheadBytes": 256,
+  "eventOverheadBytes": 24,
   "cases": [
     {
       "name": "an ordinary sentence is not a bundle",
@@ -275,6 +277,77 @@
       }
     },
     {
+      "name": "a bad event pointer drops only itself, and a bad or missing card key reads as empty",
+      "call": "parse",
+      "wire": "{\"peachy\":\"history\",\"v\":2,\"to\":\"person\",\"share\":\"s21\",\"chunk\":0,\"chunks\":1,\"window\":\"days:30\",\"for\":\"actor-fay\",\"messages\":[{\"id\":\"m1\",\"by\":\"actor-ada\",\"at\":1,\"text\":\"not a uuid\",\"ev\":{\"i\":\"nope\",\"k\":\"AbCdEfGhIjKlMnOpQrStUv\"}},{\"id\":\"m2\",\"by\":\"actor-ada\",\"at\":2,\"text\":\"not an object\",\"ev\":\"x\"},{\"id\":\"m3\",\"by\":\"actor-ada\",\"at\":3,\"text\":\"no key\",\"ev\":{\"i\":\"0f0e0d0c-0b0a-4908-8706-050403020100\"}},{\"id\":\"m4\",\"by\":\"actor-ada\",\"at\":4,\"text\":\"short key\",\"ev\":{\"i\":\"0f0e0d0c-0b0a-4908-8706-050403020100\",\"k\":\"short\"}}]}",
+      "expect": {
+        "share": "s21",
+        "chunk": 0,
+        "chunks": 1,
+        "window": "days:30",
+        "for": "actor-fay",
+        "messages": [
+          {
+            "id": "m1",
+            "by": "actor-ada",
+            "at": 1,
+            "text": "not a uuid"
+          },
+          {
+            "id": "m2",
+            "by": "actor-ada",
+            "at": 2,
+            "text": "not an object"
+          },
+          {
+            "id": "m3",
+            "by": "actor-ada",
+            "at": 3,
+            "text": "no key",
+            "event": {
+              "id": "0f0e0d0c-0b0a-4908-8706-050403020100",
+              "cardKey": ""
+            }
+          },
+          {
+            "id": "m4",
+            "by": "actor-ada",
+            "at": 4,
+            "text": "short key",
+            "event": {
+              "id": "0f0e0d0c-0b0a-4908-8706-050403020100",
+              "cardKey": ""
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "an event card keeps its pointer: the event's id, read lowercase, and its card key",
+      "call": "parse",
+      "wire": "{\"peachy\":\"history\",\"v\":2,\"to\":\"person\",\"share\":\"s20\",\"chunk\":0,\"chunks\":1,\"window\":\"days:30\",\"for\":\"actor-fay\",\"messages\":[{\"id\":\"m1\",\"by\":\"actor-ada\",\"at\":1,\"text\":\"Friday 7pm social\",\"i\":\"11111111-1111-4111-8111-111111111111\",\"ev\":{\"i\":\"0F0E0D0C-0B0A-4908-8706-050403020100\",\"k\":\"AbCdEfGhIjKlMnOpQrStUv\"}}]}",
+      "expect": {
+        "share": "s20",
+        "chunk": 0,
+        "chunks": 1,
+        "window": "days:30",
+        "for": "actor-fay",
+        "messages": [
+          {
+            "id": "m1",
+            "by": "actor-ada",
+            "at": 1,
+            "text": "Friday 7pm social",
+            "clientId": "11111111-1111-4111-8111-111111111111",
+            "event": {
+              "id": "0f0e0d0c-0b0a-4908-8706-050403020100",
+              "cardKey": "AbCdEfGhIjKlMnOpQrStUv"
+            }
+          }
+        ]
+      }
+    },
+    {
       "name": "thread ids are read with the frame's rules, and a bad one drops only itself",
       "call": "parse",
       "wire": "{\"peachy\":\"history\",\"v\":2,\"to\":\"person\",\"share\":\"s11\",\"chunk\":0,\"chunks\":1,\"window\":\"everything\",\"for\":\"\",\"messages\":[{\"id\":\"m1\",\"by\":\"actor-ada\",\"at\":1,\"text\":\"upper case\",\"i\":\"AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA\",\"r\":\"BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB\"},{\"id\":\"m2\",\"by\":\"actor-ada\",\"at\":2,\"text\":\"names itself\",\"i\":\"22222222-2222-4222-8222-222222222222\",\"r\":\"22222222-2222-4222-8222-222222222222\",\"b\":true},{\"id\":\"m3\",\"by\":\"actor-ada\",\"at\":3,\"text\":\"not uuids\",\"i\":\"nope\",\"r\":7,\"b\":true},{\"id\":\"m4\",\"by\":\"actor-ada\",\"at\":4,\"text\":\"broadcast with no parent\",\"i\":\"44444444-4444-4444-8444-444444444444\",\"b\":true},{\"id\":\"m5\",\"by\":\"actor-ada\",\"at\":5,\"text\":\"b must be true\",\"i\":\"55555555-5555-4555-8555-555555555555\",\"r\":\"11111111-1111-4111-8111-111111111111\",\"b\":1}]}",
@@ -345,6 +418,21 @@
         "text": "me, and I'll drive — ☂"
       },
       "expect": 127
+    },
+    {
+      "name": "the cost counts an event card's id and key",
+      "call": "cost",
+      "message": {
+        "id": "m5",
+        "by": "actor-ada",
+        "at": 5,
+        "text": "ok",
+        "event": {
+          "id": "0f0e0d0c-0b0a-4908-8706-050403020100",
+          "cardKey": "AbCdEfGhIjKlMnOpQrStUv"
+        }
+      },
+      "expect": 161
     },
     {
       "name": "the cost counts a message's thread ids",
@@ -458,6 +546,44 @@
       "messages": [],
       "expect": [
         []
+      ]
+    },
+    {
+      "name": "an event card's pointer survives the round trip",
+      "call": "roundTrip",
+      "share": "s22",
+      "window": "days:30",
+      "for": "actor-fay",
+      "maxChunkBytes": 4096,
+      "messages": [
+        {
+          "id": "m1",
+          "by": "actor-ada",
+          "at": 1,
+          "text": "Friday 7pm social",
+          "clientId": "11111111-1111-4111-8111-111111111111",
+          "event": {
+            "id": "0f0e0d0c-0b0a-4908-8706-050403020100",
+            "cardKey": "AbCdEfGhIjKlMnOpQrStUv"
+          }
+        },
+        {
+          "id": "m2",
+          "by": "actor-ada",
+          "at": 2,
+          "text": "opened by seat",
+          "clientId": "22222222-2222-4222-8222-222222222222",
+          "event": {
+            "id": "0f0e0d0c-0b0a-4908-8706-050403020100",
+            "cardKey": ""
+          }
+        }
+      ],
+      "expect": [
+        [
+          "m1",
+          "m2"
+        ]
       ]
     },
     {

@@ -47,6 +47,16 @@
 //!   a commit that takes a bound participant's leaf away owes the same
 //!   rotation, paid by [`Client::call_media_on_epoch`] (the client's call on
 //!   every epoch change) or by the next [`Client::call_media_remove`].
+//! - **A bot leaf gets nothing unless named.** A bot's signed `Joined` binds
+//!   it (so its tile and its `Left` count), but this device seals its
+//!   secret to a bot leaf only while the client names that bot's account in
+//!   `grantBots` (the bots its person said OK to,
+//!   docs/bots.md §What a bot receives). Naming one advances the
+//!   secret to it as to a newcomer; dropping one rotates past its leaf. A
+//!   bot's account removed from the call (`remove` with `botActor`, or a
+//!   removal of a participant one of its leaves was bound under) is kept
+//!   out for the rest of the call: a later signed `Joined` from any of its
+//!   leaves, under any participant id, is refused.
 //! - **Keys come only from a bound leaf.** A grant counts only from a leaf
 //!   whose signed `Joined` this device opened, from the same device and the
 //!   same participation. A grant that arrives before that `Joined` is held,
@@ -178,7 +188,7 @@ struct Generation {
 
 struct Own {
     /// The participant id this participation is, as `start` named it (the
-    /// server's answer to JoinCall). Only a `Left` naming exactly this id
+    /// media server's join answer). Only a `Left` naming exactly this id
     /// ends the participation's keys, and a `Joined` names it or is refused.
     participant_id: String,
     /// This participation's mark: its random id and this device's next
@@ -281,6 +291,11 @@ struct CallMediaState {
     /// [`Client::call_media_on_epoch`] or [`Client::call_media_remove`] does.
     /// Sticky until paid, whichever door noticed it.
     rotation_owed: bool,
+    /// The rotation owed is past a bot that `bots.calls` turning off
+    /// unbound ([`Client::call_media_prune`]): no epoch comes with that, so
+    /// the next [`Client::call_media_door`] pays it, every signal opened
+    /// included.
+    bot_rotation_owed: bool,
     /// Grants this device owes and sealed nowhere: a seal while a signal
     /// was opened (or an epoch door ran) was refused because this device's
     /// own leaf has lapsed ([`Client::call_media_owe_on_lapse`]). The next
@@ -299,11 +314,25 @@ struct CallMediaState {
     /// past `end`, so the next one starts later even within a millisecond.
     last_started_at_ms: u64,
     held: Vec<Held>,
-    /// Participant ids an admin's `Remove` took out of this call, as this
+    /// Participant ids an honored `Remove` took out of this call, as this
     /// device honored it: never bound again (R-K10). Coming back is a new
     /// join, under the new random participant id the server gives every
     /// join; a call link's member comes back only through a new admission.
     removed: BTreeSet<String>,
+    /// The bots this device grants its media secret to in this call, by
+    /// account (docs/bots.md §What a bot receives): the ones the
+    /// client addresses call frames to, set by
+    /// [`Client::call_media_grant_bots`]. A bot leaf whose account is not
+    /// here is bound (its tile shows and a `Remove` names it) but sealed no
+    /// grant, so the key, not only delivery, keeps a person's media from a
+    /// bot they never said OK to. Empty until the client says otherwise.
+    grant_bots: BTreeSet<String>,
+    /// The bots a `Remove` took out of this call, by account: a signed
+    /// `Joined` from any leaf of that bot is refused for the rest of the
+    /// call, whatever participant id it names, so a bot comes back neither
+    /// under a new id nor under one its operator's own person account
+    /// joined with.
+    removed_bots: BTreeSet<String>,
     /// The core switched this device's sending secret at a door that could
     /// not say so; the next door that answers `applied` does.
     applied_unreported: bool,
@@ -337,6 +366,20 @@ impl CallMediaState {
     /// a peer is never listed or granted.
     fn under_own_id(&self, peer: &Peer) -> bool {
         self.own_participant_id() == Some(peer.participant_id.as_str())
+    }
+
+    /// Whether this device grants its secret to the leaf: every person's,
+    /// and a bot's only while `bots_calls` is on
+    /// ([`crate::policy::BOTS_CALLS_FLAG`]), its account is in
+    /// [`Self::grant_bots`] and no `Remove` took it out. `bots` is the
+    /// group's bot leaves by account.
+    fn grants_leaf(&self, bots: &BTreeMap<u32, String>, leaf: u32, bots_calls: bool) -> bool {
+        match bots.get(&leaf) {
+            None => true,
+            Some(actor) => {
+                bots_calls && self.grant_bots.contains(actor) && !self.removed_bots.contains(actor)
+            }
+        }
     }
 }
 
@@ -804,7 +847,40 @@ impl Client {
                 state.rotation_owed = true;
             }
         }
+        // While `bots.calls` is not on, no bot leaf stays bound: one bound
+        // while it was on is unbound here, at the first door after it turned
+        // off, with what it sent before binding, and one this device granted
+        // its secret to owes a rotation past it.
+        if !self.call_media_binds_bots() {
+            let has_peers = self
+                .call_media
+                .get(group_id, call_id)
+                .is_some_and(|state| !state.peers.is_empty() || !state.held.is_empty());
+            if has_peers {
+                let bots = self.bot_leaves_of(group_id)?;
+                if let Some(state) = self.call_media.get_mut(group_id, call_id) {
+                    let granted = state.peers.keys().any(|leaf| {
+                        bots.contains_key(leaf) && state.grants_leaf(&bots, *leaf, true)
+                    });
+                    state.peers.retain(|leaf, _| !bots.contains_key(leaf));
+                    state
+                        .held
+                        .retain(|held| !bots.contains_key(&held.sender_leaf));
+                    if granted && state.own.is_some() {
+                        state.rotation_owed = true;
+                        state.bot_rotation_owed = true;
+                    }
+                }
+            }
+        }
         Ok(())
+    }
+
+    /// Whether this device binds a bot leaf in a call: only while the app
+    /// has handed in [`crate::policy::BOTS_CALLS_FLAG`] on. None handed in
+    /// yet is off.
+    fn call_media_binds_bots(&self) -> bool {
+        self.remote_flag(crate::policy::BOTS_CALLS_FLAG) == Some(true)
     }
 
     /// Draw a fresh random secret at the next generation as this device's
@@ -828,6 +904,7 @@ impl Client {
             return Ok(None);
         };
         state.rotation_owed = false;
+        state.bot_rotation_owed = false;
         let Some(own) = state.own.as_mut() else {
             return Ok(None);
         };
@@ -908,6 +985,20 @@ impl Client {
         self.call_media_prune(group_id, call_id)?;
         let mut send = self.call_media_promote_due(group_id, call_id, true)?;
         send.extend(self.call_media_pay_unsent(group_id, call_id)?);
+        // A bot `bots.calls` turning off unbound: rotated past here, at
+        // once, not at the next epoch.
+        let bot_owed = self
+            .call_media
+            .get_mut(group_id, call_id)
+            .is_some_and(|state| {
+                std::mem::take(&mut state.bot_rotation_owed) && state.rotation_owed
+            });
+        if bot_owed {
+            send.extend(
+                self.call_media_rotate(group_id, call_id)?
+                    .unwrap_or_default(),
+            );
+        }
         Ok(send)
     }
 
@@ -1175,13 +1266,16 @@ impl Client {
 
     /// The bound participants other than this device, as grant recipients:
     /// each one's leaf and X-Wing call key. Never a peer under this device's
-    /// own participant id.
+    /// own participant id, and never a bot's leaf this device does not grant
+    /// to ([`CallMediaState::grant_bots`]).
     fn call_media_recipients(
         &self,
         group_id: &[u8],
         call_id: &[u8; CALL_ID_BYTES],
     ) -> Vec<(u32, Vec<u8>)> {
         let own_leaf = self.own_leaf(group_id).ok();
+        let bots = self.bot_leaves_of(group_id).unwrap_or_default();
+        let bots_calls = self.call_media_binds_bots();
         self.call_media
             .get(group_id, call_id)
             .map(|state| {
@@ -1190,14 +1284,147 @@ impl Client {
                     .iter()
                     .filter(|(leaf, _)| Some(**leaf) != own_leaf)
                     .filter(|(_, peer)| !state.under_own_id(peer))
+                    .filter(|(leaf, _)| state.grants_leaf(&bots, **leaf, bots_calls))
                     .map(|(leaf, peer)| (*leaf, peer.pq_key.clone()))
                     .collect()
             })
             .unwrap_or_default()
     }
 
+    /// The bots this device grants its media secret to in a call, by
+    /// account: the ones the chat addresses call frames to (its person said
+    /// OK to the read notice, and nothing holds the bot: not paused, with
+    /// `call`, not under Advanced Chat Privacy, not refused here). The
+    /// client calls it before `share`, and again whenever that set changes.
+    /// Every other bot leaf stays bound, so its tile shows and a `Remove`
+    /// names it, but no grant is sealed to it: the key, not only delivery,
+    /// keeps a person's media from a bot they never said OK to.
+    ///
+    /// A bot newly in the set, bound while this device is in the call, gets
+    /// this device's secret one step on, alone, as a newcomer does, so it
+    /// reads nothing sent before. A bound bot dropped from it is a leaver:
+    /// the secret rotates past it. A bot a `Remove` took out of the call is
+    /// never granted again. Returns the envelopes to send.
+    pub fn call_media_grant_bots(
+        &mut self,
+        group_id: &[u8],
+        call_id: &[u8],
+        actors: &[String],
+    ) -> Result<Vec<Vec<u8>>> {
+        let call_id = check_call_id(call_id)?;
+        self.own_leaf(group_id)?;
+        let mut send = self.call_media_door(group_id, &call_id)?;
+        let bots = self.bot_leaves_of(group_id)?;
+        let state = self.call_media.entry(group_id, &call_id);
+        let next: BTreeSet<String> = actors
+            .iter()
+            .filter(|actor| !state.removed_bots.contains(*actor))
+            .cloned()
+            .collect();
+        let bound_of = |state: &CallMediaState, actor: &String| -> Vec<u32> {
+            state
+                .peers
+                .keys()
+                .filter(|leaf| bots.get(leaf) == Some(actor))
+                .copied()
+                .collect()
+        };
+        let dropped_bound = state
+            .grant_bots
+            .difference(&next)
+            .any(|actor| !bound_of(state, actor).is_empty());
+        let added: Vec<u32> = next
+            .difference(&state.grant_bots)
+            .flat_map(|actor| bound_of(state, actor))
+            .collect();
+        state.grant_bots = next;
+        if state.own.is_none() {
+            return Ok(send);
+        }
+        if dropped_bound {
+            // Rotated past; the fresh secret goes to everyone granted now,
+            // a bot just added included.
+            state.rotation_owed = true;
+            send.extend(self.call_media_after_removal(group_id, &call_id, true)?);
+            return Ok(send);
+        }
+        let recipients: Vec<(u32, Vec<u8>)> = self
+            .call_media_recipients(group_id, &call_id)
+            .into_iter()
+            .filter(|(leaf, _)| added.contains(leaf))
+            .collect();
+        send.extend(self.call_media_advance_for(group_id, &call_id, &recipients)?);
+        Ok(send)
+    }
+
+    /// Advance this device's secret one step and grant it to `recipients`
+    /// alone, newcomers: the participants holding the previous one advance
+    /// their copy from the generation, and a newcomer reads nothing sent
+    /// before. Nothing when this device is not in the call or there is
+    /// nobody to grant to.
+    fn call_media_advance_for(
+        &mut self,
+        group_id: &[u8],
+        call_id: &[u8; CALL_ID_BYTES],
+        recipients: &[(u32, Vec<u8>)],
+    ) -> Result<Vec<Vec<u8>>> {
+        if recipients.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some(own) = self
+            .call_media
+            .get_mut(group_id, call_id)
+            .and_then(|state| state.own.as_mut())
+        else {
+            return Ok(Vec::new());
+        };
+        let latest = own.latest().clone();
+        let next = Generation {
+            generation: latest
+                .generation
+                .checked_add(1)
+                .ok_or_else(|| Error::invalid("this call has run out of media generations"))?,
+            secret: zeroize::Zeroizing::new(call_media_advance(&latest.secret[..])?),
+        };
+        if own.pending.is_some() {
+            own.pending = Some(next);
+        } else {
+            own.applied = next;
+        }
+        self.call_media_seal_grants(group_id, call_id, false, recipients)
+    }
+
+    /// This device honored a `Remove` of a bot's participant: that bot, by
+    /// account, is never bound or granted again in this call, under any
+    /// participant id, and every leaf of it bound now is unbound. True when
+    /// one was bound.
+    fn call_media_remove_bot_account(
+        &mut self,
+        group_id: &[u8],
+        call_id: &[u8; CALL_ID_BYTES],
+        actor: &str,
+    ) -> bool {
+        let bots = self.bot_leaves_of(group_id).unwrap_or_default();
+        let state = self.call_media.entry(group_id, call_id);
+        state.removed_bots.insert(actor.to_string());
+        state.grant_bots.remove(actor);
+        let leaves: Vec<u32> = state
+            .peers
+            .keys()
+            .filter(|leaf| bots.get(leaf).map(String::as_str) == Some(actor))
+            .copied()
+            .collect();
+        for leaf in &leaves {
+            state.peers.remove(leaf);
+        }
+        state
+            .held
+            .retain(|held| !leaves.contains(&held.sender_leaf));
+        !leaves.is_empty()
+    }
+
     /// Join a call as a v2 participant `participant_id` (the server's answer
-    /// to JoinCall): a fresh media secret at generation 0 and fresh call key
+    /// to a join): a fresh media secret at generation 0 and fresh call key
     /// pairs (X25519 and X-Wing), and the media-server session and tracks
     /// this device publishes, which travel only in grants. Returns the X25519
     /// call public key; the core puts both in the signed `Joined`.
@@ -1242,8 +1469,8 @@ impl Client {
             session_id: session_id.to_string(),
             track_names: track_names.to_vec(),
         })?;
-        // An id an admin's Remove took out is never bound again, this
-        // device's own included: a rejoin asks JoinCall for a fresh one.
+        // An id an honored Remove took out is never bound again, this
+        // device's own included: a rejoin asks the media server for a fresh one.
         if self
             .call_media
             .get(group_id, &call_id)
@@ -1294,6 +1521,7 @@ impl Client {
         });
         // A fresh secret: nobody holds it, so nothing is owed.
         state.rotation_owed = false;
+        state.bot_rotation_owed = false;
         state.held.clear();
         state.applied_unreported = false;
         Ok(public_key)
@@ -1332,6 +1560,7 @@ impl Client {
                     own.pending = None;
                     own.rotate_again = false;
                     state.rotation_owed = false;
+                    state.bot_rotation_owed = false;
                 }
             }
         }
@@ -1417,9 +1646,10 @@ impl Client {
             .map(|pending| pending.generation)
     }
 
-    /// This device honored an admin's `Remove` of `participant_id`: the id is
-    /// never bound again in this call ([`Client::open_call_signal`] refuses a
-    /// signed `Joined` under it), and every leaf bound under it goes as
+    /// This device honored a `Remove` of `participant_id` (an admin's, or
+    /// anyone's of a bot): the id is never bound again in this call
+    /// ([`Client::open_call_signal`] refuses a signed `Joined` under it), and
+    /// every leaf bound under it goes as
     /// [`Client::call_media_remove`] takes a leaf: its key is forgotten and,
     /// if this device is in the call, its secret rotates past them, once. A
     /// leaf the same device holds under another id (its own rejoin) stays.
@@ -1434,11 +1664,46 @@ impl Client {
         call_id: &[u8],
         participant_id: &str,
     ) -> Result<Vec<Vec<u8>>> {
+        self.call_media_remove_participant_of(group_id, call_id, participant_id, None)
+    }
+
+    /// [`Self::call_media_remove_participant`], naming the bot whose
+    /// participant it was when the client knows (its tile showed a bot),
+    /// so a device that had not bound that participant yet still keeps the
+    /// bot out by its account. A bot's participant bound here is kept out
+    /// by its account either way.
+    pub fn call_media_remove_participant_of(
+        &mut self,
+        group_id: &[u8],
+        call_id: &[u8],
+        participant_id: &str,
+        bot_actor: Option<&str>,
+    ) -> Result<Vec<Vec<u8>>> {
         let checked = check_call_id(call_id)?;
         if participant_id.is_empty() {
             return Err(Error::invalid("a removed participant has an id"));
         }
         self.call_media_prune(group_id, &checked)?;
+        // A bot is removed by its account, not by the one id: no leaf of it
+        // binds again in this call under any id.
+        let bots = self.bot_leaves_of(group_id).unwrap_or_default();
+        let bot_actors: BTreeSet<String> = self
+            .call_media
+            .get(group_id, &checked)
+            .map(|state| {
+                state
+                    .peers
+                    .iter()
+                    .filter(|(_, peer)| peer.participant_id == participant_id)
+                    .filter_map(|(leaf, _)| bots.get(leaf).cloned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut unbound_bot = false;
+        let named: Option<String> = bot_actor.filter(|a| !a.is_empty()).map(str::to_string);
+        for actor in bot_actors.iter().chain(named.iter()) {
+            unbound_bot |= self.call_media_remove_bot_account(group_id, &checked, actor);
+        }
         let state = self.call_media.entry(group_id, &checked);
         state.removed.insert(participant_id.to_string());
         // No peer is ever bound under this device's own id, so ending its
@@ -1459,7 +1724,7 @@ impl Client {
         state
             .held
             .retain(|held| !leaves.contains(&held.sender_leaf));
-        self.call_media_after_removal(group_id, &checked, !leaves.is_empty())
+        self.call_media_after_removal(group_id, &checked, unbound_bot || !leaves.is_empty())
     }
 
     /// The group's epoch changed while this call is on: a client calls this
@@ -1545,6 +1810,7 @@ impl Client {
         if let Some(state) = self.call_media.get_mut(group_id, call_id) {
             state.own = None;
             state.rotation_owed = false;
+            state.bot_rotation_owed = false;
             state.held.clear();
             state.applied_unreported = false;
             for peer in state.peers.values_mut() {
@@ -1701,7 +1967,28 @@ impl Client {
         // Not a member: nothing to bind.
         self.own_leaf(group_id)?;
         self.call_media_prune(group_id, call_id)?;
+        let bots = self.bot_leaves_of(group_id)?;
+        let sender_bot = bots.get(&sender_leaf).cloned();
+        // While `bots.calls` is not on (or not handed in yet), no bot leaf is
+        // bound: nobody can tell whose participant row a bot's `Joined`
+        // names, so binding it would hand the bot this device's secret for
+        // a row the server never counted as the bot's.
+        if sender_bot.is_some() && !self.call_media_binds_bots() {
+            return Err(Error::invalid(format!(
+                "a signed Joined from leaf {sender_leaf} is from a bot, and bots.calls is off on this device"
+            )));
+        }
         if let Some(state) = self.call_media.get(group_id, call_id) {
+            // A bot a Remove took out stays out of this call by its account,
+            // whatever id its Joined names: a new id from the server, or one
+            // its operator's own person account joined with.
+            if let Some(actor) = &sender_bot {
+                if state.removed_bots.contains(actor) {
+                    return Err(Error::invalid(format!(
+                        "a signed Joined from leaf {sender_leaf} is from a bot removed from this call"
+                    )));
+                }
+            }
             // A Joined the server held back past a later participation of the
             // same device (a rejoin after lost state, or under a new id)
             // would re-bind the leaf to a call key that died with the
@@ -1728,7 +2015,7 @@ impl Client {
                     "a signed Joined from leaf {sender_leaf} names {participant_id}, but a participation keeps its participant id: a new id is a new join"
                 )));
             }
-            // An id an admin's Remove took out is never bound again: binding
+            // An id an honored Remove took out is never bound again: binding
             // it would grant it this device's secret while no client shows it.
             if state.removed.contains(participant_id) {
                 return Err(Error::invalid(format!(
@@ -1856,32 +2143,20 @@ impl Client {
         if !newcomer {
             return Ok(send);
         }
-        let Some(own) = self
+        // A bot this device does not grant to is bound (its tile shows, a
+        // Remove names it) and gets nothing: no secret is advanced for it.
+        let bots_calls = self.call_media_binds_bots();
+        let granted = self
             .call_media
-            .get_mut(group_id, call_id)
-            .and_then(|state| state.own.as_mut())
-        else {
-            return Ok(send);
-        };
-        let latest = own.latest().clone();
-        let next = Generation {
-            generation: latest
-                .generation
-                .checked_add(1)
-                .ok_or_else(|| Error::invalid("this call has run out of media generations"))?,
-            secret: zeroize::Zeroizing::new(call_media_advance(&latest.secret[..])?),
-        };
-        if own.pending.is_some() {
-            own.pending = Some(next);
-        } else {
-            own.applied = next;
+            .get(group_id, call_id)
+            .is_some_and(|state| state.grants_leaf(&bots, sender_leaf, bots_calls));
+        if granted {
+            send.extend(self.call_media_advance_for(
+                group_id,
+                call_id,
+                &[(sender_leaf, pq_key)],
+            )?);
         }
-        send.extend(self.call_media_seal_grants(
-            group_id,
-            call_id,
-            false,
-            &[(sender_leaf, pq_key)],
-        )?);
         Ok(send)
     }
 
@@ -2053,7 +2328,8 @@ impl Client {
     /// | --- | --- | --- |
     /// | `start` | `callId`, `participantId`, `sessionId`, `trackNames` | `{"mediaKeyHex"}` |
     /// | `share` | `callId` | `{"send":[hex…]}` |
-    /// | `remove` | `callId`, `participantId` or `leafIndex` | `{"send":[hex…]}` |
+    /// | `remove` | `callId`, `participantId` (and `botActor`?) or `leafIndex` | `{"send":[hex…]}` |
+    /// | `grantBots` | `callId`, `actors` | `{"send":[hex…]}` |
     /// | `epoch` | `callId` | `{"send":[hex…]}` |
     /// | `apply` | `callId` | `{"send":[hex…]}` |
     /// | `end` | `callId` | `{}` |
@@ -2114,10 +2390,16 @@ impl Client {
             "share" => json!({ "send": hexes(self.call_media_share(group_id, &call_id)?) }),
             "remove" => {
                 // An honored Remove names the participant; a stale one, its leaf.
+                // `botActor`: the bot whose participant it was, when the
+                // client knows; it is kept out of the call by its account.
+                let bot_actor = request.get("botActor").and_then(Value::as_str);
                 let send = match request.get("participantId").and_then(Value::as_str) {
-                    Some(participant_id) => {
-                        self.call_media_remove_participant(group_id, &call_id, participant_id)?
-                    }
+                    Some(participant_id) => self.call_media_remove_participant_of(
+                        group_id,
+                        &call_id,
+                        participant_id,
+                        bot_actor,
+                    )?,
                     None => {
                         let leaf = request
                             .get("leafIndex")
@@ -2132,6 +2414,14 @@ impl Client {
                     }
                 };
                 json!({ "send": hexes(send) })
+            }
+            "grantBots" => {
+                let actors: Vec<String> = match request.get("actors") {
+                    Some(value) => serde_json::from_value(value.clone())
+                        .map_err(|_| Error::invalid("`actors` is a list of strings"))?,
+                    None => return Err(Error::invalid("`grantBots` needs `actors`")),
+                };
+                json!({ "send": hexes(self.call_media_grant_bots(group_id, &call_id, &actors)?) })
             }
             "epoch" => {
                 let rotation = self.call_media_on_epoch(group_id, &call_id)?;
@@ -2151,7 +2441,7 @@ impl Client {
             }
             other => {
                 return Err(Error::invalid(format!(
-                    "unknown call media op {other:?}; known: start, share, remove, epoch, apply, end, keys"
+                    "unknown call media op {other:?}; known: start, share, remove, grantBots, epoch, apply, end, keys"
                 )))
             }
         };

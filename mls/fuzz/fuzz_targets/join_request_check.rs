@@ -42,6 +42,7 @@ fn identity(device_key: [u8; 32]) -> PeachyIdentity {
         expires_at: NOW + 86_400,
         issued_at: NOW - 3_600,
         account_key: None,
+        bot: None,
     }
 }
 

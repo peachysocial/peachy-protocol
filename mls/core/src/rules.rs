@@ -54,23 +54,33 @@
 //! does, and a rule you enforce by not handing out the key is a rule you are
 //! not enforcing.
 //!
-//! ### Why proposals by reference are refused
+//! One external commit is taken, and not here: a RESYNC, a
+//! person's new device rejoining a governed group under the account key that
+//! person's leaves already carry, which the group policy judges instead
+//! ([`crate::policy::judge_resync`], docs/delivery.md §A device back
+//! in by itself). Nobody new arrives that way.
 //!
-//! Every change a Peachy client makes is a commit carrying its own proposals
-//! inline, so every proposal in it is the committer's and is judged as theirs.
-//! A standalone proposal is a member's change that somebody ELSE commits: the
-//! group's policy would have to judge it as its proposer's, and every honest
-//! committer would have to know which queued proposals it may carry. So none
-//! is taken but one: a standalone proposal is refused when it arrives, before
-//! it reaches the proposal store, and a commit that names a proposal by
-//! reference is refused whole. Nothing a member queues can ride into a commit
-//! somebody else builds.
+//! ### Which proposals by reference are taken
 //!
-//! The one exception is a LEAVE: a Remove whose removed leaf belongs to the
-//! proposer's own person (`removes_own_leaf`). Leaving is the one change a
-//! member cannot commit itself, it is allowed to everybody, and an honest
-//! committer carries nothing else with it
-//! ([`crate::group::Client::commit_proposed_leaves`]).
+//! A change a Peachy client commits itself carries its proposals inline, so
+//! every proposal in it is the committer's and is judged as theirs. A
+//! standalone proposal is a member's change that somebody ELSE commits, and
+//! the group's policy judges it as its proposer's
+//! (`crate::group::Client::refuse_by_group_policy` judges each sender's
+//! share). Three are taken, because a member who may not commit (a governed
+//! group whose admins they are not among, `crate::policy::judge_committer`)
+//! still leaves, renews its leaf and adds where the policy lets it:
+//!
+//! - a LEAVE: a Remove whose removed leaf belongs to the proposer's own
+//!   person (`removes_own_leaf`), allowed to everybody;
+//! - an UPDATE of the proposer's own leaf: a key update or a renewal;
+//! - an ADD, which the policy judges as the proposer's add (its own new
+//!   device, or anybody where `pol.add` or the link lets members add).
+//!
+//! Every other standalone proposal is refused when it arrives, before it
+//! reaches the proposal store, and a commit that names one by reference is
+//! refused whole. An honest committer carries nothing else with them
+//! ([`crate::group::Client::commit_proposals`]).
 
 /// The proposal types this policy can see. Mirrors RFC 9420 §12.1 plus the
 /// SelfRemove extension OpenMLS models, with one catch-all.
@@ -287,11 +297,52 @@ pub enum DenyReason {
     /// the other leaves of its actor carry, or, for the reader's own actor,
     /// not the reader's own. One person's devices carry one account key.
     AccountKeyConflict = 24,
+    /// The bot keys of the state changed outside the three changes that may
+    /// make them: the commit that adds a bot leaf, by a committer `pol.bot`
+    /// allows; the commit that removes bot leaves; an admin changing grants
+    /// (docs/bots.md §The core's bot rules).
+    BotMetaNeedsAdder = 25,
+    /// `bots` changed beside a bot leaf added or removed, but not by exactly
+    /// that bot's entry, or a removal kept its bot's entry.
+    BotEntryMismatch = 26,
+    /// Retired: `ab`, `nv` and a direct chat's `ctx` were member sets each
+    /// member changed only by their own tag. They left with the person's bot
+    /// setting and Recent messages, so no rule returns this; the code stays
+    /// so no other reason is renumbered.
+    MemberSetNotOwn = 27,
+    /// The tree the commit leaves seats a bot leaf where the state does not
+    /// let one sit: `acp` on, `bot` not `"member"` (or `"dm"` in a direct
+    /// chat), `0xF1AB` not required, more than eight bot leaves, or a bot
+    /// leaf `bots` does not name.
+    BotSeatedWhenDisallowed = 28,
+    /// The commit leaves a governed group (`pol.meta: "adm"`) with no admin
+    /// who holds a leaf, where one did before: the last admin chooses a
+    /// successor first.
+    NoAdminLeft = 29,
+    /// A Welcome back into a governed group this device knew, signed by
+    /// someone who is not in `adm` of the state it last judged valid there
+    /// (`crate::policy::judge_rejoin_welcome`). Not a proposal rule: it
+    /// shares the table so every binding names it.
+    RejoinNeedsAdmin = 30,
+    // 31 was a steward veto, retired with the steward key; the number is
+    // not reused.
+    /// A commit in a governed group by somebody who is not one of its admins
+    /// (`crate::policy::judge_committer`): there a member proposes, and an
+    /// admin's device commits.
+    CommitNeedsAdmin = 32,
+    /// A new state whose stamp keys (`stk`) do not read, are not the keys
+    /// its admins' own leaves carry, or drop the last key of a governed
+    /// group (`crate::stamps::judge_leaf_keys`).
+    StampKeysInvalid = 33,
+    /// A governed group's new admin holds no leaf carrying a stamp key: none
+    /// renewed in the group since a key package seated it, or none on a
+    /// build that puts keys on leaves (`crate::stamps::judge_leaf_keys`).
+    AdminNeedsStampKey = 34,
 }
 
 impl DenyReason {
     /// Every variant, in discriminant order. See [`ProposalKind::ALL`].
-    pub const ALL: [DenyReason; 18] = [
+    pub const ALL: [DenyReason; 27] = [
         Self::ExternalJoin,
         Self::ExternalSender,
         Self::NonMemberProposal,
@@ -310,6 +361,15 @@ impl DenyReason {
         Self::AddBanned,
         Self::ProposalByReference,
         Self::AccountKeyConflict,
+        Self::BotMetaNeedsAdder,
+        Self::BotEntryMismatch,
+        Self::MemberSetNotOwn,
+        Self::BotSeatedWhenDisallowed,
+        Self::NoAdminLeft,
+        Self::RejoinNeedsAdmin,
+        Self::CommitNeedsAdmin,
+        Self::StampKeysInvalid,
+        Self::AdminNeedsStampKey,
     ];
 
     pub fn code(self) -> u32 {
@@ -341,6 +401,15 @@ impl DenyReason {
             Self::AddBanned => "add_banned",
             Self::ProposalByReference => "proposal_by_reference",
             Self::AccountKeyConflict => "account_key_conflict",
+            Self::BotMetaNeedsAdder => "bot_meta_needs_adder",
+            Self::BotEntryMismatch => "bot_entry_mismatch",
+            Self::MemberSetNotOwn => "member_set_not_own",
+            Self::BotSeatedWhenDisallowed => "bot_seated_when_disallowed",
+            Self::NoAdminLeft => "no_admin_left",
+            Self::RejoinNeedsAdmin => "rejoin_needs_admin",
+            Self::CommitNeedsAdmin => "commit_needs_admin",
+            Self::StampKeysInvalid => "stamp_keys_invalid",
+            Self::AdminNeedsStampKey => "admin_needs_stamp_key",
         }
     }
 }
@@ -416,10 +485,17 @@ impl PeachyMlsRules {
             SenderKind::Member => {}
         }
         // Then how it arrived. A proposal by reference is somebody's change
-        // that a different member commits; Peachy takes none but a leave (a
-        // Remove of the proposer's own leaf), so no other queued proposal can
-        // ride into another member's commit.
-        if ctx.by_reference && !(ctx.kind == ProposalKind::Remove && ctx.removes_own_leaf) {
+        // that a different member commits; Peachy takes a leave (a Remove of
+        // the proposer's own leaf), an Update (of the proposer's own leaf,
+        // below) and an Add, each judged as its proposer's by the group's
+        // policy, and nothing else, so no other queued proposal can ride
+        // into another member's commit.
+        let by_reference_ok = match ctx.kind {
+            ProposalKind::Remove => ctx.removes_own_leaf,
+            ProposalKind::Update | ProposalKind::Add => true,
+            _ => false,
+        };
+        if ctx.by_reference && !by_reference_ok {
             return Deny(D::ProposalByReference);
         }
         match ctx.kind {
@@ -610,13 +686,6 @@ mod tests {
             (
                 ProposalContext {
                     by_reference: true,
-                    ..ProposalContext::from_member(ProposalKind::Add)
-                },
-                DenyReason::ProposalByReference,
-            ),
-            (
-                ProposalContext {
-                    by_reference: true,
                     sets_group_meta: true,
                     ..ProposalContext::from_member(ProposalKind::GroupContextExtensions)
                 },
@@ -639,10 +708,10 @@ mod tests {
             (
                 ProposalContext {
                     by_reference: true,
-                    removes_own_leaf: true,
+                    targets_sender_leaf: false,
                     ..ProposalContext::from_member(ProposalKind::Update)
                 },
-                DenyReason::ProposalByReference,
+                DenyReason::UpdateOfAnotherLeaf,
             ),
         ];
         for (ctx, expected) in cases {
@@ -765,7 +834,7 @@ mod tests {
     /// A leave is the one proposal taken by reference: a Remove of a leaf of
     /// the proposer's own person.
     #[test]
-    fn a_leave_is_the_one_proposal_by_reference() {
+    fn a_leave_an_update_and_an_add_are_the_proposals_by_reference() {
         let rules = PeachyMlsRules::new();
         let leave = ProposalContext {
             by_reference: true,
@@ -773,6 +842,15 @@ mod tests {
             ..ProposalContext::from_member(ProposalKind::Remove)
         };
         assert_eq!(rules.evaluate(&leave), PolicyDecision::Allow);
+        for kind in [ProposalKind::Update, ProposalKind::Add] {
+            assert_eq!(
+                rules.evaluate(&ProposalContext {
+                    by_reference: true,
+                    ..ProposalContext::from_member(kind)
+                }),
+                PolicyDecision::Allow
+            );
+        }
         assert_eq!(
             rules.evaluate(&ProposalContext {
                 sender: SenderKind::External,

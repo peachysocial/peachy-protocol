@@ -11,8 +11,8 @@
 //! ## The four checks, in order
 //!
 //! 1. **Shape** — [`crate::credential::DeviceCredential::parse`]. A `pdc1`
-//!    and nothing else: any other prefix is refused here as `Malformed`,
-//!    never read as a person.
+//!    or a bot's `pdc3` and nothing else: any other prefix is refused here
+//!    as `Malformed`, never read as a person.
 //! 2. **`kid` is trusted** — the payload names a server key we hold. Unknown
 //!    kid is its own reason, not a bad signature: after a server key rotation
 //!    it means "fetch the key list again", and after nothing at all it means
@@ -36,11 +36,14 @@
 //!   revocation of a device key is checked elsewhere ([`crate::revocation`]),
 //!   and refuses that key's messages received after it through
 //!   [`judge_message_sender`]. There is no revocation feed.
-//! - **Key transparency.** There is none. Nothing outside the server binds an
-//!   actor id to its account identity key, so the first key a device sees for
-//!   a person is the one the server served; a later change is pinned and
-//!   noticed, and warned about rather than refused
-//!   (docs/identity.md §Security code changed).
+//! - **Key transparency enforcement.** `crate::keytrans` verifies a person's
+//!   account and device keys against the transparency log and records what
+//!   it found, but in `Compare`, the most any client runs today, it enforces
+//!   nothing: the first key a device sees for a person is still the one the
+//!   server served, and a later change is pinned and noticed, and warned
+//!   about rather than refused
+//!   (docs/identity.md §Security code changed). `Require` refuses
+//!   an unverified key and waits on KT-R4.
 //! - **Anything with a display name.** A [`PeachyIdentity`] carries the KEY
 //!   layer only. Display names belong to the app, not this crate, and are
 //!   never derived here (docs/identity.md §Accounts, sessions and
@@ -80,6 +83,16 @@ pub struct PeachyIdentity {
     /// [`CredentialRejection::NotApproved`] everywhere a PEER's leaf is
     /// believed.
     pub account_key: Option<[u8; ED25519_PUBLIC_KEY_BYTES]>,
+    /// `Some` for a bot's device (a `pdc3`, docs/bots.md §The bot
+    /// credential). `None` for a person's device (a `pdc1`).
+    pub bot: Option<crate::credential::BotClaim>,
+}
+
+impl PeachyIdentity {
+    /// Whether this is a bot's device.
+    pub fn is_bot(&self) -> bool {
+        self.bot.is_some()
+    }
 }
 
 /// The one key use this build trusts.
@@ -575,6 +588,55 @@ pub struct PeachyIdentityProvider {
     trusted: TrustedServerKeys,
     clock: Box<dyn Clock>,
     skew_seconds: i64,
+    /// Tokens whose two signatures have already verified, by
+    /// SHA-256(issuer key || token): [`VerifiedTokens`].
+    verified: VerifiedTokens,
+}
+
+/// THE SIGNATURES ALREADY CHECKED (docs/delivery.md §SubmitCommit).
+///
+/// Every commit's checks read every leaf's credential (the size caps, the
+/// policy, the account keys), and each read verified the issuer's signature
+/// and the account's: two Ed25519 verifications per leaf per commit. At 2,500
+/// leaves that was most of the 0.9 s a desktop spent applying one commit. A
+/// signature over the same bytes under the same key verifies the same way
+/// every time, so a token whose two signatures passed is remembered by the
+/// digest of the issuer key and the token's bytes, and its signatures are
+/// not checked again. Only successes are remembered, and only the
+/// signatures: every clock check, the leaf binding and the lifetime are
+/// judged on every read, as before. Bounded; cleared whole when full.
+#[derive(Debug, Default)]
+struct VerifiedTokens(std::sync::Mutex<std::collections::HashSet<[u8; 32]>>);
+
+/// How many verified tokens a provider remembers before it starts over: two
+/// wide trees' worth.
+const VERIFIED_TOKENS_MAX: usize = 2 * crate::policy::MAX_GROUP_LEAVES;
+
+impl VerifiedTokens {
+    fn digest(issuer: &VerifyingKey, token: &[u8]) -> [u8; 32] {
+        use sha2::{Digest as _, Sha256};
+        let mut hash = Sha256::new();
+        hash.update(b"peachy verified token\0");
+        hash.update(issuer.as_bytes());
+        hash.update(token);
+        hash.finalize().into()
+    }
+
+    fn contains(&self, digest: &[u8; 32]) -> bool {
+        self.0
+            .lock()
+            .map(|set| set.contains(digest))
+            .unwrap_or(false)
+    }
+
+    fn insert(&self, digest: [u8; 32]) {
+        if let Ok(mut set) = self.0.lock() {
+            if set.len() >= VERIFIED_TOKENS_MAX {
+                set.clear();
+            }
+            set.insert(digest);
+        }
+    }
 }
 
 impl PeachyIdentityProvider {
@@ -584,6 +646,7 @@ impl PeachyIdentityProvider {
             trusted,
             clock: Box::new(SystemClock),
             skew_seconds: CLOCK_SKEW_SECONDS,
+            verified: VerifiedTokens::default(),
         }
     }
 
@@ -593,6 +656,7 @@ impl PeachyIdentityProvider {
             trusted,
             clock,
             skew_seconds: CLOCK_SKEW_SECONDS,
+            verified: VerifiedTokens::default(),
         }
     }
 
@@ -718,10 +782,14 @@ impl PeachyIdentityProvider {
             .get(&payload.kid)
             .ok_or(CredentialRejection::UnknownKid)?;
 
-        let signature = Signature::from_bytes(credential.signature());
-        verifying
-            .verify_strict(credential.signed_bytes(), &signature)
-            .map_err(|_| CredentialRejection::BadSignature)?;
+        let remembered = VerifiedTokens::digest(verifying, token);
+        let known = self.verified.contains(&remembered);
+        if !known {
+            let signature = Signature::from_bytes(credential.signature());
+            verifying
+                .verify_strict(credential.signed_bytes(), &signature)
+                .map_err(|_| CredentialRejection::BadSignature)?;
+        }
 
         let now = at.unwrap_or_else(|| self.clock.now_unix());
         let lapsed = now >= payload.exp;
@@ -754,12 +822,17 @@ impl PeachyIdentityProvider {
         let account_key = match credential.account() {
             None => None,
             Some((account_key, account_sig)) => {
-                if !verify_account_device(account_key, credential.device_key(), account_sig) {
+                if !known
+                    && !verify_account_device(account_key, credential.device_key(), account_sig)
+                {
                     return Err(CredentialRejection::AccountSignature.into());
                 }
                 Some(*account_key)
             }
         };
+        if !known {
+            self.verified.insert(remembered);
+        }
 
         Ok((
             PeachyIdentity {
@@ -770,6 +843,7 @@ impl PeachyIdentityProvider {
                 expires_at: payload.exp,
                 issued_at: payload.iat,
                 account_key,
+                bot: credential.bot().cloned(),
             },
             lapsed,
         ))
@@ -838,6 +912,19 @@ impl PeachyIdentityProvider {
             payload.device_id.clone(),
             token.account().map(|(key, _)| *key),
         ))
+    }
+
+    /// The actor of a seated leaf whose credential is a bot's `pdc3`, parsed
+    /// and NOT verified, for the reason [`Self::claimed_issued_at`] gives:
+    /// every leaf in a tree was verified when it arrived. What the bot rules
+    /// count a tree's bot leaves by (`crate::policy`), with no clock in it,
+    /// so a bot whose credential lapsed is still counted as a bot. `None`
+    /// for a person's leaf and for a credential that does not parse.
+    pub fn claimed_bot(credential: &Credential) -> Option<String> {
+        let basic = openmls::prelude::BasicCredential::try_from(credential.clone()).ok()?;
+        let token = DeviceCredential::parse(basic.identity()).ok()?;
+        token.bot()?;
+        Some(token.payload().actor_id.clone())
     }
 
     /// Unix seconds, on this provider's clock — the same instant every expiry

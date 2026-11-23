@@ -133,8 +133,11 @@ fn every_rejection_is_reached_by_some_case() {
         .filter_map(|case| case["expect"]["reason"].as_str())
         .collect();
 
+    // Key transparency's two are reached by its own doors' tests, not by a
+    // `pdc1` case (`CredentialRejection::KEY_TRANSPARENCY`).
     let missing: Vec<&str> = CredentialRejection::ALL
         .iter()
+        .filter(|rejection| !CredentialRejection::KEY_TRANSPARENCY.contains(rejection))
         .map(|rejection| rejection.name())
         .filter(|name| !reached.contains(name))
         .collect();

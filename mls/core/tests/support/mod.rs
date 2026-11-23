@@ -126,7 +126,14 @@ pub fn client_on(
         .with_storage(storage)
         .with_own_account_identity(Some(held_identity(actor)));
     config.clock = Some(Box::new(TestClock));
-    Client::new(config).expect("a freshly minted credential should build a client")
+    let mut client =
+        Client::new(config).expect("a freshly minted credential should build a client");
+    // The account key it is certified under, which its stamp keys derive
+    // from, as every client hands it in after a start.
+    client
+        .set_account_key(&TestIssuer::test_account_key(actor))
+        .expect("the test account key is the device's own");
+    client
 }
 
 /// The account identity key a test device of `actor` holds: the one derived

@@ -54,41 +54,72 @@
 //! The key is made from a seed the host draws at launch and is never
 //! exported. Each launch is a new instance with a new key:
 //!
-//! - **The first instance** starts on the empty log ([`Auditor::new`]) and
-//!   verifies every entry from the first.
+//! Every instance starts on the empty log ([`Auditor::new`]) and verifies
+//! every entry from the first before it signs anything. A predecessor's
+//! word is a record, never a shortcut: nothing builds an instance from a
+//! checkpoint it did not compute itself.
+//!
+//! - **The first instance** has no predecessor.
 //! - **A handoff.** The running instance signs a head at its current state
-//!   and a [`Handoff`] naming the successor's key ([`Auditor::hand_off`]),
-//!   and then retires: it signs nothing more, so the two keys never sign
-//!   two continuations of one head. The successor checks both signatures
-//!   and the [`Checkpoint`] they cover, and resumes from there
-//!   ([`Auditor::resume`]).
-//! - **A cold start**, with no predecessor running to hand off: the new
-//!   instance starts on the empty log, verifies every entry up to the
-//!   predecessor's latest head, and checks that head's signature over the
-//!   root it computed ([`Auditor::confirm_predecessor`]).
+//!   and a [`Handoff`] naming the successor's key ([`Auditor::hand_off`]).
+//!   The successor replays the log from the first entry to exactly the
+//!   handoff's size, and records the predecessor's signature only if the
+//!   handed state is the one it computed itself
+//!   ([`Auditor::confirm_handoff`]). Handing off does not stop the
+//!   predecessor: both sign only what they verified, one lineage, and the
+//!   host stops the predecessor ([`Auditor::retire`]) once the successor is
+//!   live.
+//! - **A cold start**, with no handoff: the new instance verifies every
+//!   entry up to the predecessor's latest head, and checks that head's
+//!   signature over the root it computed ([`Auditor::confirm_predecessor`]).
 //!
 //! [`Auditor::instance`] gives the instance's
 //! [`AuditorInstance`] value for the log's `k` label.
+//!
+//! # External auditors
+//!
+//! A long-lived auditor of someone other than Peachy
+//! (the key transparency design) uses the same checks, plus three:
+//!
+//! - **The log's signature.** [`Auditor::apply_signed`] takes the log's
+//!   signature over each entry's tree head under this auditor's
+//!   configuration, and refuses one that does not verify, or a missing one
+//!   from the first position the log signs for this key
+//!   ([`Auditor::with_first_signed`]). [`Auditor::sign_head_attested`] signs
+//!   only at a size whose entry carried a signature that verified.
+//! - **Its own state.** [`Auditor::restore`] resumes from the auditor's own
+//!   checkpoint and last head; after losing them, it replays from the first
+//!   entry and checks the last head it published with
+//!   [`Auditor::confirm_own_head`] before signing anything.
+//! - **The other auditors.** It keeps the log's root at every size whose
+//!   entry is within `max_auditor_lag` of the newest ([`Auditor::root_at`]),
+//!   and checks another auditor's published head against it
+//!   ([`Auditor::check_peer_head`]): two authentic heads over two roots at
+//!   one size prove a fork.
+//!
+//! The library has no clock: holding back an entry timestamped too far
+//! ahead of the auditor's clock is the host's.
 //!
 //! # The start position
 //!
 //! A client rebuilds the configuration an auditor head is signed under from
 //! the instance's logged `start_position`, so the configuration's
-//! `auditor_start_pos` is the instance's `start_position`. Every instance
-//! that verified the log from its first entry uses 0. A successor may use 0
-//! too, since its lineage verified everything, or anything up to the
-//! checkpoint's size, but never less than its predecessor's.
+//! `auditor_start_pos` is the instance's `start_position`: 0, since every
+//! instance verifies the log from its first entry.
 
 use crate::codec::{decode, encode, v8};
 use crate::error::Error;
-use crate::head::{auditor_key, sign_auditor_tree_head, verify_auditor_tree_head};
+use crate::head::{
+    auditor_key, sign_auditor_tree_head, verify_auditor_tree_head, verify_tree_head,
+};
 use crate::log_tree::{full_subtrees, leaf_hash, parent_hash, root_from_full_subtrees, Subtree};
 use crate::prefix_proof::{bit, evaluate_skeleton, PrefixSearch, Skeleton, EMPTY};
 use crate::profile::values::AuditorInstance;
 use crate::suite::{Hash, PublicKey, SecretKey, PUBLIC_KEY_LEN, SIGNATURE_LEN};
+use crate::verify::rotation_message;
 use crate::wire::{
     AuditorTreeHead, AuditorUpdate, Configuration, KeyedAuditorTreeHead, LogEntry, ModeConfig,
-    PrefixLeaf, PrefixSearchOutcome,
+    PrefixLeaf, PrefixSearchOutcome, TreeHead, TreeHeadSignature,
 };
 use tls_codec::{TlsDeserialize, TlsSerialize, TlsSize};
 
@@ -113,8 +144,9 @@ pub enum AuditError {
     /// claim.
     #[error("unusable configuration: {0}")]
     Configuration(&'static str),
-    /// This instance handed off to a successor and signs nothing more.
-    #[error("the auditor has handed off")]
+    /// This instance was retired ([`Auditor::retire`]) and signs nothing
+    /// more.
+    #[error("the auditor is retired")]
     Retired,
     /// The update is not for the next position: a replayed, skipped or
     /// reordered entry.
@@ -164,6 +196,24 @@ pub enum AuditError {
     /// The handoff names another successor, or its signature does not verify.
     #[error("the handoff does not verify: {0}")]
     Handoff(&'static str),
+    /// The log's signature over the entry's tree head does not verify under
+    /// this auditor's configuration.
+    #[error("the log's signature does not verify")]
+    LogSignature,
+    /// No log signature where one is due: an entry at or after the first
+    /// position the log signs for this key, or a head asked for at a size
+    /// whose entry carried none.
+    #[error("no log signature at this size")]
+    NoLogSignature,
+    /// This auditor's own head does not cover the state it is checked
+    /// against, or its signature does not verify.
+    #[error("this auditor's own head does not verify: {0}")]
+    OwnHead(&'static str),
+    /// Another auditor's head, signed under its key, over a root that is not
+    /// this auditor's at that size: the log showed the two of them two
+    /// histories.
+    #[error("another auditor signed another root at a size this auditor holds")]
+    PeerFork,
 }
 
 /// The auditor's result type.
@@ -175,10 +225,11 @@ impl From<Error> for AuditError {
     }
 }
 
-/// The state a successor resumes from: the log at `tree_size` entries, as
+/// The state a handoff carries: the log at `tree_size` entries, as
 /// the full subtrees of the entries before the rightmost one, and the
-/// rightmost entry itself. Built by [`Auditor::checkpoint`]; a successor
-/// trusts it only as far as its predecessor's signatures cover it.
+/// rightmost entry itself. Built by [`Auditor::checkpoint`]. A successor
+/// never adopts it: it compares it with the state it computed itself
+/// ([`Auditor::confirm_handoff`]).
 ///
 /// ```text
 /// struct {
@@ -276,6 +327,30 @@ impl Handoff {
         Ok(decode(bytes)?)
     }
 }
+
+/// The log tree's root at one size, kept for comparing other auditors'
+/// heads ([`Auditor::check_peer_head`]).
+///
+/// ```text
+/// struct {
+///   uint64 tree_size;
+///   uint64 timestamp;                // the entry at tree_size - 1
+///   HashValue root;
+/// } RecentRoot;
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, TlsSerialize, TlsDeserialize, TlsSize)]
+pub struct RecentRoot {
+    /// The number of entries.
+    pub tree_size: u64,
+    /// The rightmost entry's timestamp.
+    pub timestamp: u64,
+    /// The log tree's root.
+    pub root: Hash,
+}
+
+/// The most recent roots an auditor keeps: a persisted state lists them in
+/// a vector of up to 2^16 - 1 elements.
+pub const MAX_RECENT_ROOTS: usize = 0xffff;
 
 /// The bytes a handoff signature covers.
 fn handoff_tbs(
@@ -460,6 +535,43 @@ fn check_config(config: &Configuration, key: &SecretKey) -> AuditResult<u64> {
     Ok(*auditor_start_pos)
 }
 
+/// The `max_auditor_lag` `config` names (0 outside third-party auditing).
+fn max_lag(config: &Configuration) -> u64 {
+    match &config.mode {
+        ModeConfig::ThirdPartyAuditing {
+            max_auditor_lag, ..
+        } => *max_auditor_lag,
+        _ => 0,
+    }
+}
+
+/// `config` naming another auditor key and start position.
+fn with_instance(config: &Configuration, key: &[u8; PUBLIC_KEY_LEN], start: u64) -> Configuration {
+    let mut c = config.clone();
+    if let ModeConfig::ThirdPartyAuditing {
+        auditor_start_pos,
+        auditor_public_key,
+        ..
+    } = &mut c.mode
+    {
+        *auditor_start_pos = start;
+        *auditor_public_key = key.to_vec();
+    }
+    c
+}
+
+/// Signs the rotation statement (the key transparency design): the
+/// key made from `seed` names `new_key` as its successor in the slot `id`,
+/// over `"peachy keytrans auditor rotation v1" || 0x00 || id || 0x00 ||
+/// new_key`. [`crate::verify::verify_rotation`] checks it.
+pub fn sign_rotation(
+    seed: &[u8; 32],
+    id: &str,
+    new_key: &[u8; PUBLIC_KEY_LEN],
+) -> [u8; SIGNATURE_LEN] {
+    SecretKey::from_seed(seed).sign(&rotation_message(id, new_key))
+}
+
 /// The auditor key `config` names.
 fn named_key(config: &Configuration) -> AuditResult<[u8; PUBLIC_KEY_LEN]> {
     auditor_key(config)
@@ -496,6 +608,15 @@ pub struct Auditor {
     predecessor_key: Option<[u8; PUBLIC_KEY_LEN]>,
     handoff_sig: Option<[u8; SIGNATURE_LEN]>,
     retired: bool,
+    /// The first position the log signs for this key, if it is due there.
+    first_signed: Option<u64>,
+    /// The size whose entry carried a log signature that verified, while
+    /// it is the current size.
+    signable: Option<u64>,
+    /// That signature.
+    log_signature: Option<Vec<u8>>,
+    /// The roots of the last `max_auditor_lag`, ascending by size.
+    recent: Vec<RecentRoot>,
 }
 
 impl core::fmt::Debug for Auditor {
@@ -528,86 +649,95 @@ impl Auditor {
             predecessor_key: None,
             handoff_sig: None,
             retired: false,
+            first_signed: None,
+            signable: None,
+            log_signature: None,
+            recent: Vec::new(),
         })
     }
 
-    /// A successor resuming from `handoff`, with the key made from `seed`.
-    ///
-    /// `predecessor` is the configuration the predecessor signed under. The
-    /// handoff must name this instance's key, its head must cover its
-    /// checkpoint (same size, the rightmost entry's timestamp, a valid
-    /// signature over the checkpoint's root), and its signature must verify
-    /// under the predecessor's key. `config` must be the predecessor's but
-    /// for the auditor key and the start position, which must lie between
-    /// the predecessor's and the checkpoint's size.
-    pub fn resume(
+    /// The same instance, refusing an entry without a log signature from
+    /// `position` on ([`Auditor::apply_signed`]): the first position the log
+    /// signs for this key (`firstSignedPosition`).
+    pub fn with_first_signed(mut self, position: u64) -> Self {
+        self.first_signed = Some(position);
+        self
+    }
+
+    /// A long-lived instance resuming from its own state: its `checkpoint`,
+    /// the last head it signed there (`last_signed`) and the roots it kept
+    /// (`recent`). `config` must name this key, set no maximum lifetime and
+    /// start at 0. The checkpoint must be well formed, and `last_signed`
+    /// must have its size and its rightmost entry's timestamp and verify
+    /// under this key over its root. `recent` must ascend by size, end at or
+    /// before the checkpoint's size, and agree with it there; the
+    /// checkpoint's own root is added when it is missing. No predecessor is
+    /// recorded, and nothing is signable until an entry with a verified log
+    /// signature is applied.
+    pub fn restore(
         seed: &[u8; 32],
         config: Configuration,
-        predecessor: &Configuration,
-        handoff: &Handoff,
+        checkpoint: &Checkpoint,
+        last_signed: &AuditorTreeHead,
+        recent: &[RecentRoot],
     ) -> AuditResult<Self> {
         let key = SecretKey::from_seed(seed);
-        let start = check_config(&config, &key)?;
-        if without_instance(&config) != without_instance(predecessor) {
+        if check_config(&config, &key)? != 0 {
             return Err(AuditError::Configuration(
-                "differs from the predecessor's beyond the auditor key and start",
+                "a long-lived instance starts at 0",
             ));
         }
-        let predecessor_key = named_key(predecessor)?;
-        let predecessor_start = match &predecessor.mode {
-            ModeConfig::ThirdPartyAuditing {
-                auditor_start_pos, ..
-            } => *auditor_start_pos,
-            _ => {
-                return Err(AuditError::Configuration(
-                    "the predecessor is not in third-party auditing mode",
-                ))
-            }
-        };
-        if handoff.successor_key != key.public_key().to_bytes() {
-            return Err(AuditError::Handoff("names another successor"));
-        }
-        let checkpoint = &handoff.checkpoint;
         let state = checkpoint.state()?;
         let root = state.root()?;
-        let head = &handoff.head;
-        if head.tree_size != checkpoint.tree_size {
-            return Err(AuditError::PredecessorHead("covers another tree size"));
+        if last_signed.tree_size != checkpoint.tree_size {
+            return Err(AuditError::OwnHead("covers another tree size"));
         }
-        if head.timestamp != checkpoint.last.timestamp {
-            return Err(AuditError::PredecessorHead(
-                "not the rightmost entry's timestamp",
-            ));
+        if last_signed.timestamp != checkpoint.last.timestamp {
+            return Err(AuditError::OwnHead("not the rightmost entry's timestamp"));
         }
-        verify_auditor_tree_head(head, predecessor, &root)
-            .map_err(|_| AuditError::PredecessorHead("bad signature"))?;
-        PublicKey::from_bytes(&predecessor_key)
-            .and_then(|k| {
-                k.verify(
-                    &handoff_tbs(
-                        &handoff.successor_key,
-                        head.tree_size,
-                        head.timestamp,
-                        &root,
-                    ),
-                    &handoff.signature,
-                )
-            })
-            .map_err(|_| AuditError::Handoff("bad signature"))?;
-        if start < predecessor_start || start > checkpoint.tree_size {
-            return Err(AuditError::Configuration(
-                "a successor starts between its predecessor's start and the checkpoint",
-            ));
+        verify_auditor_tree_head(last_signed, &config, &root)
+            .map_err(|_| AuditError::OwnHead("bad signature"))?;
+        if recent.len() > MAX_RECENT_ROOTS
+            || !recent
+                .windows(2)
+                .all(|w| w[0].tree_size < w[1].tree_size && w[0].timestamp <= w[1].timestamp)
+        {
+            return Err(AuditError::Checkpoint("recent roots out of order"));
         }
-        Ok(Auditor {
+        let mut recent = recent.to_vec();
+        let here = RecentRoot {
+            tree_size: checkpoint.tree_size,
+            timestamp: checkpoint.last.timestamp,
+            root,
+        };
+        match recent.last() {
+            Some(last) if last.tree_size > here.tree_size => {
+                return Err(AuditError::Checkpoint("a recent root past the checkpoint"))
+            }
+            Some(last) if last.tree_size == here.tree_size => {
+                if *last != here {
+                    return Err(AuditError::Checkpoint(
+                        "a recent root that is not the checkpoint's",
+                    ));
+                }
+            }
+            _ => recent.push(here),
+        }
+        let mut auditor = Auditor {
             key,
             config,
             state,
-            last_signed: None,
-            predecessor_key: Some(predecessor_key),
-            handoff_sig: Some(handoff.signature),
+            last_signed: Some(last_signed.clone()),
+            predecessor_key: None,
+            handoff_sig: None,
             retired: false,
-        })
+            first_signed: None,
+            signable: None,
+            log_signature: None,
+            recent,
+        };
+        auditor.prune_recent();
+        Ok(auditor)
     }
 
     /// The instance's public key.
@@ -640,9 +770,15 @@ impl Auditor {
         self.last_signed.as_ref()
     }
 
-    /// Whether this instance has handed off.
+    /// Whether this instance was retired.
     pub fn is_retired(&self) -> bool {
         self.retired
+    }
+
+    /// Retires this instance: it applies, signs and hands off nothing more.
+    /// The host calls it once a successor is live.
+    pub fn retire(&mut self) {
+        self.retired = true;
     }
 
     /// Verifies the update for the entry at `position` and, if it extends
@@ -656,6 +792,59 @@ impl Auditor {
         update: &AuditorUpdate,
         claimed: Option<&LogEntry>,
     ) -> AuditResult<LogEntry> {
+        let (entry, state) = self.next(position, update, claimed)?;
+        let root = state.root()?;
+        self.commit(state, root, None);
+        Ok(entry)
+    }
+
+    /// As [`Auditor::apply`], with the log's claimed entry and its signature
+    /// over the tree head at `position + 1` entries under this auditor's
+    /// configuration (the draft's `TreeHeadTBS`, as
+    /// [`crate::head::verify_tree_head`] checks it). A non-empty
+    /// `log_signature` must verify over the root this auditor computed
+    /// ([`AuditError::LogSignature`]); an empty one at or after the first
+    /// signed position ([`Auditor::with_first_signed`]) is
+    /// [`AuditError::NoLogSignature`]. On any refusal the state is
+    /// unchanged. When the signature verified, the new size is signable
+    /// ([`Auditor::sign_head_attested`]).
+    pub fn apply_signed(
+        &mut self,
+        position: u64,
+        update: &AuditorUpdate,
+        claimed: &LogEntry,
+        log_signature: &[u8],
+    ) -> AuditResult<LogEntry> {
+        if log_signature.is_empty() && self.first_signed.is_some_and(|f| position >= f) {
+            return Err(AuditError::NoLogSignature);
+        }
+        let (entry, state) = self.next(position, update, Some(claimed))?;
+        let root = state.root()?;
+        let signed = if log_signature.is_empty() {
+            None
+        } else {
+            let head = TreeHead {
+                tree_size: state.size,
+                signatures: vec![TreeHeadSignature {
+                    auditor_public_key: self.public_key().to_vec(),
+                    signature: log_signature.to_vec(),
+                }],
+            };
+            verify_tree_head(&head, &self.config, &root).map_err(|_| AuditError::LogSignature)?;
+            Some(log_signature.to_vec())
+        };
+        self.commit(state, root, signed);
+        Ok(entry)
+    }
+
+    /// The state after the entry at `position`, if its update extends the
+    /// log; changes nothing.
+    fn next(
+        &self,
+        position: u64,
+        update: &AuditorUpdate,
+        claimed: Option<&LogEntry>,
+    ) -> AuditResult<(LogEntry, State)> {
         if self.retired {
             return Err(AuditError::Retired);
         }
@@ -685,13 +874,109 @@ impl Auditor {
         let preceding = self.state.frontier.clone();
         let mut frontier = preceding.clone();
         push_leaf(&mut frontier, position, leaf_hash(&entry)?)?;
-        self.state = State {
-            size,
-            last: Some(entry),
-            preceding,
-            frontier,
+        Ok((
+            entry,
+            State {
+                size,
+                last: Some(entry),
+                preceding,
+                frontier,
+            },
+        ))
+    }
+
+    /// Moves to `state`, whose root is `root`, keeping the root among the
+    /// recent ones; `log_signature` is the verified log signature there.
+    fn commit(&mut self, state: State, root: Hash, log_signature: Option<Vec<u8>>) {
+        let size = state.size;
+        let timestamp = state.last.map_or(0, |e| e.timestamp);
+        self.state = state;
+        self.signable = log_signature.as_ref().map(|_| size);
+        self.log_signature = log_signature;
+        self.recent.push(RecentRoot {
+            tree_size: size,
+            timestamp,
+            root,
+        });
+        self.prune_recent();
+    }
+
+    /// Drops the roots more than `max_auditor_lag` older than the newest,
+    /// and the oldest past [`MAX_RECENT_ROOTS`].
+    fn prune_recent(&mut self) {
+        let lag = max_lag(&self.config);
+        let Some(newest) = self.recent.last().map(|r| r.timestamp) else {
+            return;
         };
-        Ok(entry)
+        let keep_from = self
+            .recent
+            .iter()
+            .position(|r| newest.saturating_sub(r.timestamp) <= lag)
+            .unwrap_or(self.recent.len());
+        let over = self.recent.len().saturating_sub(MAX_RECENT_ROOTS);
+        self.recent.drain(..keep_from.max(over));
+    }
+
+    /// The log tree's root at `size`, for a size this instance verified
+    /// whose entry is within `max_auditor_lag` of its newest.
+    pub fn root_at(&self, size: u64) -> Option<Hash> {
+        self.recent
+            .binary_search_by_key(&size, |r| r.tree_size)
+            .ok()
+            .and_then(|i| self.recent.get(i))
+            .map(|r| r.root)
+    }
+
+    /// The roots kept for [`Auditor::root_at`], ascending by size: part of
+    /// the state a long-lived instance persists ([`Auditor::restore`]).
+    pub fn recent_roots(&self) -> &[RecentRoot] {
+        &self.recent
+    }
+
+    /// The log's signature at the current size, if that entry carried one
+    /// that verified: kept with the state, it and this auditor's head over
+    /// one size are what prove a fork to a third party.
+    pub fn last_log_signature(&self) -> Option<&[u8]> {
+        self.log_signature.as_deref()
+    }
+
+    /// Checks another auditor's published head, and the root it says the
+    /// head covers, against this auditor's own roots. The other auditor's
+    /// configuration is this one's with its key and start position.
+    ///
+    /// - `Ok(None)`: no verdict. The signature does not verify over the
+    ///   stated root (a broken or tampered host), the size is not one this
+    ///   instance keeps a root for, or the head states another timestamp
+    ///   than the entry at that size.
+    /// - `Ok(Some(()))`: the head is over this auditor's root at that size.
+    /// - `Err(AuditError::PeerFork)`: the head is authentic and over another
+    ///   root: two auditors were shown two histories.
+    pub fn check_peer_head(
+        &self,
+        peer_key: &[u8; PUBLIC_KEY_LEN],
+        peer_start: u64,
+        head: &AuditorTreeHead,
+        stated_root: &Hash,
+    ) -> AuditResult<Option<()>> {
+        let config = with_instance(&self.config, peer_key, peer_start);
+        if verify_auditor_tree_head(head, &config, stated_root).is_err() {
+            return Ok(None);
+        }
+        let Some(ours) = self
+            .recent
+            .binary_search_by_key(&head.tree_size, |r| r.tree_size)
+            .ok()
+            .and_then(|i| self.recent.get(i))
+        else {
+            return Ok(None);
+        };
+        if ours.root != *stated_root {
+            return Err(AuditError::PeerFork);
+        }
+        if ours.timestamp != head.timestamp {
+            return Ok(None);
+        }
+        Ok(Some(()))
     }
 
     /// Signs a head over every entry verified so far (§15.2 step 8), keyed
@@ -715,7 +1000,20 @@ impl Auditor {
         })
     }
 
-    /// The state a successor would resume from.
+    /// As [`Auditor::sign_head`], only at a size whose entry carried a log
+    /// signature that verified ([`Auditor::apply_signed`]); else
+    /// [`AuditError::NoLogSignature`]. The path of a long-lived auditor.
+    pub fn sign_head_attested(&mut self) -> AuditResult<KeyedAuditorTreeHead> {
+        if self.retired {
+            return Err(AuditError::Retired);
+        }
+        if self.state.size == 0 || self.signable != Some(self.state.size) {
+            return Err(AuditError::NoLogSignature);
+        }
+        self.sign_head()
+    }
+
+    /// The state a handoff carries ([`Auditor::hand_off`]).
     pub fn checkpoint(&self) -> AuditResult<Checkpoint> {
         let last = self.state.last.ok_or(AuditError::Empty)?;
         Ok(Checkpoint {
@@ -726,9 +1024,11 @@ impl Auditor {
     }
 
     /// Hands off to the successor whose public key is `successor_key`: signs
-    /// a head at the current state and a [`Handoff`] covering it, then
-    /// retires. Refused on the empty log (a successor then starts with
-    /// [`Auditor::new`]) and after a handoff.
+    /// a head at the current state and a [`Handoff`] covering it. The
+    /// instance keeps running: the successor re-verifies the log itself
+    /// ([`Auditor::confirm_handoff`]), so both sign one lineage, and the
+    /// host retires this one once the successor is live. Refused on the
+    /// empty log (the successor is then a first instance) and once retired.
     pub fn hand_off(&mut self, successor_key: &[u8; PUBLIC_KEY_LEN]) -> AuditResult<Handoff> {
         if self.retired {
             return Err(AuditError::Retired);
@@ -747,7 +1047,6 @@ impl Auditor {
             head.timestamp,
             &root,
         ));
-        self.retired = true;
         Ok(Handoff {
             successor_key: *successor_key,
             head,
@@ -795,6 +1094,119 @@ impl Auditor {
         verify_auditor_tree_head(head, predecessor, &self.state.root()?)
             .map_err(|_| AuditError::PredecessorHead("bad signature"))?;
         self.predecessor_key = Some(predecessor_key);
+        Ok(())
+    }
+
+    /// For a successor that was handed off to: checks `handoff` against the
+    /// entries this instance has verified, from the first, up to exactly the
+    /// handoff's size, and records the predecessor and its handoff
+    /// signature. `predecessor` is the configuration the predecessor signed
+    /// under. The handoff must name this instance's key; its checkpoint must
+    /// be the state this instance computed (the same size, the same
+    /// rightmost entry, the same root); its head must cover that state and
+    /// verify under the predecessor's key over this instance's own root; and
+    /// its signature must verify under the predecessor's key. A handoff is a
+    /// record, never a trust root: on any failure the state is unchanged, and
+    /// the host falls back to a cold start. Refused once this instance has
+    /// signed or recorded a predecessor.
+    pub fn confirm_handoff(
+        &mut self,
+        predecessor: &Configuration,
+        handoff: &Handoff,
+    ) -> AuditResult<()> {
+        if self.retired {
+            return Err(AuditError::Retired);
+        }
+        if self.last_signed.is_some() || self.predecessor_key.is_some() {
+            return Err(AuditError::Handoff(
+                "checked after this instance signed or recorded a predecessor",
+            ));
+        }
+        if without_instance(&self.config) != without_instance(predecessor) {
+            return Err(AuditError::Configuration(
+                "differs from the predecessor's beyond the auditor key and start",
+            ));
+        }
+        let predecessor_key = named_key(predecessor)?;
+        if predecessor_key == self.public_key() {
+            return Err(AuditError::Handoff("names this instance's own key"));
+        }
+        if handoff.successor_key != self.public_key() {
+            return Err(AuditError::Handoff("names another successor"));
+        }
+        let checkpoint = &handoff.checkpoint;
+        if checkpoint.tree_size != self.state.size {
+            return Err(AuditError::Handoff(
+                "covers another tree size than this instance verified",
+            ));
+        }
+        let last = self.state.last.ok_or(AuditError::Empty)?;
+        if checkpoint.last != last {
+            return Err(AuditError::Handoff(
+                "another rightmost entry than this instance verified",
+            ));
+        }
+        let root = self.state.root()?;
+        if checkpoint.state()?.root()? != root {
+            return Err(AuditError::Handoff(
+                "another log than this instance verified",
+            ));
+        }
+        let head = &handoff.head;
+        if head.tree_size != self.state.size {
+            return Err(AuditError::PredecessorHead("covers another tree size"));
+        }
+        if head.timestamp != last.timestamp {
+            return Err(AuditError::PredecessorHead(
+                "not the rightmost entry's timestamp",
+            ));
+        }
+        verify_auditor_tree_head(head, predecessor, &root)
+            .map_err(|_| AuditError::PredecessorHead("bad signature"))?;
+        PublicKey::from_bytes(&predecessor_key)
+            .and_then(|k| {
+                k.verify(
+                    &handoff_tbs(
+                        &handoff.successor_key,
+                        head.tree_size,
+                        head.timestamp,
+                        &root,
+                    ),
+                    &handoff.signature,
+                )
+            })
+            .map_err(|_| AuditError::Handoff("bad signature"))?;
+        self.predecessor_key = Some(predecessor_key);
+        self.handoff_sig = Some(handoff.signature);
+        Ok(())
+    }
+
+    /// For a long-lived instance that lost its state: checks a head this
+    /// key published earlier (from its own published address or a copy
+    /// kept off the machine, never from the log) against the entries this
+    /// instance has verified, from the first, up to exactly the head's
+    /// size. The same checks as [`Auditor::confirm_predecessor`], under this
+    /// instance's own key; the head is then its last signed. Refused once
+    /// this instance has signed or resumed.
+    pub fn confirm_own_head(&mut self, head: &AuditorTreeHead) -> AuditResult<()> {
+        if self.retired {
+            return Err(AuditError::Retired);
+        }
+        if self.last_signed.is_some() || self.predecessor_key.is_some() {
+            return Err(AuditError::OwnHead(
+                "checked after this instance signed or resumed",
+            ));
+        }
+        if head.tree_size != self.state.size {
+            return Err(AuditError::OwnHead("covers another tree size"));
+        }
+        let last = self.state.last.ok_or(AuditError::Empty)?;
+        if head.timestamp != last.timestamp {
+            return Err(AuditError::OwnHead("not the rightmost entry's timestamp"));
+        }
+        verify_auditor_tree_head(head, &self.config, &self.state.root()?)
+            .map_err(|_| AuditError::OwnHead("bad signature"))?;
+        self.last_signed = Some(head.clone());
         Ok(())
     }
 

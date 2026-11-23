@@ -581,7 +581,7 @@ impl Client {
     /// id. A pair seen only in a tree vouches for nothing; it decides only
     /// whether its own adds are recorded unvouched, so the new-device notice
     /// names an honest sibling's next device by its bare id.
-    fn own_devices_seen(&self) -> Result<Vec<(String, Vec<u8>)>> {
+    pub(crate) fn own_devices_seen(&self) -> Result<Vec<(String, Vec<u8>)>> {
         let me = self.identity();
         let store = self.peachy_storage();
         let forgotten = self.forgotten_own_device_ids()?;

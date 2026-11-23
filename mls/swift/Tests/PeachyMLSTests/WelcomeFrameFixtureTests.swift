@@ -17,7 +17,7 @@ import XCTest
 /// calls: ``MLSClient/join(welcome:)`` with a framed real Welcome.
 final class WelcomeFrameFixtureTests: XCTestCase {
     private let formatVersion = 1
-    private let calls = ["constants", "frame", "paddedLen", "unframe", "sealGap", "openGap"]
+    private let calls = ["constants", "frame", "paddedLen", "unframe", "sealGap", "openGap", "groupInfoPad", "sealProofs", "openProofs", "proofsBlocks", "fitProofs", "sealProofsTo"]
 
     private static var fixtureURL: URL {
         URL(fileURLWithPath: #filePath)
