@@ -90,6 +90,15 @@ core judges.
 What changed on the wire and in the core's API, and what a client of your own
 must do about it.
 
+## [Upgrading from 0.2.0 to 0.3.0](upgrading-0.3.md)
+
+Revision 1, 2026-11-24.
+
+This document walks a client of your own from 0.2.0 to 0.3.0, step by step:
+the removed core functions, the account key on every start, the two-key
+account key, the new proto fields and rpcs, and the leaf update that
+announces bot support.
+
 ## IPR
 
 This document is dedicated to the public domain under CC0 1.0.

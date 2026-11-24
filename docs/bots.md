@@ -273,7 +273,9 @@ add a bot is `pol.bot`.
 
 A mention of a bot is an ordinary mention of its handle
 ([Keys of a frame](sealed-messages.md#keys-of-a-frame): `m`), with no frame,
-key or lane of its own.
+key or lane of its own. A bot mentions a person the same way: its frame's
+`m` names the person's actor id and handle as they stand in the chat's
+roster, and the person's device treats it as any member's mention.
 
 **Commands.** A bot's listing names its commands. A command is sent as
 `@{handle} /{name} ` and the rest of the message: a mention of the bot it
@@ -1059,9 +1061,11 @@ An organization's accounts share the one handle space with people and bots.
 Every account's `User` row carries `organization` (`AccountOrganization`):
 its id, name, first handle, logo, `verified`, `sealed` and `first`. An
 account no code runs has no device, so nobody can message, mention or add it.
-Any account but the first may run as a bot, once and for good: its
-`User.kind` becomes `USER_KIND_BOT`, and every rule of this document applies
-to it. In private chats an organization's account is always code.
+Any account may run as a bot, once and for good: its `User.kind` becomes
+`USER_KIND_BOT`, and every rule of this document applies to it. The first
+account stays the organization's page when it does: its handle, name and
+logo still follow the organization, and it goes only with the organization.
+In private chats an organization's account is always code.
 
 ### The seal
 

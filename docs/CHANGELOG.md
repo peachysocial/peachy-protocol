@@ -22,6 +22,10 @@ key or extension.
 
 ### Upgrading from 0.2.0
 
+The steps below, in order and with what to call instead of each removed
+function, are walked through in
+[Upgrading from 0.2.0 to 0.3.0](upgrading-0.3.md).
+
 - **Rebuild** against C ABI version 3 and regenerate the bindings
   ([The C ABI contract](mls-core.md#the-c-abi-contract)).
 - **Drop the steward** (0.2.0's admin veto, never turned on). Nine doors are
@@ -70,6 +74,14 @@ key or extension.
   `GetBot` without a session answers for a listed bot), so another client's
   sends reach a seated bot with no read notice ([Bots](bots.md#conventions));
   fetch a mailbox page while `more` is set.
+- **Announce bot support with a leaf update.** The 0.3.0 core lists
+  `0xF1AB` on every leaf and key package it makes, but a leaf your 0.2.0
+  build made keeps what it said until it is replaced, and a chat seats a bot
+  only while every leaf lists it. Send one self-update in each group whose
+  own leaf lacks it (`own_leaf_capability_drift`): 0 to 60 seconds after
+  taking a Welcome, and once after your new build's first launch, spread
+  over twelve hours by `leafUpdateDue`; never on open
+  ([Upgrading from 0.2.0 to 0.3.0](upgrading-0.3.md#5-announce-bot-support-with-a-leaf-update)).
 
 ### What's new on the wire
 
