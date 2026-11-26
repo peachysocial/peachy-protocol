@@ -445,6 +445,33 @@
 #define PEACHY_MLS_HEAD_READ_LOST 2
 
 /**
+ * [`peachy_mls_group_seal_gate`]: seal. The copy was level with the head
+ * under two minutes ago.
+ */
+#define PEACHY_MLS_SEAL_GATE_GO 0
+
+/**
+ * Seal, and leave the send's record unverified: the copy read behind and no
+ * complete mailbox drain is known. Start or nudge a drain.
+ */
+#define PEACHY_MLS_SEAL_GATE_GO_UNVERIFIED 1
+
+/**
+ * Do not seal yet: the copy is behind the head. Drain the mailbox and read
+ * the group's head again (apart from the send), let the recovery driver
+ * catch the copy up or strand it, then ask again.
+ */
+#define PEACHY_MLS_SEAL_GATE_HOLD 2
+
+/**
+ * No fresh reading, or one a later drain makes stale: wait a short,
+ * bounded time for a head read already in flight and ask again; then seal as for
+ * [`PEACHY_MLS_SEAL_GATE_GO_UNVERIFIED`]. Never start a signed-in head read
+ * at the send.
+ */
+#define PEACHY_MLS_SEAL_GATE_READ_WANTED 3
+
+/**
  * [`peachy_mls_held_disposition`]: taken through as any envelope.
  */
 #define PEACHY_MLS_HELD_ORDINARY 0
@@ -1911,6 +1938,194 @@ int32_t peachy_mls_recovery_drain_complete(PeachyMlsClient *client,
                                            PeachyMlsBuffer *out_group_ids);
 
 /**
+ * THE DELIVERY SERVICE ANSWERED the send of the frame `frame_id` in the
+ * group: `server_at_ms` is the receive time in its answer (unix
+ * milliseconds), kept only when the record has none, and `until_ms` when
+ * the record ends (the chat's timer), never later than 14 days after the
+ * first time the core has for it. Zero or less for either: not given. A
+ * frame with no record changes nothing.
+ *
+ * # Safety
+ * See the module header.
+ */
+int32_t peachy_mls_group_sent_note_answer(PeachyMlsClient *client,
+                                          const uint8_t *group_id,
+                                          uintptr_t group_id_len,
+                                          const uint8_t *frame_id,
+                                          uintptr_t frame_id_len,
+                                          int64_t server_at_ms,
+                                          int64_t until_ms);
+
+/**
+ * The message with `frame_id` was deleted or expired on this device: its
+ * sent record goes. A frame with no record changes nothing.
+ *
+ * # Safety
+ * See the module header.
+ */
+int32_t peachy_mls_group_sent_forget(PeachyMlsClient *client,
+                                     const uint8_t *group_id,
+                                     uintptr_t group_id_len,
+                                     const uint8_t *frame_id,
+                                     uintptr_t frame_id_len);
+
+/**
+ * THE DELIVERY SERVICE'S RECEIVE TIME OF A COMMIT this copy applied:
+ * `epoch_after` is the epoch the commit led to, `received_at_ms` the
+ * mailbox envelope's receive time, or for this device's own commit the one
+ * in the submit's answer (unix milliseconds). The first time noted for an
+ * epoch stands; the newest 64 epochs are kept, across
+ * [`peachy_mls_group_forget`]. A group not held is noted too. A commit
+ * that no sent record of the group sits below is not kept.
+ *
+ * # Safety
+ * See the module header.
+ */
+int32_t peachy_mls_group_commit_time_note(PeachyMlsClient *client,
+                                          const uint8_t *group_id,
+                                          uintptr_t group_id_len,
+                                          uint64_t epoch_after,
+                                          int64_t received_at_ms);
+
+/**
+ * THE HEAD READING THAT CONFIRMED THIS COPY at `epoch` began at
+ * `read_began_at_ms`: call it after [`peachy_mls_group_recovery_judge`]
+ * answers [`PEACHY_MLS_RECOVERY_IN_STEP`], with the epoch the copy held
+ * when the read began. Kept only when the judge found the head naming this
+ * copy's own verifier at that epoch; otherwise it changes nothing. Records
+ * at exactly `epoch` received before the reading began are then clean.
+ *
+ * # Safety
+ * See the module header.
+ */
+int32_t peachy_mls_group_sent_note_in_step(PeachyMlsClient *client,
+                                           const uint8_t *group_id,
+                                           uintptr_t group_id_len,
+                                           uint64_t epoch,
+                                           int64_t read_began_at_ms);
+
+/**
+ * JUDGE THE SENT RECORDS of the group against the copy held now, or for a
+ * forgotten group the last epoch it held, and drop the ones past their end
+ * at `now_ms` (unix milliseconds).
+ *
+ * # Safety
+ * See the module header.
+ */
+int32_t peachy_mls_group_sent_judge(PeachyMlsClient *client,
+                                    const uint8_t *group_id,
+                                    uintptr_t group_id_len,
+                                    int64_t now_ms);
+
+/**
+ * The frame `frame_id` was sealed again for the people it first went to: a
+ * suspect record counts one more, and is done at three. Any other record,
+ * or none, changes nothing.
+ *
+ * # Safety
+ * See the module header.
+ */
+int32_t peachy_mls_group_sent_note_resent(PeachyMlsClient *client,
+                                          const uint8_t *group_id,
+                                          uintptr_t group_id_len,
+                                          const uint8_t *frame_id,
+                                          uintptr_t frame_id_len);
+
+/**
+ * The frame ids (lowercased) of the group's suspect sent records not past
+ * their end at `now_ms`, oldest first, at most 100. `out_frame_ids` is a string list (a
+ * u32 big-endian count, then each id as a u32 big-endian length and its
+ * UTF-8 bytes). Reads only; it judges nothing
+ * ([`peachy_mls_group_sent_judge`]). Freed with [`peachy_mls_buffer_free`].
+ *
+ * # Safety
+ * See the module header.
+ */
+int32_t peachy_mls_group_sent_due(PeachyMlsClient *client,
+                                  const uint8_t *group_id,
+                                  uintptr_t group_id_len,
+                                  int64_t now_ms,
+                                  PeachyMlsBuffer *out_frame_ids);
+
+/**
+ * The sent record of the frame `frame_id` in the group, as JSON:
+ * `{"epoch","sealedAtMs","serverAtMs","untilMs","state","resent"}`, with
+ * `serverAtMs` null until noted and `state` one of `unverified`, `clean`,
+ * `suspect`, `resent` or `done`; the text `null` when none is kept. Reads
+ * only. Freed with [`peachy_mls_buffer_free`].
+ *
+ * # Safety
+ * See the module header.
+ */
+int32_t peachy_mls_group_sent_record(PeachyMlsClient *client,
+                                     const uint8_t *group_id,
+                                     uintptr_t group_id_len,
+                                     const uint8_t *frame_id,
+                                     uintptr_t frame_id_len,
+                                     PeachyMlsBuffer *out_json);
+
+/**
+ * THE DELIVERY SERVICE'S TIME OF THE HEAD READ about to be judged: the
+ * `as_of` of the `FetchConversationHead` answer the head came from (unix
+ * milliseconds). Call it between [`peachy_mls_group_recovery_begin`] and
+ * [`peachy_mls_group_recovery_judge`]; the judge then keeps its reading for
+ * the seal gate with that time, and on a head that names this copy's own
+ * verifier does what [`peachy_mls_group_sent_note_in_step`] does with it.
+ * For a read that carried no `as_of`, do not call it: the reading is kept
+ * with no time, which lets no send go as verified. Zero or less changes
+ * nothing. [`PEACHY_MLS_ERR_INVALID_ARGUMENT`] when no begin came first. In
+ * memory.
+ *
+ * # Safety
+ * See the module header.
+ */
+int32_t peachy_mls_group_recovery_note_as_of(PeachyMlsClient *client,
+                                             const uint8_t *group_id,
+                                             uintptr_t group_id_len,
+                                             int64_t as_of_ms);
+
+/**
+ * THE SEAL GATE for a person's send into the group: `out_gate` receives one
+ * of `PEACHY_MLS_SEAL_GATE_*`, from the last judged reading of the group's
+ * head and the last complete mailbox drain. `now_ms` is the caller's
+ * estimate of the delivery service's time in unix milliseconds (its clock
+ * plus the skew it keeps); `mailbox_quiet` whether the caller knows the
+ * mailbox holds nothing for this device. A group with no active copy here
+ * answers [`PEACHY_MLS_SEAL_GATE_GO_UNVERIFIED`]. Reads only: no head is
+ * read and nothing is held. Marks, receipts and the other frames a device
+ * sends on its own do not ask. On any error `out_gate` (when not null)
+ * holds [`PEACHY_MLS_SEAL_GATE_READ_WANTED`], never `GO`.
+ *
+ * # Safety
+ * See the module header.
+ */
+int32_t peachy_mls_group_seal_gate(PeachyMlsClient *client,
+                                   const uint8_t *group_id,
+                                   uintptr_t group_id_len,
+                                   int64_t now_ms,
+                                   bool mailbox_quiet,
+                                   uint32_t *out_gate);
+
+/**
+ * A HEAD READ THAT RAN TO ITS END AT `as_of_ms` DID NOT LIST THIS GROUP'S
+ * HEAD AS MOVED: carry the group's in-step reading forward to that time.
+ * Only for a read that asked for the heads moved since an earlier read,
+ * reached its last page, asked from a time at or before the kept reading's
+ * own, and named no head for this group. `out_kept` receives whether an
+ * in-step reading for the copy as it is now, with a time of its own, is
+ * kept; false means nothing vouches for this copy, and the group's head
+ * must be read whole.
+ *
+ * # Safety
+ * See the module header.
+ */
+int32_t peachy_mls_group_seal_gate_note_unmoved(PeachyMlsClient *client,
+                                                const uint8_t *group_id,
+                                                uintptr_t group_id_len,
+                                                int64_t as_of_ms,
+                                                bool *out_kept);
+
+/**
  * Add a member from their published key package.
  *
  * `out_commit` is for every existing member; `out_welcome` is for the person
@@ -3260,6 +3475,34 @@ int32_t peachy_mls_check_own_device_approval(PeachyMlsClient *client,
  * `out_verdict` must point to one writable `u32`.
  */
 int32_t peachy_mls_check_own_device_key(PeachyMlsClient *client,
+                                        const char *device_id,
+                                        const uint8_t *device_key,
+                                        uintptr_t device_key_len,
+                                        const char *approver_device_id,
+                                        const uint8_t *approval_signature,
+                                        uintptr_t approval_signature_len,
+                                        uint32_t *out_verdict);
+
+/**
+ * Put `device_id`, a row of this account's own device list, on this device's
+ * approval chain when the row's approval verifies under a device already on
+ * it: the evidence [`peachy_mls_check_own_device_approval`] records for a key
+ * package, read from the row. The arguments are those of
+ * [`peachy_mls_check_own_device_key`], and so is the verdict; only
+ * [`PEACHY_MLS_OWN_DEVICE_APPROVED`] writes, and the core writes and
+ * flushes. The apps call it for each live row of their device list, so a
+ * sibling another device linked and seated is one of this person's own when
+ * its Welcome re-seats this device (docs/identity.md §What the
+ * adder checks).
+ *
+ * `*out_verdict` is set to [`PEACHY_MLS_OWN_DEVICE_UNANCHORED`] before
+ * anything else, and the return is [`PEACHY_MLS_OK`] for every verdict; a
+ * store that cannot be written answers `UNANCHORED` and records nothing.
+ *
+ * # Safety
+ * As [`peachy_mls_check_own_device_key`].
+ */
+int32_t peachy_mls_vouch_own_device_key(PeachyMlsClient *client,
                                         const char *device_id,
                                         const uint8_t *device_key,
                                         uintptr_t device_key_len,

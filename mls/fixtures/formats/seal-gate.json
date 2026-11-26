@@ -1,0 +1,698 @@
+{
+  "_about": [
+    "Golden cases for the seal gate: what a device answers, before a person's send is sealed, from the last thing it learned about its copy of the group. Nothing in these cases is sent, and the gate reads no head: it decides from what the recovery driver kept.",
+    "Normative: docs/mls-core.md §The seal gate.",
+    "`copy` is the copy as it is now: its `epoch` and its `verifier` (SHA-256 of its send key at that epoch, hex). `reading` is the last judged reading kept for the group, or null: the `epoch` and `verifier` of the copy that was judged, `said` (`in_step`: the head named that copy's own verifier at its epoch; `behind`: the head was ahead of it), `asOfMs` (the delivery service's time of the head read, null when the read carried none) and `drainSeenMs` (when the last complete mailbox drain known at the start of that read began, null for none). `lastDrainStartedAtMs` is when the last complete mailbox drain began, null for none. `nowMs` is the device's estimate of the delivery service's time (zero: none). `mailboxQuiet` is whether the device knows its mailbox holds nothing for it.",
+    "A reading speaks only for a copy at its own epoch under its own verifier; any other is no reading. The answers: `go` (in step, read less than `gateFreshMs` before `nowMs`); `hold` (behind, and the mailbox is quiet; or behind, the reading knew of a complete drain, and none has begun since); `go_unverified` (behind, and no complete drain is known at all: seal, leave the sent record unverified, start a drain); `read_wanted` (everything else: no reading, an in-step reading that is old or has no time, or a behind reading with a complete drain begun since the one it knew of). On `read_wanted` a device waits a short, bounded time for a head read already in flight and then seals as for `go_unverified`; it starts no signed-in head read at the send.",
+    "`unmovedAsOfMs`, when present, is noted before the decision: a head read that asked only for heads moved since an earlier read ran to its end at that time and did not list this group. An in-step reading for the copy as it is now, with a time of its own, is carried forward to that time when it is later (`unmovedKept` true); anything else is left as it is (`unmovedKept` false).",
+    "Verifiers in these cases are test values. The MLS core replays the table in Rust, and each binding replays it through the fixture door (`kind` `seal_gate`).",
+    "To replay: run each case through your own implementation of the format and compare the result with the case's expectation, field by field."
+  ],
+  "gateFreshMs": 120000,
+  "cases": [
+    {
+      "id": "go/in-step-a-minute-ago",
+      "why": "The head named this copy's own verifier at its epoch a minute ago: seal.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111",
+        "said": "in_step",
+        "asOfMs": 1800000000000,
+        "drainSeenMs": null
+      },
+      "lastDrainStartedAtMs": null,
+      "nowMs": 1800000060000,
+      "mailboxQuiet": false,
+      "expect": {
+        "gate": "go"
+      }
+    },
+    {
+      "id": "go/in-step-just-under-two-minutes",
+      "why": "One millisecond inside `gateFreshMs`.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111",
+        "said": "in_step",
+        "asOfMs": 1800000000000,
+        "drainSeenMs": null
+      },
+      "lastDrainStartedAtMs": null,
+      "nowMs": 1800000119999,
+      "mailboxQuiet": false,
+      "expect": {
+        "gate": "go"
+      }
+    },
+    {
+      "id": "read-wanted/in-step-at-two-minutes",
+      "why": "At exactly `gateFreshMs` the reading is no longer fresh.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111",
+        "said": "in_step",
+        "asOfMs": 1800000000000,
+        "drainSeenMs": null
+      },
+      "lastDrainStartedAtMs": null,
+      "nowMs": 1800000120000,
+      "mailboxQuiet": false,
+      "expect": {
+        "gate": "read_wanted"
+      }
+    },
+    {
+      "id": "read-wanted/in-step-long-ago",
+      "why": "An old in-step reading says nothing of now.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111",
+        "said": "in_step",
+        "asOfMs": 1800000000000,
+        "drainSeenMs": null
+      },
+      "lastDrainStartedAtMs": null,
+      "nowMs": 1800003600000,
+      "mailboxQuiet": false,
+      "expect": {
+        "gate": "read_wanted"
+      }
+    },
+    {
+      "id": "go/in-step-read-ahead-of-the-clock",
+      "why": "`nowMs` is the device's estimate of the delivery service's time. An estimate a little behind the reading's own time still finds it fresh.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111",
+        "said": "in_step",
+        "asOfMs": 1800000005000,
+        "drainSeenMs": null
+      },
+      "lastDrainStartedAtMs": null,
+      "nowMs": 1800000000000,
+      "mailboxQuiet": false,
+      "expect": {
+        "gate": "go"
+      }
+    },
+    {
+      "id": "go/in-step-and-a-quiet-mailbox",
+      "why": "A quiet mailbox changes nothing for an in-step reading.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111",
+        "said": "in_step",
+        "asOfMs": 1800000000000,
+        "drainSeenMs": null
+      },
+      "lastDrainStartedAtMs": null,
+      "nowMs": 1800000060000,
+      "mailboxQuiet": true,
+      "expect": {
+        "gate": "go"
+      }
+    },
+    {
+      "id": "read-wanted/in-step-old-and-a-quiet-mailbox",
+      "why": "A quiet mailbox does not make an old in-step reading fresh: the head may have moved by a commit this device was never sent.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111",
+        "said": "in_step",
+        "asOfMs": 1800000000000,
+        "drainSeenMs": null
+      },
+      "lastDrainStartedAtMs": null,
+      "nowMs": 1800000600000,
+      "mailboxQuiet": true,
+      "expect": {
+        "gate": "read_wanted"
+      }
+    },
+    {
+      "id": "read-wanted/in-step-with-no-time",
+      "why": "A reading whose head read carried no time (a read by handle) lets no send go as verified.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111",
+        "said": "in_step",
+        "asOfMs": null,
+        "drainSeenMs": null
+      },
+      "lastDrainStartedAtMs": null,
+      "nowMs": 1800000001000,
+      "mailboxQuiet": false,
+      "expect": {
+        "gate": "read_wanted"
+      }
+    },
+    {
+      "id": "read-wanted/no-clock",
+      "why": "With no time for now, no reading is fresh.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111",
+        "said": "in_step",
+        "asOfMs": 1800000000000,
+        "drainSeenMs": null
+      },
+      "lastDrainStartedAtMs": null,
+      "nowMs": 0,
+      "mailboxQuiet": false,
+      "expect": {
+        "gate": "read_wanted"
+      }
+    },
+    {
+      "id": "read-wanted/no-reading",
+      "why": "Nothing was ever judged for this group.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": null,
+      "lastDrainStartedAtMs": null,
+      "nowMs": 1800000000000,
+      "mailboxQuiet": false,
+      "expect": {
+        "gate": "read_wanted"
+      }
+    },
+    {
+      "id": "read-wanted/in-step-at-an-older-epoch",
+      "why": "The reading was for the copy at epoch 6. The copy is at 7 now, and a reading speaks only for the epoch it judged.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 6,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111",
+        "said": "in_step",
+        "asOfMs": 1800000000000,
+        "drainSeenMs": null
+      },
+      "lastDrainStartedAtMs": null,
+      "nowMs": 1800000001000,
+      "mailboxQuiet": false,
+      "expect": {
+        "gate": "read_wanted"
+      }
+    },
+    {
+      "id": "read-wanted/in-step-at-a-newer-epoch",
+      "why": "A reading for an epoch the copy no longer holds (a copy that rejoined lower) is no reading.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 8,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111",
+        "said": "in_step",
+        "asOfMs": 1800000000000,
+        "drainSeenMs": null
+      },
+      "lastDrainStartedAtMs": null,
+      "nowMs": 1800000001000,
+      "mailboxQuiet": false,
+      "expect": {
+        "gate": "read_wanted"
+      }
+    },
+    {
+      "id": "read-wanted/in-step-under-another-verifier",
+      "why": "The same epoch number under another verifier is another copy: a fork, or a rejoin that landed on the same number.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 7,
+        "verifier": "2222222222222222222222222222222222222222222222222222222222222222",
+        "said": "in_step",
+        "asOfMs": 1800000000000,
+        "drainSeenMs": null
+      },
+      "lastDrainStartedAtMs": null,
+      "nowMs": 1800000001000,
+      "mailboxQuiet": false,
+      "expect": {
+        "gate": "read_wanted"
+      }
+    },
+    {
+      "id": "hold/behind-after-a-drain",
+      "why": "The head was ahead of this copy, and the read began with a complete drain already behind it: the copy is behind for real. Hold, drain, and let the recovery driver catch it up or strand it.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111",
+        "said": "behind",
+        "asOfMs": 1800000000000,
+        "drainSeenMs": 1799999400000
+      },
+      "lastDrainStartedAtMs": 1799999400000,
+      "nowMs": 1800000001000,
+      "mailboxQuiet": false,
+      "expect": {
+        "gate": "hold"
+      }
+    },
+    {
+      "id": "hold/behind-however-old",
+      "why": "A head does not move back, so behind stays behind while the copy stays at its epoch. There is no two-minute rule for it.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111",
+        "said": "behind",
+        "asOfMs": 1800000000000,
+        "drainSeenMs": 1799999400000
+      },
+      "lastDrainStartedAtMs": 1799999400000,
+      "nowMs": 1800864000000,
+      "mailboxQuiet": false,
+      "expect": {
+        "gate": "hold"
+      }
+    },
+    {
+      "id": "hold/behind-with-no-time",
+      "why": "A behind reading needs no time of its own.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111",
+        "said": "behind",
+        "asOfMs": null,
+        "drainSeenMs": 1799999400000
+      },
+      "lastDrainStartedAtMs": 1799999400000,
+      "nowMs": 1800000001000,
+      "mailboxQuiet": false,
+      "expect": {
+        "gate": "hold"
+      }
+    },
+    {
+      "id": "hold/behind-and-the-drain-kept-is-older",
+      "why": "The drain the store keeps is never older than the one a reading knew of; if it reads so, nothing has drained since.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111",
+        "said": "behind",
+        "asOfMs": 1800000000000,
+        "drainSeenMs": 1799999400000
+      },
+      "lastDrainStartedAtMs": 1799999399000,
+      "nowMs": 1800000001000,
+      "mailboxQuiet": false,
+      "expect": {
+        "gate": "hold"
+      }
+    },
+    {
+      "id": "go-unverified/behind-before-any-drain",
+      "why": "Behind, and no complete drain is known at all: the commit that would carry the copy up may simply be waiting in the mailbox. Seal, leave the record unverified, and start the drain.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111",
+        "said": "behind",
+        "asOfMs": 1800000000000,
+        "drainSeenMs": null
+      },
+      "lastDrainStartedAtMs": null,
+      "nowMs": 1800000001000,
+      "mailboxQuiet": false,
+      "expect": {
+        "gate": "go_unverified"
+      }
+    },
+    {
+      "id": "read-wanted/behind-then-a-drain",
+      "why": "A complete drain began after the one the reading knew of. The recovery driver owes the group a second reading, which finds the copy level or strands it: wait for that read.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111",
+        "said": "behind",
+        "asOfMs": 1800000000000,
+        "drainSeenMs": 1799999400000
+      },
+      "lastDrainStartedAtMs": 1799999700000,
+      "nowMs": 1800000001000,
+      "mailboxQuiet": false,
+      "expect": {
+        "gate": "read_wanted"
+      }
+    },
+    {
+      "id": "read-wanted/behind-before-a-drain-then-one",
+      "why": "The reading knew of no drain, and one has completed since: the same.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111",
+        "said": "behind",
+        "asOfMs": 1800000000000,
+        "drainSeenMs": null
+      },
+      "lastDrainStartedAtMs": 1800000000500,
+      "nowMs": 1800000001000,
+      "mailboxQuiet": false,
+      "expect": {
+        "gate": "read_wanted"
+      }
+    },
+    {
+      "id": "hold/behind-and-a-quiet-mailbox",
+      "why": "The mailbox is known to hold nothing for this device, so nothing in it will carry the copy up: hold, whatever is known of drains.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111",
+        "said": "behind",
+        "asOfMs": 1800000000000,
+        "drainSeenMs": null
+      },
+      "lastDrainStartedAtMs": null,
+      "nowMs": 1800000001000,
+      "mailboxQuiet": true,
+      "expect": {
+        "gate": "hold"
+      }
+    },
+    {
+      "id": "hold/behind-a-drain-since-and-a-quiet-mailbox",
+      "why": "A quiet mailbox decides it, a later drain or not.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111",
+        "said": "behind",
+        "asOfMs": 1800000000000,
+        "drainSeenMs": 1799999400000
+      },
+      "lastDrainStartedAtMs": 1799999700000,
+      "nowMs": 1800000001000,
+      "mailboxQuiet": true,
+      "expect": {
+        "gate": "hold"
+      }
+    },
+    {
+      "id": "read-wanted/behind-at-an-older-epoch",
+      "why": "The copy moved on from the epoch that was judged behind. Whether it is level now is not known.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 6,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111",
+        "said": "behind",
+        "asOfMs": 1800000000000,
+        "drainSeenMs": 1799999400000
+      },
+      "lastDrainStartedAtMs": 1799999400000,
+      "nowMs": 1800000001000,
+      "mailboxQuiet": false,
+      "expect": {
+        "gate": "read_wanted"
+      }
+    },
+    {
+      "id": "read-wanted/behind-at-an-older-epoch-and-a-quiet-mailbox",
+      "why": "A quiet mailbox says nothing of a copy no reading was made for.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 6,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111",
+        "said": "behind",
+        "asOfMs": 1800000000000,
+        "drainSeenMs": 1799999400000
+      },
+      "lastDrainStartedAtMs": 1799999400000,
+      "nowMs": 1800000001000,
+      "mailboxQuiet": true,
+      "expect": {
+        "gate": "read_wanted"
+      }
+    },
+    {
+      "id": "go/unmoved-carries-an-in-step-reading-forward",
+      "why": "A later head read that asked only for heads moved since the reading, ran to its end and did not list this group: the head is where it was, as of that read's time.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111",
+        "said": "in_step",
+        "asOfMs": 1800000000000,
+        "drainSeenMs": null
+      },
+      "lastDrainStartedAtMs": null,
+      "unmovedAsOfMs": 1800000300000,
+      "nowMs": 1800000360000,
+      "mailboxQuiet": false,
+      "expect": {
+        "gate": "go",
+        "unmovedKept": true
+      }
+    },
+    {
+      "id": "read-wanted/unmoved-but-that-read-is-old-too",
+      "why": "Carried forward, and still more than two minutes ago.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111",
+        "said": "in_step",
+        "asOfMs": 1800000000000,
+        "drainSeenMs": null
+      },
+      "lastDrainStartedAtMs": null,
+      "unmovedAsOfMs": 1800000100000,
+      "nowMs": 1800000300000,
+      "mailboxQuiet": false,
+      "expect": {
+        "gate": "read_wanted",
+        "unmovedKept": true
+      }
+    },
+    {
+      "id": "go/unmoved-earlier-than-the-reading",
+      "why": "A read older than the reading itself moves its time nowhere.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111",
+        "said": "in_step",
+        "asOfMs": 1800000000000,
+        "drainSeenMs": null
+      },
+      "lastDrainStartedAtMs": null,
+      "unmovedAsOfMs": 1799999999000,
+      "nowMs": 1800000060000,
+      "mailboxQuiet": false,
+      "expect": {
+        "gate": "go",
+        "unmovedKept": true
+      }
+    },
+    {
+      "id": "read-wanted/unmoved-with-no-reading",
+      "why": "With no reading kept, a head missing from a read of moved heads vouches for nothing: read the group's head whole.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": null,
+      "lastDrainStartedAtMs": null,
+      "unmovedAsOfMs": 1800000000000,
+      "nowMs": 1800000001000,
+      "mailboxQuiet": false,
+      "expect": {
+        "gate": "read_wanted",
+        "unmovedKept": false
+      }
+    },
+    {
+      "id": "read-wanted/unmoved-for-another-epoch",
+      "why": "The reading is for an epoch the copy has left.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 6,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111",
+        "said": "in_step",
+        "asOfMs": 1800000000000,
+        "drainSeenMs": null
+      },
+      "lastDrainStartedAtMs": null,
+      "unmovedAsOfMs": 1800000000500,
+      "nowMs": 1800000001000,
+      "mailboxQuiet": false,
+      "expect": {
+        "gate": "read_wanted",
+        "unmovedKept": false
+      }
+    },
+    {
+      "id": "read-wanted/unmoved-for-a-reading-with-no-time",
+      "why": "A reading with no time cannot be placed before or after the read that found nothing moved.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111",
+        "said": "in_step",
+        "asOfMs": null,
+        "drainSeenMs": null
+      },
+      "lastDrainStartedAtMs": null,
+      "unmovedAsOfMs": 1800000000500,
+      "nowMs": 1800000001000,
+      "mailboxQuiet": false,
+      "expect": {
+        "gate": "read_wanted",
+        "unmovedKept": false
+      }
+    },
+    {
+      "id": "hold/unmoved-does-not-clear-behind",
+      "why": "Only an in-step reading is carried forward. Behind is cleared by a head read that judges the copy again.",
+      "kind": "seal_gate",
+      "copy": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "reading": {
+        "epoch": 7,
+        "verifier": "1111111111111111111111111111111111111111111111111111111111111111",
+        "said": "behind",
+        "asOfMs": 1800000000000,
+        "drainSeenMs": 1799999400000
+      },
+      "lastDrainStartedAtMs": 1799999400000,
+      "unmovedAsOfMs": 1800000000500,
+      "nowMs": 1800000001000,
+      "mailboxQuiet": false,
+      "expect": {
+        "gate": "hold",
+        "unmovedKept": false
+      }
+    }
+  ]
+}

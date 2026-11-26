@@ -18,9 +18,10 @@ mod support;
 use support::RemoveLeaf;
 
 use peachy_mls_core::recovery::{
-    commit_was_taken, fork_rejoin_delay_ms, head_verdict, refusal_worth_checking, ForkRejoins,
-    HeadVerdict, StuckBehind, CHECKED_REFUSAL_CODES, FORK_REJOIN_CAP_MS, FORK_REJOIN_FIRST_MS,
-    STUCK_BEHIND_CHECKS, STUCK_BEHIND_MS, STUCK_BEHIND_WINDOW_MS,
+    behind_strands, commit_was_taken, fork_rejoin_delay_ms, head_verdict, refusal_worth_checking,
+    ForkRejoins, HeadVerdict, StuckBehind, CHECKED_REFUSAL_CODES, FORK_REJOIN_CAP_MS,
+    FORK_REJOIN_FIRST_MS, STRAND_ON_EVIDENCE_FLAG, STUCK_BEHIND_CHECKS, STUCK_BEHIND_MS,
+    STUCK_BEHIND_WINDOW_MS,
 };
 use peachy_mls_core::{Client, Error, HeadReadKind, HeadReading, RecoveryStep};
 use serde_json::Value;
@@ -169,6 +170,94 @@ fn the_rules_replay_the_apps_fixture() {
             }
         }
         assert!(!stuck.note_behind(b"other", 4, 10_000_000, None), "{name}");
+    }
+}
+
+/// The two tables: the stuck rule on evidence alone, and the
+/// single-reading strand of a message sealed ahead, which no rule changes.
+/// Replayed twice: against the driver's own types, and through the fixture
+/// door the Swift, Kotlin and wasm bindings replay them through.
+#[test]
+fn the_stuck_rule_on_evidence_and_sealed_ahead_replay_the_apps_fixture() {
+    let f = fixture();
+    for (table, at_least) in [("stuckBehindOnEvidence", 12), ("sealedAhead", 10)] {
+        let runs = f[table].as_array().unwrap();
+        assert!(runs.len() >= at_least, "{table} has its cases");
+        for c in runs {
+            let name = c["name"].as_str().unwrap();
+            assert_eq!(c["kind"].as_str(), Some("stuck_behind"), "{name}");
+            let on_evidence = c["onEvidence"].as_bool().unwrap();
+            if table == "stuckBehindOnEvidence" {
+                assert!(on_evidence, "{name}");
+            }
+            let governed = c["governed"].as_bool() == Some(true);
+            let door: Value = serde_json::from_str(
+                &peachy_mls_core::fixture::evaluate_case_json(&c.to_string()).unwrap(),
+            )
+            .unwrap();
+            let answers = door["events"].as_array().unwrap();
+            let events = c["events"].as_array().unwrap();
+            assert_eq!(answers.len(), events.len(), "{name}");
+            let mut stuck = StuckBehind::default();
+            for (e, answer) in events.iter().zip(answers) {
+                if e["clear"].as_bool() == Some(true) {
+                    stuck.clear(b"g");
+                    assert_eq!(answer["cleared"].as_bool(), Some(true), "{name}");
+                } else if let Some(started) = e["drainCompleteStartedAtMs"].as_i64() {
+                    let recheck = !stuck.recheck_after_drain(started).is_empty();
+                    assert_eq!(
+                        recheck,
+                        e["recheck"].as_bool().unwrap(),
+                        "{name}: {started}"
+                    );
+                    assert_eq!(answer["recheck"].as_bool(), Some(recheck), "{name}");
+                } else {
+                    let at = e["atMs"].as_i64().unwrap();
+                    let kind = match e["kind"].as_str() {
+                        None | Some("check") => HeadReadKind::Check,
+                        Some("sealed_ahead") => HeadReadKind::SealedAhead,
+                        other => panic!("{name}: unknown kind {other:?}"),
+                    };
+                    let run = stuck.note_behind_ruled(
+                        b"g",
+                        e["localEpoch"].as_u64().unwrap(),
+                        at,
+                        e["lastDrainStartedAtMs"].as_i64(),
+                        on_evidence,
+                    );
+                    assert_eq!(run, e["stuck"].as_bool().unwrap(), "{name} at {at}");
+                    let strands = behind_strands(run, kind);
+                    assert_eq!(
+                        strands,
+                        e["strands"].as_bool().unwrap_or(run),
+                        "{name} at {at}"
+                    );
+                    assert_eq!(answer["stuck"].as_bool(), Some(run), "{name} at {at}");
+                    assert_eq!(answer["strands"].as_bool(), Some(strands), "{name} at {at}");
+                    if strands {
+                        assert_eq!(
+                            RecoveryStep::stuck(governed).name(),
+                            e["step"].as_str().unwrap_or("rejoin_stuck"),
+                            "{name} at {at}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    // The flag-off rule is the old door, to the letter.
+    let mut old = StuckBehind::default();
+    let mut ruled = StuckBehind::default();
+    for (at, drain) in [
+        (0, None),
+        (60_000, None),
+        (300_000, None),
+        (301_000, Some(1)),
+    ] {
+        assert_eq!(
+            old.note_behind(b"g", 4, at, drain),
+            ruled.note_behind_ruled(b"g", 4, at, drain, false)
+        );
     }
 }
 
@@ -358,10 +447,94 @@ fn the_same_epoch_on_another_branch_is_a_fork() {
         judge(&mut bo, HeadReadKind::Check, Some(&theirs), 1_000 + 600_000),
         RecoveryStep::RejoinForked
     );
-    // The lost-mailbox rule judges only behind.
+    // The read an unroutable envelope asks for judges the fork too, under
+    // the same backoff (two rejoins so far: twenty minutes).
+    assert_eq!(
+        judge(
+            &mut bo,
+            HeadReadKind::Lost,
+            Some(&theirs),
+            1_000 + 600_000 + 60_000
+        ),
+        RecoveryStep::Backoff
+    );
     assert_eq!(
         judge(&mut bo, HeadReadKind::Lost, Some(&theirs), 10_000_000),
-        RecoveryStep::InStep
+        RecoveryStep::RejoinForked
+    );
+}
+
+/// THE FORK GAP: a copy on another branch at the head's own epoch opens none
+/// of its group's envelopes (they are keyed by the epoch), so no message of
+/// the group ever fails and asks for the fork check. The only reading it gets
+/// is the one an envelope that opened for no group asks for; judging nothing
+/// but `behind` there, the copy would read `in_step` for good, and neither
+/// side of the conversation could read the other.
+#[test]
+fn an_envelope_no_copy_opens_sends_a_forked_copy_back_in() {
+    let (mut ada, mut bo) = pair();
+    // Bo is on a branch of his own at the epoch the head moves to.
+    bo.self_update(G).unwrap();
+    bo.merge_pending_commit(G).unwrap();
+    ada_moves_on(&mut ada);
+    let theirs = head(&ada);
+    assert_eq!(theirs.epoch, bo.epoch(G).unwrap(), "same epoch");
+
+    // What Ada seals at the head opens for no group on Bo: the envelope is
+    // keyed by an epoch secret his branch never held.
+    let sealed = ada
+        .seal_envelope(G, peachy_mls_core::envelope::ENVELOPE_KIND_MESSAGE, b"m")
+        .unwrap();
+    assert!(peachy_mls_core::envelope::envelope_is_epoch_keyed(&sealed));
+    assert!(
+        bo.open_envelope(&sealed).unwrap().is_none(),
+        "a forked copy cannot even route the group's traffic"
+    );
+
+    // The read that envelope asks for: level stays level, the fork rejoins.
+    let own = head(&bo);
+    assert_eq!(
+        judge(&mut bo, HeadReadKind::Lost, Some(&own), 500),
+        RecoveryStep::InStep,
+        "the copy's own head is no fork"
+    );
+    assert_eq!(
+        judge(&mut bo, HeadReadKind::Lost, Some(&theirs), 1_000),
+        RecoveryStep::RejoinForked
+    );
+    assert_eq!(
+        bo.last_head_read(G).unwrap(),
+        None,
+        "still not the open's read"
+    );
+    // And it spends the fork backoff, so a group that forks again waits.
+    assert_eq!(
+        judge(&mut bo, HeadReadKind::Lost, Some(&theirs), 2_000),
+        RecoveryStep::Backoff
+    );
+}
+
+/// A copy that applied a commit the server never took is AHEAD of the head:
+/// not behind, so the lost-mailbox rule passed it over. A swept head below
+/// the copy is read fresh first, as for the fork check.
+#[test]
+fn a_lost_read_of_a_copy_past_the_head_is_read_fresh_and_then_a_fork() {
+    let (mut ada, mut bo) = pair();
+    let below = head(&ada);
+    let stray = ada.self_update(G).unwrap();
+    ada.clear_pending_commit(G).unwrap();
+    bo.process_commit(G, &stray.commit).unwrap();
+    assert_eq!(bo.epoch(G).unwrap(), below.epoch + 1);
+    assert_eq!(bo.recovery_begin(G).unwrap(), RecoveryStep::ReadHead);
+    assert_eq!(
+        bo.recovery_judge(G, HeadReadKind::Lost, Some(&below), false, 1_000)
+            .unwrap(),
+        RecoveryStep::ReadAgain
+    );
+    assert_eq!(
+        bo.recovery_judge(G, HeadReadKind::Lost, Some(&below), true, 1_100)
+            .unwrap(),
+        RecoveryStep::RejoinForked
     );
 }
 
@@ -536,5 +709,110 @@ fn a_rejoin_over_a_saved_commit_settles_it_first() {
     drop(ada);
     for suffix in ["", "-wal", "-shm"] {
         let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+    }
+}
+
+fn strand_on_evidence(who: &mut Client, on: bool) {
+    who.adopt_remote_flags(std::collections::BTreeMap::from([(
+        STRAND_ON_EVIDENCE_FLAG.to_owned(),
+        on,
+    )]))
+    .unwrap();
+}
+
+/// THE FLAG `sealed.strand_on_evidence`: with it on, readings alone never
+/// strand a copy, however many and however long; a complete drain that began
+/// after a reading does, at the next one.
+#[test]
+fn with_the_flag_on_the_clock_strands_nothing_and_a_drain_still_does() {
+    let (mut ada, mut bo) = pair();
+    strand_on_evidence(&mut bo, true);
+    ada_moves_on(&mut ada);
+    let ahead = head(&ada);
+    // A slow drain: a reading every few seconds for half an hour.
+    for at in (0..=1_800_000).step_by(15_000) {
+        assert_eq!(
+            judge(&mut bo, HeadReadKind::Check, Some(&ahead), at),
+            RecoveryStep::Behind,
+            "at {at}"
+        );
+    }
+    // The drain ends: it began before the last reading, so it proves nothing
+    // of it, and owes nothing.
+    assert!(bo
+        .recovery_drain_complete(1_000, true, 1_800_500)
+        .is_empty());
+    assert_eq!(
+        judge(&mut bo, HeadReadKind::Check, Some(&ahead), 1_801_000),
+        RecoveryStep::Behind
+    );
+    // A whole drain that began after that reading, and the copy is where it
+    // was: stranded.
+    assert_eq!(
+        bo.recovery_drain_complete(1_802_000, true, 1_803_000),
+        vec![G.to_vec()]
+    );
+    assert_eq!(
+        judge(&mut bo, HeadReadKind::Check, Some(&ahead), 1_804_000),
+        RecoveryStep::RejoinStuck
+    );
+}
+
+/// The flag is read at each judging: turned off again, the clock rule is
+/// back for the run already counted.
+#[test]
+fn the_flag_is_read_at_each_judging() {
+    let (mut ada, mut bo) = pair();
+    strand_on_evidence(&mut bo, true);
+    ada_moves_on(&mut ada);
+    let ahead = head(&ada);
+    for at in [0, 60_000, 300_000, 360_000] {
+        assert_eq!(
+            judge(&mut bo, HeadReadKind::Check, Some(&ahead), at),
+            RecoveryStep::Behind
+        );
+    }
+    strand_on_evidence(&mut bo, false);
+    assert_eq!(
+        judge(&mut bo, HeadReadKind::Check, Some(&ahead), 420_000),
+        RecoveryStep::RejoinStuck
+    );
+}
+
+/// SEALED AHEAD IS NOT THE FLAG'S: a message sealed past the copy's epoch
+/// strands the copy on one behind reading, with the flag on, off, or never
+/// handed in.
+#[test]
+fn a_message_sealed_ahead_strands_on_one_reading_whatever_the_flag() {
+    for flag in [None, Some(false), Some(true)] {
+        let (mut ada, mut bo) = pair();
+        if let Some(on) = flag {
+            strand_on_evidence(&mut bo, on);
+        }
+        ada_moves_on(&mut ada);
+        let ahead = head(&ada);
+        assert_eq!(
+            judge(&mut bo, HeadReadKind::SealedAhead, Some(&ahead), 1_000),
+            RecoveryStep::RejoinStuck,
+            "flag {flag:?}"
+        );
+        // And an ordinary check on the first reading does not.
+        let (mut ada, mut bo) = pair();
+        if let Some(on) = flag {
+            strand_on_evidence(&mut bo, on);
+        }
+        ada_moves_on(&mut ada);
+        let ahead = head(&ada);
+        assert_eq!(
+            judge(&mut bo, HeadReadKind::Check, Some(&ahead), 1_000),
+            RecoveryStep::Behind,
+            "flag {flag:?}"
+        );
+        // Sealed ahead on the second reading, a second later: stranded.
+        assert_eq!(
+            judge(&mut bo, HeadReadKind::SealedAhead, Some(&ahead), 2_000),
+            RecoveryStep::RejoinStuck,
+            "flag {flag:?}"
+        );
     }
 }

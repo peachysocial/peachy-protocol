@@ -22,6 +22,10 @@ mod support;
 use peachy_mls_core::envelope::group_handle;
 use peachy_mls_core::group_meta::authority;
 use peachy_mls_core::issuer::TestIssuer;
+use peachy_mls_core::rejoin::{
+    resync_jitter, RESYNC_ASK_EVERY_MS, RESYNC_ASK_MIN_MS, RESYNC_RETRY_BASE_MS,
+    RESYNC_RETRY_CAP_MS, RESYNC_RETRY_STEPS,
+};
 use peachy_mls_core::stamps::{
     governance_step, set_digest, stamp_message, stamp_verifies, GovernanceStep, StepFacts,
 };
@@ -319,6 +323,16 @@ fn status(client: &Client) -> String {
 
 fn asks_due(client: &mut Client, now_ms: u64) -> Value {
     serde_json::from_str(&client.resync_asks_due(now_ms).unwrap()).unwrap()
+}
+
+/// The retry ladder's wait after `retries` failures, as `device` jitters it
+/// in G: 30 s doubling to an hour, stretched by up to a quarter, then 20 h.
+fn ladder_step(device: &str, retries: u8) -> u64 {
+    if retries > RESYNC_RETRY_STEPS {
+        return RESYNC_ASK_EVERY_MS;
+    }
+    let step = (RESYNC_RETRY_BASE_MS << (retries - 1)).min(RESYNC_RETRY_CAP_MS);
+    step + step * u64::from(resync_jitter(G, device, retries)) / 1000
 }
 
 /// What `client`'s core says its step is in G, an admin of the community.
@@ -743,9 +757,10 @@ fn a_member_never_rewinds() {
 // ---- Asking again ---------------------------------------------------------
 
 /// Answers from below a head that moved on, from devices that do not wait
-/// there, are dropped, and the ask is due again at once.
+/// there, are dropped, and the ask is due again on the retry ladder: never
+/// at once, since an answerer stuck behind would answer below the head again.
 #[test]
-fn an_answer_below_a_moved_head_is_dropped_and_the_ask_is_due_at_once() {
+fn an_answer_below_a_moved_head_is_dropped_and_the_ask_is_due_on_the_ladder() {
     let keys = issuer();
     let (mut server, ada, mut bo, mut cy, mut mal) = world(&keys);
     drop(ada);
@@ -769,7 +784,11 @@ fn an_answer_below_a_moved_head_is_dropped_and_the_ask_is_due_at_once() {
         .resync_join(G, head.0, &head.1, NOW_MS + 1)
         .unwrap()
         .is_none());
+    let next = NOW_MS + ladder_step("device-ada-2", 1);
     let due = asks_due(&mut phone, NOW_MS + 1);
+    assert!(due["asks"].as_array().unwrap().is_empty(), "{due}");
+    assert_eq!(due["nextMs"], json!(next));
+    let due = asks_due(&mut phone, next);
     assert_eq!(due["asks"][0]["g"], json!(std::str::from_utf8(G).unwrap()));
     assert_eq!(due["asks"][0]["confirm"], json!(false));
 }
@@ -805,7 +824,7 @@ fn a_refused_join_is_forgotten_and_joins_again_at_the_same_epoch() {
 }
 
 /// The schedule: an ask at once, then every 20 hours; after failures the
-/// ladder (at once, 30 s, 5 min, 1 h); an unconfirmed copy's `c` ask every
+/// ladder (30 s doubling to an hour, jittered, then 20 h); an unconfirmed copy's `c` ask every
 /// 20 hours, weekly once it joined 30 days ago, to the people who have not
 /// confirmed it, admins first.
 #[test]
@@ -826,10 +845,15 @@ fn asks_follow_the_schedule() {
     // Each failure since the last ask steps down the ladder.
     let head = head_of(&bo, G);
     let mut at = NOW_MS;
-    for wait in [0, 30_000, 300_000, 3_600_000, 20 * HOUR_MS] {
+    for retries in 1..=RESYNC_RETRY_STEPS + 1 {
+        let wait = ladder_step("device-ada-2", retries);
         assert!(phone.resync_join(G, head.0, &head.1, at).unwrap().is_none());
         let due = asks_due(&mut phone, at);
-        assert_eq!(due["nextMs"].as_u64().unwrap_or(at), at + wait, "{wait}");
+        assert!(
+            due["asks"].as_array().unwrap().is_empty(),
+            "{retries}: {due}"
+        );
+        assert_eq!(due["nextMs"].as_u64().unwrap_or(at), at + wait, "{retries}");
         at += wait;
         phone.resync_asked(G, at).unwrap();
     }
@@ -1202,7 +1226,8 @@ fn two_people_the_records_name_are_enough() {
 
 /// An admin's Welcome replacing the unconfirmed copy counts the admin as
 /// one confirmation and no more: the copy stays unconfirmed, a `c` ask is
-/// due at once to the others, and a second person's frame settles it.
+/// due to the others as soon as the last ask is 30 s old, and a second
+/// person's frame settles it.
 #[test]
 fn an_admins_welcome_to_an_unconfirmed_copy_counts_the_admin() {
     let keys = issuer();
@@ -1229,6 +1254,9 @@ fn an_admins_welcome_to_an_unconfirmed_copy_counts_the_admin() {
     join_at_head(&mut laptop, &replace.welcome.unwrap(), head).unwrap();
     assert_eq!(status(&laptop), "unconfirmed");
     let due = asks_due(&mut laptop, NOW_MS);
+    assert!(due["asks"].as_array().unwrap().is_empty(), "{due}");
+    assert_eq!(due["nextMs"], json!(NOW_MS + RESYNC_ASK_MIN_MS));
+    let due = asks_due(&mut laptop, NOW_MS + RESYNC_ASK_MIN_MS);
     assert_eq!(due["asks"][0]["confirm"], json!(true), "{due}");
     let to = due["asks"][0]["to"].as_array().unwrap();
     assert!(

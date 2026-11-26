@@ -6,7 +6,7 @@ conversations, and of the MLS core that implements it.
 
 ## [Device identity](identity.md)
 
-Revision 2, 2026-11-22.
+Revision 3, 2026-11-26.
 
 This document describes how a Peachy device is identified: signing in, the
 device key, the server-signed credential an MLS leaf carries (`pdc1`, or a
@@ -15,7 +15,7 @@ security code two people compare.
 
 ## [Delivery](delivery.md)
 
-Revision 2, 2026-11-22.
+Revision 3, 2026-11-26.
 
 This document describes how a client moves sealed bytes through the Peachy
 server: conversation handles, the wrapped envelope, per-device mailboxes,
@@ -24,7 +24,7 @@ builds the server serves.
 
 ## [Sealed messages](sealed-messages.md)
 
-Revision 2, 2026-11-22.
+Revision 3, 2026-11-26.
 
 This document describes what a Peachy device puts inside an MLS group: the
 envelope, message frames, control frames, typing, the group's own state, and
@@ -32,7 +32,7 @@ seating and removing devices.
 
 ## [Message formats](formats.md)
 
-Revision 2, 2026-11-22.
+Revision 3, 2026-11-26.
 
 This document describes the golden tables that pin message frames,
 reactions, receipts, edits, deletes, the group's state and the security code
@@ -64,7 +64,7 @@ client runs.
 
 ## [MLS core](mls-core.md)
 
-Revision 2, 2026-11-22.
+Revision 3, 2026-11-26.
 
 This document describes the MLS profile every Peachy client speaks
 (ciphersuite 0x004F, extensions, group policy, key packages) and the `mls/`
@@ -72,14 +72,14 @@ workspace that implements it.
 
 ## [Metadata](metadata.md)
 
-Revision 2, 2026-11-22.
+Revision 3, 2026-11-26.
 
 This document describes what the Peachy server holds about private
 conversations, for how long, and what it never holds.
 
 ## [Bots](bots.md)
 
-Revision 1, 2026-11-22.
+Revision 2, 2026-11-26.
 
 This document describes bots: the bot credential, the chat's bot keys, how
 members address a bot leaf, the read notice, throttling, and the rules the

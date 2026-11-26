@@ -3233,6 +3233,338 @@ pub unsafe extern "C" fn peachy_mls_recovery_drain_complete(
     })
 }
 
+// ---- The sent record -----------------------------------------------------------
+//
+// Which of this device's own messages were sealed behind the group's head
+// (`peachy_mls_core::sent`, docs/mls-core.md §The sent record). Bookkeeping
+// only: no door here sends anything or changes what any other door answers.
+// The core writes a record itself when it seals a transcript message
+// ([`peachy_mls_group_encrypt_with_hint`], hint 1); the caller notes times
+// and reads the records back.
+
+/// A frame id as these doors take it: the transcript frame's own `i`, as
+/// UTF-8 bytes, read in either case.
+///
+/// # Safety
+/// As [`slice_from`].
+unsafe fn frame_id_arg<'a>(frame_id: *const u8, frame_id_len: usize) -> Result<&'a str, Error> {
+    std::str::from_utf8(slice_from(frame_id, frame_id_len, "frame_id")?)
+        .map_err(|_| Error::InvalidArgument("frame_id is not UTF-8".to_owned()))
+}
+
+/// THE DELIVERY SERVICE ANSWERED the send of the frame `frame_id` in the
+/// group: `server_at_ms` is the receive time in its answer (unix
+/// milliseconds), kept only when the record has none, and `until_ms` when
+/// the record ends (the chat's timer), never later than 14 days after the
+/// first time the core has for it. Zero or less for either: not given. A
+/// frame with no record changes nothing.
+///
+/// # Safety
+/// See the module header.
+#[no_mangle]
+pub unsafe extern "C" fn peachy_mls_group_sent_note_answer(
+    client: *mut PeachyMlsClient,
+    group_id: *const u8,
+    group_id_len: usize,
+    frame_id: *const u8,
+    frame_id_len: usize,
+    server_at_ms: i64,
+    until_ms: i64,
+) -> i32 {
+    guard(|| {
+        let client = client_mut(client)?;
+        let group_id = slice_from(group_id, group_id_len, "group_id")?;
+        let frame_id = frame_id_arg(frame_id, frame_id_len)?;
+        client.sent_note_answer(group_id, frame_id, server_at_ms, until_ms)?;
+        Ok(())
+    })
+}
+
+/// The message with `frame_id` was deleted or expired on this device: its
+/// sent record goes. A frame with no record changes nothing.
+///
+/// # Safety
+/// See the module header.
+#[no_mangle]
+pub unsafe extern "C" fn peachy_mls_group_sent_forget(
+    client: *mut PeachyMlsClient,
+    group_id: *const u8,
+    group_id_len: usize,
+    frame_id: *const u8,
+    frame_id_len: usize,
+) -> i32 {
+    guard(|| {
+        let client = client_mut(client)?;
+        let group_id = slice_from(group_id, group_id_len, "group_id")?;
+        let frame_id = frame_id_arg(frame_id, frame_id_len)?;
+        client.sent_forget(group_id, frame_id)?;
+        Ok(())
+    })
+}
+
+/// THE DELIVERY SERVICE'S RECEIVE TIME OF A COMMIT this copy applied:
+/// `epoch_after` is the epoch the commit led to, `received_at_ms` the
+/// mailbox envelope's receive time, or for this device's own commit the one
+/// in the submit's answer (unix milliseconds). The first time noted for an
+/// epoch stands; the newest 64 epochs are kept, across
+/// [`peachy_mls_group_forget`]. A group not held is noted too. A commit
+/// that no sent record of the group sits below is not kept.
+///
+/// # Safety
+/// See the module header.
+#[no_mangle]
+pub unsafe extern "C" fn peachy_mls_group_commit_time_note(
+    client: *mut PeachyMlsClient,
+    group_id: *const u8,
+    group_id_len: usize,
+    epoch_after: u64,
+    received_at_ms: i64,
+) -> i32 {
+    guard(|| {
+        let client = client_mut(client)?;
+        let group_id = slice_from(group_id, group_id_len, "group_id")?;
+        client.commit_time_note(group_id, epoch_after, received_at_ms)?;
+        Ok(())
+    })
+}
+
+/// THE HEAD READING THAT CONFIRMED THIS COPY at `epoch` began at
+/// `read_began_at_ms`: call it after [`peachy_mls_group_recovery_judge`]
+/// answers [`PEACHY_MLS_RECOVERY_IN_STEP`], with the epoch the copy held
+/// when the read began. Kept only when the judge found the head naming this
+/// copy's own verifier at that epoch; otherwise it changes nothing. Records
+/// at exactly `epoch` received before the reading began are then clean.
+///
+/// # Safety
+/// See the module header.
+#[no_mangle]
+pub unsafe extern "C" fn peachy_mls_group_sent_note_in_step(
+    client: *mut PeachyMlsClient,
+    group_id: *const u8,
+    group_id_len: usize,
+    epoch: u64,
+    read_began_at_ms: i64,
+) -> i32 {
+    guard(|| {
+        let client = client_mut(client)?;
+        let group_id = slice_from(group_id, group_id_len, "group_id")?;
+        client.sent_note_in_step(group_id, epoch, read_began_at_ms)?;
+        Ok(())
+    })
+}
+
+/// JUDGE THE SENT RECORDS of the group against the copy held now, or for a
+/// forgotten group the last epoch it held, and drop the ones past their end
+/// at `now_ms` (unix milliseconds).
+///
+/// # Safety
+/// See the module header.
+#[no_mangle]
+pub unsafe extern "C" fn peachy_mls_group_sent_judge(
+    client: *mut PeachyMlsClient,
+    group_id: *const u8,
+    group_id_len: usize,
+    now_ms: i64,
+) -> i32 {
+    guard(|| {
+        let client = client_mut(client)?;
+        let group_id = slice_from(group_id, group_id_len, "group_id")?;
+        client.sent_judge(group_id, now_ms)?;
+        Ok(())
+    })
+}
+
+/// The frame `frame_id` was sealed again for the people it first went to: a
+/// suspect record counts one more, and is done at three. Any other record,
+/// or none, changes nothing.
+///
+/// # Safety
+/// See the module header.
+#[no_mangle]
+pub unsafe extern "C" fn peachy_mls_group_sent_note_resent(
+    client: *mut PeachyMlsClient,
+    group_id: *const u8,
+    group_id_len: usize,
+    frame_id: *const u8,
+    frame_id_len: usize,
+) -> i32 {
+    guard(|| {
+        let client = client_mut(client)?;
+        let group_id = slice_from(group_id, group_id_len, "group_id")?;
+        let frame_id = frame_id_arg(frame_id, frame_id_len)?;
+        client.sent_note_resent(group_id, frame_id)?;
+        Ok(())
+    })
+}
+
+/// The frame ids (lowercased) of the group's suspect sent records not past
+/// their end at `now_ms`, oldest first, at most 100. `out_frame_ids` is a string list (a
+/// u32 big-endian count, then each id as a u32 big-endian length and its
+/// UTF-8 bytes). Reads only; it judges nothing
+/// ([`peachy_mls_group_sent_judge`]). Freed with [`peachy_mls_buffer_free`].
+///
+/// # Safety
+/// See the module header.
+#[no_mangle]
+pub unsafe extern "C" fn peachy_mls_group_sent_due(
+    client: *mut PeachyMlsClient,
+    group_id: *const u8,
+    group_id_len: usize,
+    now_ms: i64,
+    out_frame_ids: *mut PeachyMlsBuffer,
+) -> i32 {
+    guard(|| {
+        require_out(out_frame_ids, "out_frame_ids")?;
+        let client = client_mut(client)?;
+        let group_id = slice_from(group_id, group_id_len, "group_id")?;
+        let due = client.sent_due(group_id, now_ms)?;
+        write_buffer(out_frame_ids, "out_frame_ids", encode_string_list(&due))
+    })
+}
+
+/// The sent record of the frame `frame_id` in the group, as JSON:
+/// `{"epoch","sealedAtMs","serverAtMs","untilMs","state","resent"}`, with
+/// `serverAtMs` null until noted and `state` one of `unverified`, `clean`,
+/// `suspect`, `resent` or `done`; the text `null` when none is kept. Reads
+/// only. Freed with [`peachy_mls_buffer_free`].
+///
+/// # Safety
+/// See the module header.
+#[no_mangle]
+pub unsafe extern "C" fn peachy_mls_group_sent_record(
+    client: *mut PeachyMlsClient,
+    group_id: *const u8,
+    group_id_len: usize,
+    frame_id: *const u8,
+    frame_id_len: usize,
+    out_json: *mut PeachyMlsBuffer,
+) -> i32 {
+    guard(|| {
+        require_out(out_json, "out_json")?;
+        let client = client_mut(client)?;
+        let group_id = slice_from(group_id, group_id_len, "group_id")?;
+        let frame_id = frame_id_arg(frame_id, frame_id_len)?;
+        let json = client
+            .sent_record(group_id, frame_id)?
+            .map_or_else(|| "null".to_owned(), |record| record.to_json());
+        write_buffer(out_json, "out_json", json.into_bytes())
+    })
+}
+
+// ---- The seal gate -------------------------------------------------------------
+//
+// Whether this device knows its copy of a group is level with the group's
+// head, asked before a person's send is sealed (`peachy_mls_core::seal_gate`,
+// docs/mls-core.md §The seal gate). The gate reads no head and holds
+// nothing: it answers from the reading [`peachy_mls_group_recovery_judge`]
+// kept and the drain [`peachy_mls_recovery_drain_complete`] heard of.
+
+/// [`peachy_mls_group_seal_gate`]: seal. The copy was level with the head
+/// under two minutes ago.
+pub const PEACHY_MLS_SEAL_GATE_GO: u32 = 0;
+/// Seal, and leave the send's record unverified: the copy read behind and no
+/// complete mailbox drain is known. Start or nudge a drain.
+pub const PEACHY_MLS_SEAL_GATE_GO_UNVERIFIED: u32 = 1;
+/// Do not seal yet: the copy is behind the head. Drain the mailbox and read
+/// the group's head again (apart from the send), let the recovery driver
+/// catch the copy up or strand it, then ask again.
+pub const PEACHY_MLS_SEAL_GATE_HOLD: u32 = 2;
+/// No fresh reading, or one a later drain makes stale: wait a short,
+/// bounded time for a head read already in flight and ask again; then seal as for
+/// [`PEACHY_MLS_SEAL_GATE_GO_UNVERIFIED`]. Never start a signed-in head read
+/// at the send.
+pub const PEACHY_MLS_SEAL_GATE_READ_WANTED: u32 = 3;
+
+/// THE DELIVERY SERVICE'S TIME OF THE HEAD READ about to be judged: the
+/// `as_of` of the `FetchConversationHead` answer the head came from (unix
+/// milliseconds). Call it between [`peachy_mls_group_recovery_begin`] and
+/// [`peachy_mls_group_recovery_judge`]; the judge then keeps its reading for
+/// the seal gate with that time, and on a head that names this copy's own
+/// verifier does what [`peachy_mls_group_sent_note_in_step`] does with it.
+/// For a read that carried no `as_of`, do not call it: the reading is kept
+/// with no time, which lets no send go as verified. Zero or less changes
+/// nothing. [`PEACHY_MLS_ERR_INVALID_ARGUMENT`] when no begin came first. In
+/// memory.
+///
+/// # Safety
+/// See the module header.
+#[no_mangle]
+pub unsafe extern "C" fn peachy_mls_group_recovery_note_as_of(
+    client: *mut PeachyMlsClient,
+    group_id: *const u8,
+    group_id_len: usize,
+    as_of_ms: i64,
+) -> i32 {
+    guard(|| {
+        let client = client_mut(client)?;
+        let group_id = slice_from(group_id, group_id_len, "group_id")?;
+        client.recovery_note_as_of(group_id, as_of_ms)?;
+        Ok(())
+    })
+}
+
+/// THE SEAL GATE for a person's send into the group: `out_gate` receives one
+/// of `PEACHY_MLS_SEAL_GATE_*`, from the last judged reading of the group's
+/// head and the last complete mailbox drain. `now_ms` is the caller's
+/// estimate of the delivery service's time in unix milliseconds (its clock
+/// plus the skew it keeps); `mailbox_quiet` whether the caller knows the
+/// mailbox holds nothing for this device. A group with no active copy here
+/// answers [`PEACHY_MLS_SEAL_GATE_GO_UNVERIFIED`]. Reads only: no head is
+/// read and nothing is held. Marks, receipts and the other frames a device
+/// sends on its own do not ask. On any error `out_gate` (when not null)
+/// holds [`PEACHY_MLS_SEAL_GATE_READ_WANTED`], never `GO`.
+///
+/// # Safety
+/// See the module header.
+#[no_mangle]
+pub unsafe extern "C" fn peachy_mls_group_seal_gate(
+    client: *mut PeachyMlsClient,
+    group_id: *const u8,
+    group_id_len: usize,
+    now_ms: i64,
+    mailbox_quiet: bool,
+    out_gate: *mut u32,
+) -> i32 {
+    guard(|| {
+        require_out(out_gate, "out_gate")?;
+        *out_gate = PEACHY_MLS_SEAL_GATE_READ_WANTED;
+        let client = client_mut(client)?;
+        client.refresh_if_moved()?;
+        let group_id = slice_from(group_id, group_id_len, "group_id")?;
+        *out_gate = client.seal_gate(group_id, now_ms, mailbox_quiet)?.code();
+        Ok(())
+    })
+}
+
+/// A HEAD READ THAT RAN TO ITS END AT `as_of_ms` DID NOT LIST THIS GROUP'S
+/// HEAD AS MOVED: carry the group's in-step reading forward to that time.
+/// Only for a read that asked for the heads moved since an earlier read,
+/// reached its last page, asked from a time at or before the kept reading's
+/// own, and named no head for this group. `out_kept` receives whether an
+/// in-step reading for the copy as it is now, with a time of its own, is
+/// kept; false means nothing vouches for this copy, and the group's head
+/// must be read whole.
+///
+/// # Safety
+/// See the module header.
+#[no_mangle]
+pub unsafe extern "C" fn peachy_mls_group_seal_gate_note_unmoved(
+    client: *mut PeachyMlsClient,
+    group_id: *const u8,
+    group_id_len: usize,
+    as_of_ms: i64,
+    out_kept: *mut bool,
+) -> i32 {
+    guard(|| {
+        require_out(out_kept, "out_kept")?;
+        let client = client_mut(client)?;
+        client.refresh_if_moved()?;
+        let group_id = slice_from(group_id, group_id_len, "group_id")?;
+        *out_kept = client.seal_gate_note_unmoved(group_id, as_of_ms)?;
+        Ok(())
+    })
+}
+
 /// Add a member from their published key package.
 ///
 /// `out_commit` is for every existing member; `out_welcome` is for the person
@@ -5651,6 +5983,63 @@ pub unsafe extern "C" fn peachy_mls_check_own_device_key(
         };
         *out_verdict = client
             .check_own_device_key(device_id, device_key, approver, signature)
+            .code();
+        Ok(())
+    })
+}
+
+/// Put `device_id`, a row of this account's own device list, on this device's
+/// approval chain when the row's approval verifies under a device already on
+/// it: the evidence [`peachy_mls_check_own_device_approval`] records for a key
+/// package, read from the row. The arguments are those of
+/// [`peachy_mls_check_own_device_key`], and so is the verdict; only
+/// [`PEACHY_MLS_OWN_DEVICE_APPROVED`] writes, and the core writes and
+/// flushes. The apps call it for each live row of their device list, so a
+/// sibling another device linked and seated is one of this person's own when
+/// its Welcome re-seats this device (docs/identity.md §What the
+/// adder checks).
+///
+/// `*out_verdict` is set to [`PEACHY_MLS_OWN_DEVICE_UNANCHORED`] before
+/// anything else, and the return is [`PEACHY_MLS_OK`] for every verdict; a
+/// store that cannot be written answers `UNANCHORED` and records nothing.
+///
+/// # Safety
+/// As [`peachy_mls_check_own_device_key`].
+#[no_mangle]
+pub unsafe extern "C" fn peachy_mls_vouch_own_device_key(
+    client: *mut PeachyMlsClient,
+    device_id: *const c_char,
+    device_key: *const u8,
+    device_key_len: usize,
+    approver_device_id: *const c_char,
+    approval_signature: *const u8,
+    approval_signature_len: usize,
+    out_verdict: *mut u32,
+) -> i32 {
+    guard(|| {
+        if out_verdict.is_null() {
+            return Err(null_argument("out_verdict"));
+        }
+        *out_verdict = PEACHY_MLS_OWN_DEVICE_UNANCHORED;
+        let client = client_mut(client)?;
+        let device_id = cstr_arg(device_id, "device_id")?;
+        let device_key: &[u8] = if device_key_len == 0 {
+            &[]
+        } else {
+            slice_from(device_key, device_key_len, "device_key")?
+        };
+        let approver = cstr_arg(approver_device_id, "approver_device_id")?;
+        let signature: &[u8] = if approval_signature_len == 0 {
+            &[]
+        } else {
+            slice_from(
+                approval_signature,
+                approval_signature_len,
+                "approval_signature",
+            )?
+        };
+        *out_verdict = client
+            .vouch_own_device_key(device_id, device_key, approver, signature)
             .code();
         Ok(())
     })

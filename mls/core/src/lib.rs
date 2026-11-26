@@ -101,7 +101,9 @@ pub mod remote_flags;
 pub mod revocation;
 pub mod roots;
 pub mod rules;
+pub mod seal_gate;
 pub mod secret;
+pub mod sent;
 pub mod server_key_pins;
 pub mod stamps;
 pub mod storage;
@@ -221,6 +223,7 @@ pub use roots::evaluate_roots;
 pub use rules::{
     DenyReason, PeachyMlsRules, PolicyDecision, ProposalContext, ProposalKind, SenderKind,
 };
+pub use seal_gate::{JudgedReading, SealGate};
 pub use secret::Secret;
 pub use server_key_pins::{
     server_key_pin_report, server_keys_pinned_json, PinComparison, PinMode, PINNED_DEVELOPMENT,

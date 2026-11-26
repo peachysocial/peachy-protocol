@@ -2186,6 +2186,218 @@ public final class MLSClient: @unchecked Sendable {
         }
     }
 
+    // MARK: - The sent record
+    //
+    // Which of this device's own messages were sealed behind the group's
+    // head (docs/mls-core.md §The sent record). Bookkeeping only: nothing
+    // here sends or changes what any other method answers. The core writes a
+    // record itself when it seals a transcript message (hint 1).
+
+    /// The delivery service answered the send of the frame `frameID` in the
+    /// group: `serverAtMs` is the receive time in its answer, kept only when
+    /// the record has none, and `untilMs` when the record ends (the chat's
+    /// timer), never later than 14 days after the first time the core has
+    /// for it. Zero or less for either: not given. A frame with no record
+    /// changes nothing.
+    public func sentNoteAnswer(groupID: Data, frameID: String, serverAtMs: Int64, untilMs: Int64)
+        throws
+    {
+        try locked { handle in
+            try withBytes(groupID) { group, groupLength in
+                try withBytes(Data(frameID.utf8)) { frame, frameLength in
+                    try check(
+                        peachy_mls_group_sent_note_answer(
+                            handle, group, groupLength, frame, frameLength, serverAtMs, untilMs))
+                }
+            }
+        }
+    }
+
+    /// The message with `frameID` was deleted or expired on this device: its
+    /// sent record goes. A frame with no record changes nothing.
+    public func sentForget(groupID: Data, frameID: String) throws {
+        try locked { handle in
+            try withBytes(groupID) { group, groupLength in
+                try withBytes(Data(frameID.utf8)) { frame, frameLength in
+                    try check(
+                        peachy_mls_group_sent_forget(
+                            handle, group, groupLength, frame, frameLength))
+                }
+            }
+        }
+    }
+
+    /// The delivery service's receive time of a commit this copy applied:
+    /// `epochAfter` is the epoch the commit led to, `receivedAtMs` the
+    /// mailbox envelope's receive time, or for this device's own commit the
+    /// one in the submit's answer. The first time noted for an epoch stands;
+    /// the newest 64 epochs are kept, across ``forgetGroup(groupID:)``. A
+    /// commit that no sent record of the group sits below is not kept.
+    public func commitTimeNote(groupID: Data, epochAfter: UInt64, receivedAtMs: Int64) throws {
+        try locked { handle in
+            try withBytes(groupID) { group, groupLength in
+                try check(
+                    peachy_mls_group_commit_time_note(
+                        handle, group, groupLength, epochAfter, receivedAtMs))
+            }
+        }
+    }
+
+    /// The head reading that confirmed this copy at `epoch` began at
+    /// `readBeganAtMs`: call it after the recovery judge answers
+    /// ``RecoveryStep/inStep``, with the epoch the copy held when the read
+    /// began. Kept only when the judge found the head naming this copy's own
+    /// verifier at that epoch; otherwise it changes nothing.
+    public func sentNoteInStep(groupID: Data, epoch: UInt64, readBeganAtMs: Int64) throws {
+        try locked { handle in
+            try withBytes(groupID) { group, groupLength in
+                try check(
+                    peachy_mls_group_sent_note_in_step(
+                        handle, group, groupLength, epoch, readBeganAtMs))
+            }
+        }
+    }
+
+    /// Judge the sent records of the group against the copy held now, or for
+    /// a forgotten group the last epoch it held, and drop the ones past
+    /// their end at `nowMs`.
+    public func sentJudge(groupID: Data, nowMs: Int64) throws {
+        try locked { handle in
+            try withBytes(groupID) { group, groupLength in
+                try check(peachy_mls_group_sent_judge(handle, group, groupLength, nowMs))
+            }
+        }
+    }
+
+    /// The frame `frameID` was sealed again for the people it first went to:
+    /// a suspect record counts one more, and is done at three. Any other
+    /// record, or none, changes nothing.
+    public func sentNoteResent(groupID: Data, frameID: String) throws {
+        try locked { handle in
+            try withBytes(groupID) { group, groupLength in
+                try withBytes(Data(frameID.utf8)) { frame, frameLength in
+                    try check(
+                        peachy_mls_group_sent_note_resent(
+                            handle, group, groupLength, frame, frameLength))
+                }
+            }
+        }
+    }
+
+    /// The frame ids (lowercased) of the group's suspect sent records not
+    /// past their end at `nowMs`, oldest first, at most 100. Reads only; it judges nothing
+    /// (``sentJudge(groupID:nowMs:)``).
+    public func sentDue(groupID: Data, nowMs: Int64) throws -> [String] {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try withBytes(groupID) { group, groupLength in
+                try check(peachy_mls_group_sent_due(handle, group, groupLength, nowMs, &buffer))
+            }
+            return try decodeStringList(takeData(&buffer))
+        }
+    }
+
+    /// The sent record of the frame `frameID` in the group, as JSON:
+    /// `{"epoch","sealedAtMs","serverAtMs","untilMs","state","resent"}`,
+    /// with `serverAtMs` null until noted and `state` one of `unverified`,
+    /// `clean`, `suspect`, `resent` or `done`; nil when none is kept. Reads
+    /// only.
+    public func sentRecord(groupID: Data, frameID: String) throws -> String? {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try withBytes(groupID) { group, groupLength in
+                try withBytes(Data(frameID.utf8)) { frame, frameLength in
+                    try check(
+                        peachy_mls_group_sent_record(
+                            handle, group, groupLength, frame, frameLength, &buffer))
+                }
+            }
+            let json = takeString(&buffer)
+            return json == "null" ? nil : json
+        }
+    }
+
+    // MARK: - The seal gate
+    //
+    // Whether this device knows its copy of a group is level with the
+    // group's head, asked before a person's send is sealed
+    // (docs/mls-core.md §The seal gate). The gate reads no head and
+    // holds nothing: it answers from what the recovery driver kept.
+
+    /// What ``sealGate(groupID:nowMs:mailboxQuiet:)`` answers. The raw
+    /// values are `peachy_mls.h`'s `PEACHY_MLS_SEAL_GATE_*`.
+    public enum SealGate: UInt32, Sendable, CaseIterable {
+        /// Seal: the copy was level with the head under two minutes ago.
+        case go = 0
+        /// Seal, and leave the send's record unverified: the copy read
+        /// behind and no complete mailbox drain is known. Start a drain.
+        case goUnverified = 1
+        /// Do not seal yet: the copy is behind the head. Drain and read the
+        /// group's head again (apart from the send), let the recovery driver
+        /// catch it up or strand it, then ask again.
+        case hold = 2
+        /// No fresh reading, or one a later drain makes stale: wait a short,
+        /// bounded time for a head read already in flight and ask again, then seal as for
+        /// ``goUnverified``. Never start a signed-in head read at the send.
+        case readWanted = 3
+    }
+
+    /// The delivery service's time of the head read about to be judged (the
+    /// `as_of` of the answer the head came from): call it between
+    /// ``recoveryBegin(groupID:)`` and the judge, which then keeps its
+    /// reading for the seal gate with that time and, on a head that names
+    /// this copy's own verifier, does what
+    /// ``sentNoteInStep(groupID:epoch:readBeganAtMs:)`` does with it. For a
+    /// read that carried no `as_of`, do not call it. Throws when no begin
+    /// came first.
+    public func recoveryNoteAsOf(groupID: Data, asOfMs: Int64) throws {
+        try locked { handle in
+            try withBytes(groupID) { group, groupLength in
+                try check(
+                    peachy_mls_group_recovery_note_as_of(handle, group, groupLength, asOfMs))
+            }
+        }
+    }
+
+    /// The seal gate for a person's send into the group, from the last
+    /// judged reading of the group's head and the last complete mailbox
+    /// drain. `nowMs` is the caller's estimate of the delivery service's
+    /// time (its clock plus the skew it keeps); `mailboxQuiet` whether the
+    /// caller knows the mailbox holds nothing for this device. A group with
+    /// no active copy here answers ``SealGate/goUnverified``. Reads only.
+    public func sealGate(groupID: Data, nowMs: Int64, mailboxQuiet: Bool) throws -> SealGate {
+        try locked { handle in
+            var gate: UInt32 = 0
+            try withBytes(groupID) { group, groupLength in
+                try check(
+                    peachy_mls_group_seal_gate(
+                        handle, group, groupLength, nowMs, mailboxQuiet, &gate))
+            }
+            guard let answer = SealGate(rawValue: gate) else {
+                throw MLSError(code: .other(-2), message: "an unknown seal gate answer \(gate)")
+            }
+            return answer
+        }
+    }
+
+    /// A head read that ran to its end at `asOfMs` did not list this group's
+    /// head as moved: carry the group's in-step reading forward to that
+    /// time. Only for a read that asked for the heads moved since an earlier
+    /// read, reached its last page, asked from a time at or before the kept
+    /// reading's own, and named no head for this group. False: nothing
+    /// vouches for this copy, and the group's head must be read whole.
+    public func sealGateNoteUnmoved(groupID: Data, asOfMs: Int64) throws -> Bool {
+        try locked { handle in
+            var kept = false
+            try withBytes(groupID) { group, groupLength in
+                try check(
+                    peachy_mls_group_seal_gate_note_unmoved(
+                        handle, group, groupLength, asOfMs, &kept))
+            }
+            return kept
+        }
+    }
+
     /// Add a member from their published key package.
     ///
     /// The commit goes to every existing member; the Welcome goes to the
@@ -3555,6 +3767,49 @@ public final class MLSClient: @unchecked Sendable {
                 }
             }
             // A code this build does not know hands nothing over.
+            return OwnDeviceVerdict(rawValue: verdict) ?? .credentialRejected
+        }
+    }
+
+    /// Put `deviceId`, a row of this account's own device list, on this
+    /// device's approval chain when its approval verifies under a device
+    /// already on it: the evidence
+    /// ``checkOwnDeviceApproval(keyPackage:approverDeviceId:approvalSignature:)``
+    /// records for a key package, read from the row. Answers what
+    /// ``checkOwnDeviceKey(deviceId:deviceKey:approverDeviceId:approvalSignature:)``
+    /// answers; only `.approved` writes. Called for each live row of the
+    /// list, so a sibling's Welcome is drawn as one of this person's own
+    /// devices (docs/identity.md §What the adder checks). Throws only
+    /// for a caller bug or a closed client.
+    @discardableResult
+    public func vouchOwnDeviceKey(
+        deviceId: String,
+        deviceKey: Data,
+        approverDeviceId: String,
+        approvalSignature: Data
+    ) throws -> OwnDeviceVerdict {
+        try locked { handle in
+            var verdict: UInt32 = UInt32.max
+            try deviceId.withCString { device in
+                try approverDeviceId.withCString { approver in
+                    try withBytes(deviceKey) { key, keyLength in
+                        try withBytes(approvalSignature) { signature, signatureLength in
+                            try check(
+                                peachy_mls_vouch_own_device_key(
+                                    handle,
+                                    device,
+                                    key,
+                                    keyLength,
+                                    approver,
+                                    signature,
+                                    signatureLength,
+                                    &verdict
+                                )
+                            )
+                        }
+                    }
+                }
+            }
             return OwnDeviceVerdict(rawValue: verdict) ?? .credentialRejected
         }
     }

@@ -27,27 +27,27 @@ time it opens, so a web user trusts the server for content too
 
 The index is [docs/README.md](docs/README.md).
 
-### [Device identity](docs/identity.md) (Revision 2, 2026-11-22)
+### [Device identity](docs/identity.md) (Revision 3, 2026-11-26)
 
 This document describes how a Peachy device is identified: signing in, the
 device key, the server-signed credential an MLS leaf carries (`pdc1`, or a
 bot's `pdc3`), the account identity key, letting a new device in, and the
 security code two people compare.
 
-### [Delivery](docs/delivery.md) (Revision 2, 2026-11-22)
+### [Delivery](docs/delivery.md) (Revision 3, 2026-11-26)
 
 This document describes how a client moves sealed bytes through the Peachy
 server: conversation handles, the wrapped envelope, per-device mailboxes,
 commits and Welcomes, the KeyPackage directory, sealed media, and which
 builds the server serves.
 
-### [Sealed messages](docs/sealed-messages.md) (Revision 2, 2026-11-22)
+### [Sealed messages](docs/sealed-messages.md) (Revision 3, 2026-11-26)
 
 This document describes what a Peachy device puts inside an MLS group: the
 envelope, message frames, control frames, typing, the group's own state, and
 seating and removing devices.
 
-### [Message formats](docs/formats.md) (Revision 2, 2026-11-22)
+### [Message formats](docs/formats.md) (Revision 3, 2026-11-26)
 
 This document describes the golden tables that pin message frames,
 reactions, receipts, edits, deletes, the group's state and the security code
@@ -71,18 +71,18 @@ This document describes how a call's media keys come from the conversation's
 MLS epoch, how call signals are encoded and sealed, and the ringing every
 client runs.
 
-### [MLS core](docs/mls-core.md) (Revision 2, 2026-11-22)
+### [MLS core](docs/mls-core.md) (Revision 3, 2026-11-26)
 
 This document describes the MLS profile every Peachy client speaks
 (ciphersuite 0x004F, extensions, group policy, key packages) and the `mls/`
 workspace that implements it.
 
-### [Metadata](docs/metadata.md) (Revision 2, 2026-11-22)
+### [Metadata](docs/metadata.md) (Revision 3, 2026-11-26)
 
 This document describes what the Peachy server holds about private
 conversations, for how long, and what it never holds.
 
-### [Bots](docs/bots.md) (Revision 1, 2026-11-22)
+### [Bots](docs/bots.md) (Revision 2, 2026-11-26)
 
 This document describes bots: the bot credential, the chat's bot keys, how
 members address a bot leaf, the read notice, throttling, and the rules the

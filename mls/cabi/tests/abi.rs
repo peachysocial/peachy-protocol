@@ -6190,6 +6190,434 @@ fn a_stale_copy_is_told_to_rejoin_through_the_c_door() {
     }
 }
 
+/// THE SEAL GATE THROUGH THE C DOOR (docs/mls-core.md §The seal
+/// gate): the judge keeps a reading with the time the caller gave it, the
+/// gate answers from it, a later read carries it forward, and behind holds
+/// only once a drain is known.
+#[test]
+fn the_seal_gate_answers_through_the_c_door() {
+    let fixture = Fixture::new();
+    let ada = fixture.client(1, "actor-ada", "device-ada");
+    let bo = fixture.client(2, "actor-bo", "device-bo");
+    let group = b"cabi-seal-gate";
+    assert_eq!(
+        unsafe { peachy_mls_group_create(ada, group.as_ptr(), group.len()) },
+        PEACHY_MLS_OK
+    );
+    add_member_through_the_c_door(ada, bo, &[], group);
+    const T: i64 = 1_800_000_000_000;
+    let gate = |client: *mut PeachyMlsClient, now: i64, quiet: bool| -> u32 {
+        let mut answer = u32::MAX;
+        assert_eq!(
+            unsafe {
+                peachy_mls_group_seal_gate(
+                    client,
+                    group.as_ptr(),
+                    group.len(),
+                    now,
+                    quiet,
+                    &mut answer,
+                )
+            },
+            PEACHY_MLS_OK,
+            "{}",
+            last_error()
+        );
+        answer
+    };
+    let read = |client: *mut PeachyMlsClient, head: &(u64, Vec<u8>), as_of: i64, now: i64| -> u32 {
+        let mut step = u32::MAX;
+        assert_eq!(
+            unsafe {
+                peachy_mls_group_recovery_begin(client, group.as_ptr(), group.len(), &mut step)
+            },
+            PEACHY_MLS_OK
+        );
+        assert_eq!(step, PEACHY_MLS_RECOVERY_READ_HEAD);
+        assert_eq!(
+            unsafe {
+                peachy_mls_group_recovery_note_as_of(client, group.as_ptr(), group.len(), as_of)
+            },
+            PEACHY_MLS_OK,
+            "{}",
+            last_error()
+        );
+        assert_eq!(
+            unsafe {
+                peachy_mls_group_recovery_judge(
+                    client,
+                    group.as_ptr(),
+                    group.len(),
+                    PEACHY_MLS_HEAD_READ_CHECK,
+                    true,
+                    head.0,
+                    head.1.as_ptr(),
+                    head.1.len(),
+                    true,
+                    now,
+                    &mut step,
+                )
+            },
+            PEACHY_MLS_OK,
+            "{}",
+            last_error()
+        );
+        step
+    };
+    let unmoved = |client: *mut PeachyMlsClient, as_of: i64| -> bool {
+        let mut kept = false;
+        assert_eq!(
+            unsafe {
+                peachy_mls_group_seal_gate_note_unmoved(
+                    client,
+                    group.as_ptr(),
+                    group.len(),
+                    as_of,
+                    &mut kept,
+                )
+            },
+            PEACHY_MLS_OK,
+            "{}",
+            last_error()
+        );
+        kept
+    };
+
+    // Nothing judged yet; a time with no begin is refused.
+    assert_eq!(gate(bo, T, false), PEACHY_MLS_SEAL_GATE_READ_WANTED);
+    assert_eq!(
+        unsafe { peachy_mls_group_recovery_note_as_of(bo, group.as_ptr(), group.len(), T) },
+        PEACHY_MLS_ERR_INVALID_ARGUMENT
+    );
+    assert!(!unmoved(bo, T));
+
+    let level = head_of(bo, group);
+    assert_eq!(read(bo, &level, T, 1_000), PEACHY_MLS_RECOVERY_IN_STEP);
+    assert_eq!(gate(bo, T + 60_000, false), PEACHY_MLS_SEAL_GATE_GO);
+    assert_eq!(
+        gate(bo, T + 120_000, false),
+        PEACHY_MLS_SEAL_GATE_READ_WANTED
+    );
+    assert!(unmoved(bo, T + 100_000));
+    assert_eq!(gate(bo, T + 120_000, false), PEACHY_MLS_SEAL_GATE_GO);
+
+    // Ada moves on; Bo reads behind before any drain, then after one.
+    let mut commit = empty_buffer();
+    assert_eq!(
+        unsafe { peachy_mls_group_self_update(ada, group.as_ptr(), group.len(), &mut commit) },
+        PEACHY_MLS_OK,
+        "{}",
+        last_error()
+    );
+    let mut merged = 0u64;
+    assert_eq!(
+        unsafe {
+            peachy_mls_group_merge_pending_commit(ada, group.as_ptr(), group.len(), &mut merged)
+        },
+        PEACHY_MLS_OK
+    );
+    unsafe { peachy_mls_buffer_free(&mut commit) };
+    let ahead = head_of(ada, group);
+    assert_eq!(
+        read(bo, &ahead, T + 200_000, 2_000),
+        PEACHY_MLS_RECOVERY_BEHIND
+    );
+    assert_eq!(
+        gate(bo, T + 201_000, false),
+        PEACHY_MLS_SEAL_GATE_GO_UNVERIFIED
+    );
+    assert_eq!(gate(bo, T + 201_000, true), PEACHY_MLS_SEAL_GATE_HOLD);
+    assert!(!unmoved(bo, T + 201_000), "behind is not carried forward");
+    let mut owed = empty_buffer();
+    assert_eq!(
+        unsafe { peachy_mls_recovery_drain_complete(bo, 1_500, true, 2_100, &mut owed) },
+        PEACHY_MLS_OK
+    );
+    unsafe { peachy_mls_buffer_free(&mut owed) };
+    assert_eq!(
+        gate(bo, T + 202_000, false),
+        PEACHY_MLS_SEAL_GATE_READ_WANTED
+    );
+    assert_eq!(
+        read(bo, &ahead, T + 203_000, 2_200),
+        PEACHY_MLS_RECOVERY_BEHIND
+    );
+    assert_eq!(gate(bo, T + 204_000, false), PEACHY_MLS_SEAL_GATE_HOLD);
+
+    // A group not held, and a missing out pointer.
+    let mut answer = u32::MAX;
+    let other = b"cabi-seal-gate-other";
+    assert_eq!(
+        unsafe {
+            peachy_mls_group_seal_gate(bo, other.as_ptr(), other.len(), T, false, &mut answer)
+        },
+        PEACHY_MLS_OK
+    );
+    assert_eq!(answer, PEACHY_MLS_SEAL_GATE_GO_UNVERIFIED);
+    assert_eq!(
+        unsafe {
+            peachy_mls_group_seal_gate(
+                bo,
+                group.as_ptr(),
+                group.len(),
+                T,
+                false,
+                std::ptr::null_mut(),
+            )
+        },
+        PEACHY_MLS_ERR_INVALID_ARGUMENT
+    );
+    // An error never leaves a GO behind: a caller that started at 0 (GO)
+    // and skipped the status reads READ_WANTED.
+    let mut answer = PEACHY_MLS_SEAL_GATE_GO;
+    assert_eq!(
+        unsafe { peachy_mls_group_seal_gate(bo, std::ptr::null(), 4, T, false, &mut answer) },
+        PEACHY_MLS_ERR_INVALID_ARGUMENT
+    );
+    assert_eq!(answer, PEACHY_MLS_SEAL_GATE_READ_WANTED);
+    let mut answer = PEACHY_MLS_SEAL_GATE_GO;
+    assert_ne!(
+        unsafe {
+            peachy_mls_group_seal_gate(
+                std::ptr::null_mut(),
+                group.as_ptr(),
+                group.len(),
+                T,
+                false,
+                &mut answer,
+            )
+        },
+        PEACHY_MLS_OK
+    );
+    assert_eq!(answer, PEACHY_MLS_SEAL_GATE_READ_WANTED);
+    unsafe {
+        peachy_mls_client_free(ada);
+        peachy_mls_client_free(bo);
+    }
+}
+
+/// THE SENT RECORD THROUGH THE C DOOR (docs/mls-core.md §The sent
+/// record): the seal of a transcript message writes it, the caller notes the
+/// times, and a lost-mailbox rejoin marks it suspect, with the step itself
+/// what it always was.
+#[test]
+fn the_sent_record_is_kept_and_judged_through_the_c_door() {
+    let fixture = Fixture::new();
+    let ada = fixture.client(1, "actor-ada", "device-ada");
+    let bo = fixture.client(2, "actor-bo", "device-bo");
+    let group = b"cabi-sent-record";
+    assert_eq!(
+        unsafe { peachy_mls_group_create(ada, group.as_ptr(), group.len()) },
+        PEACHY_MLS_OK
+    );
+    add_member_through_the_c_door(ada, bo, &[], group);
+    let (bo_epoch, _) = head_of(bo, group);
+
+    let frame = b"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+    let said = b"\xff\x05{\"i\":\"0A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D\",\"t\":\"hi\",\"a\":[]}";
+    let record = |client: *mut PeachyMlsClient| -> serde_json::Value {
+        let mut json = empty_buffer();
+        assert_eq!(
+            unsafe {
+                peachy_mls_group_sent_record(
+                    client,
+                    group.as_ptr(),
+                    group.len(),
+                    frame.as_ptr(),
+                    frame.len(),
+                    &mut json,
+                )
+            },
+            PEACHY_MLS_OK,
+            "{}",
+            last_error()
+        );
+        let text = String::from_utf8(bytes_of(&json)).expect("utf-8");
+        unsafe { peachy_mls_buffer_free(&mut json) };
+        serde_json::from_str(&text).expect("json")
+    };
+    let due = |client: *mut PeachyMlsClient, now: i64| -> Vec<String> {
+        let mut ids = empty_buffer();
+        assert_eq!(
+            unsafe {
+                peachy_mls_group_sent_due(client, group.as_ptr(), group.len(), now, &mut ids)
+            },
+            PEACHY_MLS_OK,
+            "{}",
+            last_error()
+        );
+        let list = read_string_list(&bytes_of(&ids));
+        unsafe { peachy_mls_buffer_free(&mut ids) };
+        list
+    };
+
+    assert!(record(bo).is_null(), "nothing sealed yet");
+    let mut sealed = empty_buffer();
+    assert_eq!(
+        unsafe {
+            peachy_mls_group_encrypt_with_hint(
+                bo,
+                group.as_ptr(),
+                group.len(),
+                said.as_ptr(),
+                said.len(),
+                1,
+                &mut sealed,
+            )
+        },
+        PEACHY_MLS_OK
+    );
+    unsafe { peachy_mls_buffer_free(&mut sealed) };
+    let kept = record(bo);
+    assert_eq!(kept["epoch"].as_u64(), Some(bo_epoch));
+    assert_eq!(kept["state"], "unverified");
+    assert!(kept["serverAtMs"].is_null());
+
+    assert_eq!(
+        unsafe {
+            peachy_mls_group_sent_note_answer(
+                bo,
+                group.as_ptr(),
+                group.len(),
+                frame.as_ptr(),
+                frame.len(),
+                5_000_000,
+                0,
+            )
+        },
+        PEACHY_MLS_OK
+    );
+    assert_eq!(record(bo)["serverAtMs"].as_i64(), Some(5_000_000));
+    assert_eq!(
+        unsafe {
+            peachy_mls_group_commit_time_note(bo, group.as_ptr(), group.len(), bo_epoch, 4_000_000)
+        },
+        PEACHY_MLS_OK
+    );
+    assert_eq!(
+        unsafe {
+            peachy_mls_group_sent_note_in_step(bo, group.as_ptr(), group.len(), bo_epoch, 6_000_000)
+        },
+        PEACHY_MLS_OK
+    );
+    assert_eq!(
+        unsafe { peachy_mls_group_sent_judge(bo, group.as_ptr(), group.len(), 6_000_000) },
+        PEACHY_MLS_OK
+    );
+    assert_eq!(
+        record(bo)["state"],
+        "unverified",
+        "its epoch is still the copy's"
+    );
+    assert!(due(bo, 6_000_000).is_empty());
+
+    // Ada moves the group on and Bo's mailbox lost the commit: the step is
+    // REJOIN_LOST as ever, and the record at the abandoned epoch is suspect.
+    let mut commit = empty_buffer();
+    assert_eq!(
+        unsafe { peachy_mls_group_self_update(ada, group.as_ptr(), group.len(), &mut commit) },
+        PEACHY_MLS_OK,
+        "{}",
+        last_error()
+    );
+    let mut merged = 0u64;
+    assert_eq!(
+        unsafe {
+            peachy_mls_group_merge_pending_commit(ada, group.as_ptr(), group.len(), &mut merged)
+        },
+        PEACHY_MLS_OK
+    );
+    unsafe { peachy_mls_buffer_free(&mut commit) };
+    let (ahead_epoch, ahead) = head_of(ada, group);
+    assert_eq!(ahead_epoch, merged);
+    let mut step = u32::MAX;
+    assert_eq!(
+        unsafe { peachy_mls_group_recovery_begin(bo, group.as_ptr(), group.len(), &mut step) },
+        PEACHY_MLS_OK
+    );
+    assert_eq!(step, PEACHY_MLS_RECOVERY_READ_HEAD);
+    assert_eq!(
+        unsafe {
+            peachy_mls_group_recovery_judge(
+                bo,
+                group.as_ptr(),
+                group.len(),
+                PEACHY_MLS_HEAD_READ_LOST,
+                true,
+                ahead_epoch,
+                ahead.as_ptr(),
+                ahead.len(),
+                true,
+                7_000_000,
+                &mut step,
+            )
+        },
+        PEACHY_MLS_OK,
+        "{}",
+        last_error()
+    );
+    assert_eq!(step, PEACHY_MLS_RECOVERY_REJOIN_LOST);
+    assert_eq!(record(bo)["state"], "suspect");
+    assert_eq!(
+        due(bo, 7_000_000),
+        vec![String::from_utf8(frame.to_vec()).expect("utf-8")]
+    );
+
+    assert_eq!(
+        unsafe {
+            peachy_mls_group_sent_note_resent(
+                bo,
+                group.as_ptr(),
+                group.len(),
+                frame.as_ptr(),
+                frame.len(),
+            )
+        },
+        PEACHY_MLS_OK
+    );
+    let noted = record(bo);
+    assert_eq!(noted["state"], "resent");
+    assert_eq!(noted["resent"].as_u64(), Some(1));
+    assert_eq!(
+        unsafe {
+            peachy_mls_group_sent_forget(
+                bo,
+                group.as_ptr(),
+                group.len(),
+                frame.as_ptr(),
+                frame.len(),
+            )
+        },
+        PEACHY_MLS_OK
+    );
+    assert!(record(bo).is_null());
+
+    // A frame id that is not UTF-8, and a missing out-parameter, are refused.
+    let not_text = [0xFFu8, 0xFE];
+    assert_eq!(
+        unsafe {
+            peachy_mls_group_sent_forget(
+                bo,
+                group.as_ptr(),
+                group.len(),
+                not_text.as_ptr(),
+                not_text.len(),
+            )
+        },
+        PEACHY_MLS_ERR_INVALID_ARGUMENT
+    );
+    assert_eq!(
+        unsafe {
+            peachy_mls_group_sent_due(bo, group.as_ptr(), group.len(), 0, std::ptr::null_mut())
+        },
+        PEACHY_MLS_ERR_INVALID_ARGUMENT
+    );
+    unsafe {
+        peachy_mls_client_free(ada);
+        peachy_mls_client_free(bo);
+    }
+}
+
 /// The remote-flag door needs no client: a registry, the served bytes (none
 /// here, a null pointer allowed) and a context give every flag its compiled
 /// default, and a document that does not decode is refused.

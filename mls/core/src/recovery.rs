@@ -74,6 +74,10 @@ pub const STUCK_BEHIND_WINDOW_MS: i64 = 30 * 60_000;
 /// not open, unless a message sealed past the copy's epoch asks and the last
 /// read did not know of one.
 pub const UNOPENED_READ_EVERY_MS: i64 = 60_000;
+/// The remote flag that switches the stuck rule to evidence alone
+/// ([`StuckBehind::note_behind_ruled`]). Off, or never handed in
+/// ([`crate::Client::adopt_remote_flags`]): the clock rule stands too.
+pub const STRAND_ON_EVIDENCE_FLAG: &str = "sealed.strand_on_evidence";
 
 /// The Connect codes, in wire spelling, whose `SubmitCommit` refusal is worth
 /// a head read. Any other code says nothing about the copy.
@@ -209,7 +213,13 @@ pub enum HeadReadKind {
     SealedAhead = 1,
     /// After a lost mailbox (`FetchMailboxResponse.lost`), an envelope that
     /// opened for no group, or a hold that reached its cap: a copy behind
-    /// the head rejoins at once. Nothing else is judged.
+    /// the head rejoins at once, and a copy OFF the head's branch (the same
+    /// epoch under another verifier, or past a head it never came through)
+    /// rejoins as the fork check has it rejoin, backoff and all. An envelope
+    /// keyed by an epoch no copy here holds is the only trace a forked copy
+    /// leaves ([`crate::envelope::envelope_is_epoch_keyed`]): its group's
+    /// traffic opens for no group, so no message ever fails loudly enough
+    /// to ask for [`Self::Check`].
     Lost = 2,
 }
 
@@ -363,6 +373,12 @@ struct BehindRun {
 ///    could carry the copy up;
 /// 3. a reading that strands nothing is owed a second one after the next
 ///    complete drain that begins after it ([`Self::recheck_after_drain`]).
+///
+/// **On evidence alone** ([`Self::note_behind_ruled`], the remote flag
+/// [`STRAND_ON_EVIDENCE_FLAG`]): rule 1 is dropped. A reading strands the
+/// copy only by rule 2, a complete drain that began after the reading
+/// before it; time and count alone never do, so a copy catching up through
+/// a long drain is never forgotten for being slow.
 #[derive(Debug, Default, Clone)]
 pub struct StuckBehind {
     seen: BTreeMap<Vec<u8>, BehindRun>,
@@ -381,7 +397,33 @@ impl StuckBehind {
         now_ms: i64,
         last_drain_started_at_ms: Option<i64>,
     ) -> bool {
-        let stuck = self.judge(group_id, local_epoch, now_ms, last_drain_started_at_ms);
+        self.note_behind_ruled(
+            group_id,
+            local_epoch,
+            now_ms,
+            last_drain_started_at_ms,
+            false,
+        )
+    }
+
+    /// [`Self::note_behind`], under the rule the caller names:
+    /// `on_evidence` true strands only on a complete drain that began after
+    /// the reading before this one, at the same epoch (the type's docs).
+    pub fn note_behind_ruled(
+        &mut self,
+        group_id: &[u8],
+        local_epoch: u64,
+        now_ms: i64,
+        last_drain_started_at_ms: Option<i64>,
+        on_evidence: bool,
+    ) -> bool {
+        let stuck = self.judge(
+            group_id,
+            local_epoch,
+            now_ms,
+            last_drain_started_at_ms,
+            on_evidence,
+        );
         if stuck {
             self.owed.remove(group_id);
         } else {
@@ -396,6 +438,7 @@ impl StuckBehind {
         epoch: u64,
         now_ms: i64,
         last_drain_started_at_ms: Option<i64>,
+        on_evidence: bool,
     ) -> bool {
         let fresh = BehindRun {
             epoch,
@@ -416,6 +459,9 @@ impl StuckBehind {
         run.last_ms = now_ms;
         if drained_since {
             return true;
+        }
+        if on_evidence {
+            return false;
         }
         run.checks >= STUCK_BEHIND_CHECKS && now_ms.saturating_sub(run.first_ms) >= STUCK_BEHIND_MS
     }
@@ -443,12 +489,28 @@ impl StuckBehind {
     }
 }
 
+/// Whether a `behind` reading strands the copy: the run says so
+/// ([`StuckBehind::note_behind_ruled`]), or the read was made over a
+/// message sealed past the copy's epoch ([`HeadReadKind::SealedAhead`]),
+/// which strands on that one reading under either stuck rule: the commit
+/// that would carry the copy up came before that message and did not
+/// apply.
+pub fn behind_strands(stuck: bool, kind: HeadReadKind) -> bool {
+    stuck || kind == HeadReadKind::SealedAhead
+}
+
 /// What [`crate::Client::recovery_begin`] snapshot for one group.
 #[derive(Debug, Clone)]
 pub(crate) struct Probe {
     pub(crate) epoch: u64,
     pub(crate) verifier: [u8; 32],
     pub(crate) drain_mark: Option<i64>,
+    /// When the last complete drain the STORE knows of began, for the seal
+    /// gate's reading (`crate::seal_gate`): another process may have drained.
+    pub(crate) drain_seen: Option<i64>,
+    /// The delivery service's time of the head read, when the client gave
+    /// one ([`crate::Client::recovery_note_as_of`]).
+    pub(crate) as_of_ms: Option<i64>,
 }
 
 /// The driver's memory, one per [`crate::Client`].
@@ -520,6 +582,7 @@ impl crate::Client {
             return Ok(RecoveryStep::NoCopy);
         }
         let drain_mark = self.recovery.drain_mark;
+        let drain_seen = self.gate_drain_started();
         let epoch = self.epoch(group_id)?;
         let Some(verifier) = self.verifier_of_held(group_id)? else {
             return Ok(RecoveryStep::NoCopy);
@@ -530,9 +593,34 @@ impl crate::Client {
                 epoch,
                 verifier,
                 drain_mark,
+                drain_seen,
+                as_of_ms: None,
             },
         );
         Ok(RecoveryStep::ReadHead)
+    }
+
+    /// THE DELIVERY SERVICE'S TIME OF THE HEAD READ about to be judged: the
+    /// `as_of` of the `FetchConversationHead` answer the head came from, in
+    /// unix milliseconds. Call it between [`Self::recovery_begin`] and
+    /// [`Self::recovery_judge`]; the judge then keeps its reading for the
+    /// seal gate with that time (`crate::seal_gate`), and on a head that
+    /// names this copy's own verifier does what
+    /// [`Self::sent_note_in_step`] does with it. Zero or less, or a read
+    /// that carried no `as_of` (a read by handle): do not call it; the reading is then kept with no time,
+    /// which lets no send go as verified. Refused with
+    /// [`crate::Error::InvalidArgument`] when no `recovery_begin` came
+    /// first. In memory.
+    pub fn recovery_note_as_of(&mut self, group_id: &[u8], as_of_ms: i64) -> crate::Result<()> {
+        let Some(probe) = self.recovery.probes.get_mut(group_id) else {
+            return Err(crate::Error::invalid(
+                "recovery_note_as_of needs a recovery_begin for the group first",
+            ));
+        };
+        if as_of_ms > 0 {
+            probe.as_of_ms = Some(as_of_ms);
+        }
+        Ok(())
     }
 
     /// JUDGE A HEAD read since [`Self::recovery_begin`]: the fork check, the
@@ -561,7 +649,136 @@ impl crate::Client {
     /// head again. Refused with [`crate::Error::InvalidArgument`] when no
     /// `recovery_begin` came first. Under the store's write lock where it
     /// writes; flush after it (wasm).
+    ///
+    /// Beside the step, and changing none: a head that named this copy's
+    /// own verifier at its epoch raises the group's confirmed epoch, and a
+    /// `REJOIN_*` step marks the group's sent records while the copy is
+    /// still held (`crate::sent` §Judging). And the reading is kept for the
+    /// seal gate (`crate::seal_gate`): in step on such a head, behind when
+    /// the head is ahead of a copy that is kept.
+    ///
+    /// The stuck rule is read from the remote flags last handed in
+    /// ([`Self::adopt_remote_flags`]) at each call: with
+    /// [`STRAND_ON_EVIDENCE_FLAG`] on, a copy behind strands only after a
+    /// complete drain that began after the reading before
+    /// ([`StuckBehind`]).
     pub fn recovery_judge(
+        &mut self,
+        group_id: &[u8],
+        kind: HeadReadKind,
+        head: Option<&HeadReading>,
+        fresh: bool,
+        now_ms: i64,
+    ) -> crate::Result<RecoveryStep> {
+        let probe = self.recovery.probes.get(group_id).cloned();
+        let step = self.recovery_judge_step(group_id, kind, head, fresh, now_ms)?;
+        // A REAL MATCH, not an `IN_STEP` that proves nothing: the head is at
+        // the epoch the copy held when the read began and still holds, under
+        // the copy's own verifier.
+        let matched = step == RecoveryStep::InStep
+            && probe.as_ref().zip(head).is_some_and(|(probe, head)| {
+                head.epoch == probe.epoch && head.verifier.as_slice() == probe.verifier.as_slice()
+            })
+            && self.epoch(group_id).ok() == probe.as_ref().map(|probe| probe.epoch);
+        let kept = match (matched, &probe) {
+            (true, Some(probe)) => self.sent_note_confirmed(group_id, probe.epoch),
+            _ => {
+                let fork_shared = match (step, head) {
+                    (RecoveryStep::RejoinForked, Some(head)) => {
+                        Some(self.fork_shared_epoch(group_id, head))
+                    }
+                    _ => None,
+                };
+                self.sent_mark_rejoin(group_id, step, fork_shared, now_ms)
+            }
+        };
+        if let Err(err) = kept {
+            log::warn!("peachy-mls: could not keep a head reading for the sent records: {err}");
+        }
+        if let Some(probe) = &probe {
+            if let Err(err) = self.gate_keep_reading(group_id, step, matched, probe, head) {
+                log::warn!("peachy-mls: could not keep a head reading for the seal gate: {err}");
+            }
+        }
+        Ok(step)
+    }
+
+    /// The last epoch this copy can share with the branch of a `head` it
+    /// was judged FORKED against (`crate::sent` §Judging): the head's own
+    /// epoch when the head names the verifier this copy had there (the copy
+    /// ran ahead of a head it came through), else the epoch before it, and
+    /// `None` when there is none. A verifier this copy no longer keeps reads
+    /// as not its own.
+    fn fork_shared_epoch(&self, group_id: &[u8], head: &HeadReading) -> Option<u64> {
+        let own = head.verifier.len() == 32
+            && self
+                .provider
+                .peachy_storage()
+                .copy_verifiers(group_id)
+                .ok()
+                .is_some_and(|kept| {
+                    kept.iter().any(|(epoch, verifier)| {
+                        *epoch == head.epoch && verifier.as_slice() == head.verifier.as_slice()
+                    })
+                });
+        if own {
+            Some(head.epoch)
+        } else {
+            head.epoch.checked_sub(1)
+        }
+    }
+
+    /// Keep what [`Self::recovery_judge`] learned for the seal gate
+    /// (`crate::seal_gate` §What is kept). `matched`: the head named the
+    /// copy's own verifier at the epoch it held when the read began and
+    /// still holds.
+    fn gate_keep_reading(
+        &mut self,
+        group_id: &[u8],
+        step: RecoveryStep,
+        matched: bool,
+        probe: &Probe,
+        head: Option<&HeadReading>,
+    ) -> crate::Result<()> {
+        use crate::seal_gate::{HeadSaid, JudgedReading};
+        // Nothing was judged, or the copy is about to be forgotten (its
+        // reading goes with it).
+        if matches!(step, RecoveryStep::ReadAgain | RecoveryStep::NoCopy) || step.rejoins() {
+            return Ok(());
+        }
+        if matched {
+            if let Some(as_of) = probe.as_of_ms {
+                self.sent_note_in_step(group_id, probe.epoch, as_of)?;
+            }
+            return self.gate_note_judged(
+                group_id,
+                Some(JudgedReading {
+                    epoch: probe.epoch,
+                    verifier: probe.verifier,
+                    said: HeadSaid::InStep,
+                    as_of_ms: probe.as_of_ms,
+                    drain_seen_ms: probe.drain_seen,
+                }),
+            );
+        }
+        // BEHIND, of the copy as it is now: it may have moved while the
+        // head was read, and the head is still ahead of it.
+        let epoch = self.epoch(group_id)?;
+        let behind = head.is_some_and(|head| head.epoch > epoch);
+        let judged = match self.verifier_of_held(group_id)? {
+            Some(verifier) if behind => Some(JudgedReading {
+                epoch,
+                verifier,
+                said: HeadSaid::Behind,
+                as_of_ms: probe.as_of_ms,
+                drain_seen_ms: probe.drain_seen,
+            }),
+            _ => None,
+        };
+        self.gate_note_judged(group_id, judged)
+    }
+
+    fn recovery_judge_step(
         &mut self,
         group_id: &[u8],
         kind: HeadReadKind,
@@ -581,7 +798,8 @@ impl crate::Client {
         // A HEAD BELOW THE COPY from a read that may be older than it: the
         // server's head is at or past every epoch this copy reached through
         // it, so only a read begun after the snapshot can say it is below.
-        if kind != HeadReadKind::Lost && !fresh && head.is_some_and(|h| h.epoch < probe.epoch) {
+        // Every kind: a lost-mailbox read judges a fork too.
+        if !fresh && head.is_some_and(|h| h.epoch < probe.epoch) {
             return Ok(RecoveryStep::ReadAgain);
         }
         self.recovery.probes.remove(group_id);
@@ -610,16 +828,43 @@ impl crate::Client {
         };
 
         if kind == HeadReadKind::Lost {
-            // The lost-mailbox rule: a copy behind the head has lost the
-            // commits that would carry it up. Nothing else is judged here.
-            if verdict != HeadVerdict::Behind {
-                return Ok(RecoveryStep::InStep);
+            match verdict {
+                // The lost-mailbox rule: a copy behind the head has lost the
+                // commits that would carry it up.
+                HeadVerdict::Behind => {
+                    if self.has_saved_commit(group_id).unwrap_or(false) {
+                        return Ok(RecoveryStep::SettleFirst);
+                    }
+                    self.recovery.stuck.clear(group_id);
+                    return Ok(RecoveryStep::RejoinLost);
+                }
+                // A FORK IS A FORK, whatever sent the device to its heads.
+                // Since envelopes are keyed by the epoch, a copy on another
+                // branch opens none of its group's traffic, so nothing in
+                // that group ever fails and asks for the fork check; the
+                // read an unroutable envelope asks for (this kind) is the
+                // one reading such a copy gets. Judged below as the fork
+                // check judges it: a saved commit settled first, the fork
+                // backoff kept. (Read as `in_step`, a copy level with the
+                // head's epoch on another branch would never ask back in.)
+                HeadVerdict::Forked => {
+                    self.recovery.stuck.clear(group_id);
+                    if self.has_saved_commit(group_id).unwrap_or(false) {
+                        return Ok(RecoveryStep::SettleFirst);
+                    }
+                    if !self.recovery.forks.may_rejoin(group_id, now_ms) {
+                        log::warn!(
+                            "peachy-mls: off the group's head again soon after a rejoin; waiting"
+                        );
+                        return Ok(RecoveryStep::Backoff);
+                    }
+                    self.recovery.forks.note(group_id, now_ms);
+                    return Ok(RecoveryStep::RejoinForked);
+                }
+                HeadVerdict::Level | HeadVerdict::RolledBack => {
+                    return Ok(RecoveryStep::InStep);
+                }
             }
-            if self.has_saved_commit(group_id).unwrap_or(false) {
-                return Ok(RecoveryStep::SettleFirst);
-            }
-            self.recovery.stuck.clear(group_id);
-            return Ok(RecoveryStep::RejoinLost);
         }
 
         // Kept, whatever it answered, unless a fork rejoin is in its
@@ -644,11 +889,15 @@ impl crate::Client {
                 return Ok(RecoveryStep::RolledBack);
             }
             HeadVerdict::Behind => {
-                let stuck =
-                    self.recovery
-                        .stuck
-                        .note_behind(group_id, current, now_ms, probe.drain_mark);
-                if !stuck && kind != HeadReadKind::SealedAhead {
+                let on_evidence = self.remote_flags.value(STRAND_ON_EVIDENCE_FLAG) == Some(true);
+                let stuck = self.recovery.stuck.note_behind_ruled(
+                    group_id,
+                    current,
+                    now_ms,
+                    probe.drain_mark,
+                    on_evidence,
+                );
+                if !behind_strands(stuck, kind) {
                     return Ok(RecoveryStep::Behind);
                 }
                 // A settled copy of a governed group is HELD, not
@@ -698,13 +947,20 @@ impl crate::Client {
     /// came before this drain began, each handed out once: read each one's
     /// head now ([`HeadReadKind::Check`]). A copy truly behind has caught up
     /// by then and reads level; one this drain could not carry up is
-    /// stranded. Each counts as its group's minute's read. In memory.
+    /// stranded. Each counts as its group's minute's read. In memory, but
+    /// for one row: when a drain that is evidence began is also kept in the
+    /// store, for the seal gate and for a process that never drains
+    /// (`crate::seal_gate`), written only when it is later than the one
+    /// kept; flush after it (wasm).
     pub fn recovery_drain_complete(
         &mut self,
         started_at_ms: i64,
         evidence: bool,
         now_ms: i64,
     ) -> Vec<Vec<u8>> {
+        if evidence {
+            self.gate_note_drain(started_at_ms);
+        }
         self.recovery
             .drain_complete(started_at_ms, evidence, now_ms)
     }

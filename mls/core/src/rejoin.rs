@@ -300,6 +300,12 @@ pub struct SeatAskFacts {
     /// This device waits at its epoch at a commit it refused or that did
     /// not open.
     pub waits: bool,
+    /// Whether a commit this device took in since the ask ADDED the asking
+    /// device (`CommitOutcome::added` names it: a re-seat is a Remove and an
+    /// Add in one commit). `Some(false)`: the epoch may have moved, but the
+    /// asker is still on the leaf it asked from. `None`: the client does not
+    /// track it, and any move counts as the asker having landed.
+    pub landed: Option<bool>,
 }
 
 /// WHAT A DEVICE DOES WITH A SEAT ASK. In a group that is not governed, as
@@ -314,8 +320,18 @@ pub struct SeatAskFacts {
 /// | plain | held, epoch moved (it landed) | settled: confirm; unconfirmed: nothing |
 /// | `c` | held | settled: confirm; unconfirmed: nothing |
 /// | `c` | none | waiting at this epoch: answer (the asker sits on a branch this device's tree never took); otherwise nothing |
+///
+/// "Moved" is the asker having LANDED, which the epoch alone cannot say:
+/// another device's re-seat, a leaf update or a rename moves it too. When two
+/// devices of one person ask back into a group at once, re-seating the first
+/// moves the epoch, and a member reading the epoch alone drops the second as
+/// landed. A client that says whether a commit since the ask added the
+/// asking device (`landed`) is believed over the epoch.
 pub fn seat_ask_step(f: &SeatAskFacts) -> SeatAskStep {
-    let moved = f.current_epoch != f.ask_epoch;
+    let moved = match f.landed {
+        Some(landed) => landed,
+        None => f.current_epoch != f.ask_epoch,
+    };
     if !f.governed {
         return match (f.has_leaf, moved) {
             (false, _) => SeatAskStep::WelcomeAdd,
@@ -347,10 +363,29 @@ pub fn seat_ask_step(f: &SeatAskFacts) -> SeatAskStep {
 pub const RESYNC_ASK_EVERY_MS: u64 = 72_000_000;
 
 /// The retry ladder after a failed attempt (the server refused the join,
-/// or the only answers were below the head): at once, then 30 seconds,
-/// 5 minutes and an hour after the previous ask; after that
-/// [`RESYNC_ASK_EVERY_MS`].
-pub const RESYNC_RETRY_MS: [u64; 4] = [0, 30_000, 300_000, 3_600_000];
+/// or the only answers were below the head): [`RESYNC_RETRY_BASE_MS`] after
+/// the previous ask, doubling with each failure since the last landing, at
+/// most [`RESYNC_RETRY_CAP_MS`], each step stretched by up to a quarter by
+/// the caller's jitter; past [`RESYNC_RETRY_STEPS`] failures,
+/// [`RESYNC_ASK_EVERY_MS`]. Never "at once": a ladder whose first step is
+/// zero can ask again as fast as an answer comes back.
+pub const RESYNC_RETRY_BASE_MS: u64 = 30_000;
+
+/// The longest step of the retry ladder (an hour).
+pub const RESYNC_RETRY_CAP_MS: u64 = 3_600_000;
+
+/// How many failures the retry ladder covers before the 20-hour cadence:
+/// 30 s, 1, 2, 4, 8, 16 and 32 minutes, then an hour.
+pub const RESYNC_RETRY_STEPS: u8 = 8;
+
+/// The least time between two asks for one group, whatever the record says
+/// (a Welcome that left the copy unconfirmed makes a `c` ask due "now", and
+/// a landing starts the ladder over): no answer, refusal or landing can make
+/// a device ask for one group more often than this.
+pub const RESYNC_ASK_MIN_MS: u64 = 30_000;
+
+/// The most jitter stretches a retry step, in thousandths of the step.
+pub const RESYNC_JITTER_MAX_PERMILLE: u16 = 250;
 
 /// How long an unconfirmed copy asks every [`RESYNC_ASK_EVERY_MS`] before it
 /// asks weekly (30 days).
@@ -362,8 +397,11 @@ pub const RESYNC_WEEKLY_MS: u64 = 7 * 24 * 3_600_000;
 /// The facts [`resync_ask_due`] reads, all from a group's resync record.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ResyncDueFacts {
-    /// When the last ask went (unix ms); 0: never.
+    /// When the last ask went (unix ms); 0: never, or due again "now".
     pub last_ask_ms: u64,
+    /// When an ask for the group last actually went (unix ms), never reset;
+    /// 0: never. What [`RESYNC_ASK_MIN_MS`] counts from.
+    pub last_sent_ms: u64,
     /// Failed attempts since the last landing.
     pub retries: u8,
     /// A failure came after the last ask: the ladder's next step is due.
@@ -372,6 +410,11 @@ pub struct ResyncDueFacts {
     pub seat_joined_at_ms: Option<u64>,
     /// This device holds a settled copy it cannot follow.
     pub holds: bool,
+    /// How far this device stretches a retry step, in thousandths of the
+    /// step, at most [`RESYNC_JITTER_MAX_PERMILLE`] (more reads as that):
+    /// [`resync_jitter`], so devices that failed together do not ask
+    /// together.
+    pub jitter_permille: u16,
     /// Now (unix ms).
     pub now_ms: u64,
 }
@@ -383,6 +426,21 @@ pub struct ResyncDue {
     pub next_ms: u64,
 }
 
+/// The retry ladder's step after `retries` failures (at least one), jitter
+/// included: [`RESYNC_RETRY_BASE_MS`] doubling, capped, then
+/// [`RESYNC_ASK_EVERY_MS`].
+fn resync_retry_step(retries: u8, jitter_permille: u16) -> u64 {
+    let retries = retries.max(1);
+    if retries > RESYNC_RETRY_STEPS {
+        return RESYNC_ASK_EVERY_MS;
+    }
+    let step = RESYNC_RETRY_BASE_MS
+        .saturating_mul(1u64 << u32::from(retries - 1))
+        .min(RESYNC_RETRY_CAP_MS);
+    let jitter = u64::from(jitter_permille.min(RESYNC_JITTER_MAX_PERMILLE));
+    step.saturating_add(step.saturating_mul(jitter) / 1000)
+}
+
 /// WHEN A DEVICE ASKS AGAIN (docs/delivery.md §A device back in by
 /// itself):
 ///
@@ -391,8 +449,11 @@ pub struct ResyncDue {
 /// | never asked | now |
 /// | an unconfirmed copy (a `c` ask) | 20 h after the last ask; weekly once it joined 30 days ago |
 /// | a settled copy held behind | 20 h after the last ask |
-/// | no copy, a failure since the last ask | the ladder: at once, 30 s, 5 min, 1 h after the previous ask by retries so far, then 20 h |
+/// | no copy, a failure since the last ask | the ladder: 30 s after the previous ask, doubling with each failure to an hour, jittered, then 20 h |
 /// | no copy otherwise | 20 h after the last ask |
+///
+/// And never within [`RESYNC_ASK_MIN_MS`] of the last ask that went
+/// (`last_sent_ms`), whatever the rest says.
 pub fn resync_ask_due(f: &ResyncDueFacts) -> ResyncDue {
     let after = if f.last_ask_ms == 0 {
         0
@@ -405,24 +466,37 @@ pub fn resync_ask_due(f: &ResyncDueFacts) -> ResyncDue {
     } else if f.holds || !f.failed {
         RESYNC_ASK_EVERY_MS
     } else {
-        usize::from(f.retries)
-            .checked_sub(1)
-            .and_then(|step| RESYNC_RETRY_MS.get(step).copied())
-            .unwrap_or(if f.retries == 0 {
-                0
-            } else {
-                RESYNC_ASK_EVERY_MS
-            })
+        resync_retry_step(f.retries, f.jitter_permille)
     };
-    let next_ms = if f.last_ask_ms == 0 {
+    let mut next_ms = if f.last_ask_ms == 0 {
         f.now_ms
     } else {
         f.last_ask_ms.saturating_add(after)
     };
+    if f.last_sent_ms != 0 {
+        next_ms = next_ms.max(f.last_sent_ms.saturating_add(RESYNC_ASK_MIN_MS));
+    }
     ResyncDue {
         due: f.now_ms >= next_ms,
         next_ms,
     }
+}
+
+/// THE JITTER one device puts on one group's retry step
+/// ([`ResyncDueFacts::jitter_permille`]): SHA-256 of "peachy resync jitter
+/// v1", the group, the device and the failures so far, read as a number
+/// from 0 to [`RESYNC_JITTER_MAX_PERMILLE`]. Steady for one step, so the
+/// schedule a device reads twice agrees with itself, and different between
+/// devices and between steps.
+pub fn resync_jitter(group: &[u8], device: &str, retries: u8) -> u16 {
+    let mut h = Sha256::new();
+    h.update(b"peachy resync jitter v1");
+    h.update((group.len() as u64).to_be_bytes());
+    h.update(group);
+    h.update(device.as_bytes());
+    h.update([retries]);
+    let d = h.finalize();
+    u16::from_be_bytes([d[0], d[1]]) % (RESYNC_JITTER_MAX_PERMILLE + 1)
 }
 
 /// Whether `plaintext` is a CONFIRM FRAME: a JSON object whose `peachy` is
@@ -439,6 +513,55 @@ pub fn is_resync_confirm(plaintext: &[u8]) -> bool {
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// THE DROP: two devices ask at once, the first is re-seated, the epoch
+    /// moves, and the second (still on the leaf it asked from) would be
+    /// dropped by every member as "landed". A client that says no commit
+    /// since the ask added the asker keeps the ask alive.
+    #[test]
+    fn an_epoch_that_moved_for_another_device_does_not_drop_the_ask() {
+        let facts = |landed: Option<bool>| SeatAskFacts {
+            has_leaf: true,
+            ask_epoch: 7,
+            current_epoch: 8,
+            settled: true,
+            landed,
+            ..SeatAskFacts::default()
+        };
+        // A client that does not track it: as before, any move drops.
+        assert_eq!(seat_ask_step(&facts(None)), SeatAskStep::Drop);
+        // The epoch moved, the asker did not land: still replaced.
+        assert_eq!(
+            seat_ask_step(&facts(Some(false))),
+            SeatAskStep::WelcomeReplace
+        );
+        // It landed: dropped, so nobody replaces the leaf it just took.
+        assert_eq!(seat_ask_step(&facts(Some(true))), SeatAskStep::Drop);
+        // Landed at an epoch this device has not moved from (its own commit
+        // seated it): dropped all the same.
+        let own = SeatAskFacts {
+            current_epoch: 7,
+            ..facts(Some(true))
+        };
+        assert_eq!(seat_ask_step(&own), SeatAskStep::Drop);
+        // Governed: a committing device replaces it; landed, it is confirmed.
+        let governed = |landed: Option<bool>| SeatAskFacts {
+            governed: true,
+            commits_here: true,
+            ..facts(landed)
+        };
+        assert_eq!(
+            seat_ask_step(&governed(Some(false))),
+            SeatAskStep::WelcomeReplace
+        );
+        assert_eq!(seat_ask_step(&governed(Some(true))), SeatAskStep::Confirm);
+        // A device with no leaf is added whatever moved.
+        let unseated = SeatAskFacts {
+            has_leaf: false,
+            ..facts(Some(false))
+        };
+        assert_eq!(seat_ask_step(&unseated), SeatAskStep::WelcomeAdd);
+    }
 
     const A: &str = "aaaaaaaa-0000-4000-8000-000000000000";
     const B: &str = "bbbbbbbb-0000-4000-8000-000000000000";
@@ -542,35 +665,158 @@ mod tests {
         assert_ne!(first("p"), first("q"));
     }
 
+    fn due_at(
+        last: u64,
+        retries: u8,
+        failed: bool,
+        seat: Option<u64>,
+        holds: bool,
+        now: u64,
+    ) -> ResyncDue {
+        resync_ask_due(&ResyncDueFacts {
+            last_ask_ms: last,
+            last_sent_ms: last,
+            retries,
+            failed,
+            seat_joined_at_ms: seat,
+            holds,
+            jitter_permille: 0,
+            now_ms: now,
+        })
+    }
+
     #[test]
-    fn the_ladder_then_every_twenty_hours_then_weekly() {
-        let at = |last, retries, failed, seat, holds, now| {
-            resync_ask_due(&ResyncDueFacts {
-                last_ask_ms: last,
-                retries,
-                failed,
-                seat_joined_at_ms: seat,
-                holds,
-                now_ms: now,
-            })
-        };
-        assert!(at(0, 0, false, None, false, 5).due);
-        assert_eq!(at(1000, 1, true, None, false, 1000).next_ms, 1000);
-        assert_eq!(at(1000, 2, true, None, false, 1000).next_ms, 31_000);
-        assert_eq!(at(1000, 4, true, None, false, 1000).next_ms, 3_601_000);
+    fn the_ladder_doubles_to_an_hour_then_every_twenty_hours_then_weekly() {
+        assert!(due_at(0, 0, false, None, false, 5).due);
+        let steps: Vec<u64> = (1..=RESYNC_RETRY_STEPS)
+            .map(|r| due_at(1000, r, true, None, false, 1000).next_ms - 1000)
+            .collect();
         assert_eq!(
-            at(1000, 5, true, None, false, 1000).next_ms,
+            steps,
+            [30_000, 60_000, 120_000, 240_000, 480_000, 960_000, 1_920_000, 3_600_000]
+        );
+        assert_eq!(
+            due_at(1000, RESYNC_RETRY_STEPS + 1, true, None, false, 1000).next_ms,
             1000 + RESYNC_ASK_EVERY_MS
         );
         assert_eq!(
-            at(1000, 1, false, None, false, 1000).next_ms,
+            due_at(1000, u8::MAX, true, None, false, 1000).next_ms,
+            1000 + RESYNC_ASK_EVERY_MS
+        );
+        assert_eq!(
+            due_at(1000, 1, false, None, false, 1000).next_ms,
             1000 + RESYNC_ASK_EVERY_MS
         );
         let day31 = 31 * 24 * 3_600_000;
         assert_eq!(
-            at(day31, 0, false, Some(1), false, day31).next_ms,
+            due_at(day31, 0, false, Some(1), false, day31).next_ms,
             day31 + RESYNC_WEEKLY_MS
         );
+    }
+
+    /// THE FAST-FAILURE SHAPE, held off: every answer comes back below the
+    /// head (or the join is refused) a moment after the ask goes. The old
+    /// ladder's first step was "at once", and a landing or a Welcome that
+    /// zeroes `last_ask_ms` started it over. Run ten minutes of that, with
+    /// a failure three seconds after every ask and the schedule polled every
+    /// second, and count the asks.
+    #[test]
+    fn answers_below_the_head_every_three_seconds_never_loop() {
+        let mut now: u64 = 1_800_000_000_000;
+        let end = now + 10 * 60_000;
+        let (mut last_ask, mut last_sent, mut retries, mut failed) = (0u64, 0u64, 0u8, false);
+        let mut asks: Vec<u64> = Vec::new();
+        while now < end {
+            let due = resync_ask_due(&ResyncDueFacts {
+                last_ask_ms: last_ask,
+                last_sent_ms: last_sent,
+                retries,
+                failed,
+                seat_joined_at_ms: None,
+                holds: false,
+                jitter_permille: resync_jitter(b"g", "d", retries),
+                now_ms: now,
+            });
+            if due.due {
+                asks.push(now);
+                last_ask = now;
+                last_sent = now;
+                failed = false;
+            } else if last_sent != 0 && now == last_sent + 3_000 {
+                // The answer: below the head, or the join refused.
+                retries = retries.saturating_add(1);
+                failed = true;
+                // Every fourth one lands and is knocked out again: the
+                // landing starts the ladder over, and the Welcome that
+                // follows says "due now".
+                if retries % 4 == 0 {
+                    retries = 0;
+                    last_ask = 0;
+                }
+            }
+            now += 1_000;
+        }
+        for pair in asks.windows(2) {
+            assert!(
+                pair[1] - pair[0] >= RESYNC_ASK_MIN_MS,
+                "two asks {} ms apart",
+                pair[1] - pair[0]
+            );
+        }
+        assert!(asks.len() <= 20, "{} asks in ten minutes", asks.len());
+    }
+
+    #[test]
+    fn no_ask_within_the_floor_of_the_last_one_that_went() {
+        // A Welcome left the copy unconfirmed and zeroed `last_ask_ms`: the
+        // `c` ask waits out the floor of the ask that just went.
+        let f = ResyncDueFacts {
+            last_ask_ms: 0,
+            last_sent_ms: 10_000,
+            seat_joined_at_ms: Some(11_000),
+            now_ms: 12_000,
+            ..Default::default()
+        };
+        assert_eq!(
+            resync_ask_due(&f),
+            ResyncDue {
+                due: false,
+                next_ms: 40_000
+            }
+        );
+        assert!(
+            resync_ask_due(&ResyncDueFacts {
+                now_ms: 40_000,
+                ..f
+            })
+            .due
+        );
+    }
+
+    #[test]
+    fn jitter_stretches_a_step_by_at_most_a_quarter_and_differs_by_device() {
+        let step = |j| {
+            resync_ask_due(&ResyncDueFacts {
+                last_ask_ms: 1000,
+                last_sent_ms: 1000,
+                retries: 2,
+                failed: true,
+                jitter_permille: j,
+                now_ms: 1000,
+                ..Default::default()
+            })
+            .next_ms
+                - 1000
+        };
+        assert_eq!(step(0), 60_000);
+        assert_eq!(step(250), 75_000);
+        assert_eq!(step(u16::MAX), 75_000);
+        let all: std::collections::BTreeSet<u16> = (0..64)
+            .map(|d| resync_jitter(b"group", &format!("device-{d}"), 1))
+            .collect();
+        assert!(all.iter().all(|j| *j <= RESYNC_JITTER_MAX_PERMILLE));
+        assert!(all.len() > 16, "jitter barely varies: {all:?}");
+        assert_eq!(resync_jitter(b"g", "d", 3), resync_jitter(b"g", "d", 3));
     }
 
     #[test]

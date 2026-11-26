@@ -14,6 +14,143 @@ with the platform `protocol`
 ([The protocol floor](delivery.md#the-protocol-floor)). Ask it at start-up:
 that answer, not this file, is the live source.
 
+## 2026-11-25: the seal gate, and a stuck rule on evidence alone
+
+Doors added to the core, none changed. Nothing on the wire changes and
+nothing is refused. With the remote flag below off, the recovery driver
+answers every step it answered before.
+
+- **The seal gate.** `recovery_judge` now keeps its last reading of each
+  group's head in the core's store, and `recovery_drain_complete` when the
+  last complete mailbox drain began. `seal_gate(group_id, now_ms,
+  mailbox_quiet)` answers from those, before a person's send is sealed:
+  `GO`, `GO_UNVERIFIED`, `HOLD` or `READ_WANTED`
+  ([The seal gate](mls-core.md#the-seal-gate); table
+  [seal-gate.json](formats.md#seal-gatejson)). `recovery_note_as_of` gives
+  the judge the head read's `as_of`, and `seal_gate_note_unmoved` carries an
+  in-step reading forward after a `moved_since` read that did not list the
+  group. The gate reads no head, and a head read is never made at the send.
+  **Do:** nothing. A client that wants the gate calls `recovery_note_as_of`
+  between the begin and the judge, and asks `seal_gate` before sealing a
+  person's send.
+- **A stuck rule on evidence alone.** A core handed the remote flag
+  `sealed.strand_on_evidence` as on strands a copy that reads `behind` only
+  when a complete mailbox drain began after the reading before it. Three
+  readings over five minutes no longer do. A message sealed past the copy's
+  epoch still strands it on one reading
+  ([Group recovery](mls-core.md#group-recovery); tables
+  `stuckBehindOnEvidence` and `sealedAhead` of
+  [commit-refusal.json](formats.md#commit-refusaljson)). **Do:** nothing. A
+  client that never hands the flag in keeps the rule it had.
+- **The sent record, three corrections.** An in-step head reading cleans a
+  record only when it began at least 120 seconds after the record's receive
+  time, since a commit is stamped when its transaction begins and seen by a
+  head read only once it ends. A fork rejoin first lowers the group's
+  confirmed epoch to the last epoch the copy can share with the head's
+  branch. And a commit's receive time is kept only when a record of the
+  group sits below it ([The sent record](mls-core.md#the-sent-record)).
+  **Do:** nothing.
+
+## 2026-11-25: the core keeps a record of what a device sent
+
+Doors added to the core, none changed. Nothing on the wire changes and
+nothing is refused.
+
+- **The sent record.** When the core seals a transcript message (hint 1) it
+  keeps the frame's id and the epoch it was first sealed at, and a client can
+  note the delivery service's receive times of its sends and of the commits
+  it applies. From those the core judges which of the device's own messages
+  were sealed behind the group's head
+  ([The sent record](mls-core.md#the-sent-record); table
+  [redelivery.json](formats.md#redeliveryjson)). The core re-sends nothing.
+  **Do:** nothing. A client that wants the records judged calls
+  `commit_time_note` with each commit's `received_at` and `sent_note_answer`
+  with each send's.
+
+## 2026-11-25: a sweep of only the heads that moved, and a commit's own time
+
+Two fields added, none removed. Nothing is refused.
+
+- **`FetchConversationHeadRequest.moved_since` (4) and
+  `FetchConversationHeadResponse.as_of` (3).** A sweep says when it read, and
+  a sweep handed that time back returns only the heads that moved since, less
+  a two-minute margin
+  ([FetchConversationHead](delivery.md#fetchconversationhead)). **Do:**
+  nothing, unless you want cheaper head checks: then follow the four rules
+  there, above all that a head absent from a delta is not proof of being in
+  step.
+- **`SubmitCommitResponse.received_at` (6).** The time the server took the
+  commit, the same one recipients read on its envelope. **Do:** nothing.
+
+## 2026-11-25: a bot quotes earlier messages as a person does
+
+No field added or removed; what a bot sends changed.
+
+- **A bot may quote an earlier message.** In its own chat `r` names any
+  message it holds there, with `b: true`, not only the one it answers; in a
+  group `r` names the top-level parent of the quoted message's thread, with
+  `b` when it is also sent to the chat, as a person's Reply in a thread does
+  ([Its own person-to-bot chat](bots.md#its-own-person-to-bot-chat)).
+  **Do:** nothing new: these are ordinary reply frames, and a quote whose
+  parent your device doesn't hold is drawn as any reply's is.
+
+## 2026-11-25: a bot's answer in its own chat quotes only when it must
+
+No field added or removed; what a bot sends changed.
+
+- **A bot answers its own chat with a plain frame.** Its answer there has
+  no `r` while the message it answers is still the newest the person sent,
+  and names that message in `r` (with `b: true`) once they have sent more
+  since; the bot may choose either way
+  ([Its own person-to-bot chat](bots.md#its-own-person-to-bot-chat)).
+  **Do:** nothing new: take a bot's frame there with or without `r`, as you
+  already take its posts.
+
+## 2026-11-25: retired devices are placed for, and never named
+
+No field added or removed; what the server answers changed.
+
+- **A retired device is placed for.** `SendSealed` and `SubmitCommit` place
+  entries for a device marked retired like any other, and list it in
+  `placement`; it drains them once it updates
+  ([Retired devices](delivery.md#retired-devices)).
+- **`retired_device_ids` is always empty.**
+  **Do:** never remove a leaf only because its build is retired; act on
+  `stale_device_ids` alone.
+
+## 2026-11-24: recovery rules, nothing on the wire
+
+Client behavior only; no byte two builds exchange changed.
+
+- **A lost-mailbox head read judges a fork.** `recovery_judge` with
+  `HeadReadKind::Lost`, for a copy on another branch at the head's epoch
+  (whose group's envelopes open for nothing), answers `REJOIN_FORKED`
+  (`BACKOFF`, `SETTLE_FIRST`, `READ_AGAIN` as for a check)
+  ([A message that will not open](delivery.md#a-message-that-will-not-open)).
+- **`seatAskStep` takes `landed`**, optional: whether a commit since the ask
+  added the asking device. Given, it replaces the epoch comparison
+  ([Rejoin with a sealed seat ask](delivery.md#rejoin-with-a-sealed-seat-ask)).
+- **The asker asks again** and members answer in rank order (same
+  section), and an opened conversation reads its head after ten minutes
+  rather than a week
+  ([A commit the server refuses](delivery.md#a-commit-the-server-refuses)).
+- **The resync ladder never asks at once.** `resyncAskDue` after a failure
+  waits 30 s, doubling to an hour, then 20 h (was: at once, 30 s, 5 min,
+  1 h), and no ask for a group goes within 30 s of the last one that went.
+  The door takes `lastSentMs` and `jitter` (thousandths, up to 250),
+  both optional ([The asker](delivery.md#the-asker)).
+- **`vouch_own_device_key`**, a new door (C, wasm and Swift): it puts a
+  sibling on this device's approval chain from its own `ListDevices` row,
+  when the row's approval verifies under a key already on the chain.
+  **Do:** hand the core each live row of your own device list, after
+  forgetting the removed ones, repeating while a pass adds one; otherwise a
+  sibling's Welcome re-seating this device is drawn as a device that isn't
+  one of the person's own
+  ([What the adder checks](identity.md#what-the-adder-checks)).
+- **A lane frame is owed one mark.** A client that reads the same reaction,
+  edit or delete again sends no second delivered mark for it
+  ([Receipts](sealed-messages.md#receipts)).
+
 ## 2026-11-22: peachy-protocol 0.3.0
 
 The core is `peachy-mls-core` 0.3.0, and its C ABI version is 3. Unless an

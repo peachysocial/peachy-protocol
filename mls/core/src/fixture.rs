@@ -48,7 +48,12 @@
 //! `"stamp"`, which replays `mls/fixtures/stamps.json` against
 //! [`crate::stamps`], or `"keytrans"`, which replays
 //! `mls/fixtures/keytrans.json` against `peachy-keytrans`' client side
-//! (the case carries the file's `verifier` too). A
+//! (the case carries the file's `verifier` too), or `"redelivery"`, which
+//! replays `mls/fixtures/formats/redelivery.json` against [`crate::sent`],
+//! or `"seal_gate"`, which replays `mls/fixtures/formats/seal-gate.json`
+//! against [`crate::seal_gate`], or `"stuck_behind"`, which replays two
+//! tables of `mls/fixtures/formats/commit-refusal.json` against
+//! [`crate::recovery`]. A
 //! **kind** and not a
 //! second C function, deliberately: `peachy_mls_fixture_evaluate_case` is
 //! already declared in the committed header, already wrapped by Swift, Kotlin
@@ -114,6 +119,16 @@ mod stamp_cases;
 
 /// `mls/fixtures/keytrans.json`, the `"keytrans"` kind.
 mod keytrans_cases;
+
+/// `mls/fixtures/formats/redelivery.json`, the `"redelivery"` kind.
+mod redelivery_cases;
+
+/// `mls/fixtures/formats/seal-gate.json`, the `"seal_gate"` kind.
+mod seal_gate_cases;
+
+/// Two tables of `mls/fixtures/formats/commit-refusal.json`, the
+/// `"stuck_behind"` kind.
+mod stuck_behind_cases;
 
 /// The fixture format this build understands.
 ///
@@ -300,11 +315,14 @@ pub fn evaluate_case_json(case_json: &str) -> Result<String> {
         Some("capabilities") => capability_cases::evaluate_capabilities_case(case_json),
         Some("stamp") => stamp_cases::evaluate_stamp_case(case_json),
         Some("keytrans") => keytrans_cases::evaluate_keytrans_case(case_json),
+        Some("redelivery") => redelivery_cases::evaluate_redelivery_case(case_json),
+        Some("seal_gate") => seal_gate_cases::evaluate_seal_gate_case(case_json),
+        Some("stuck_behind") => stuck_behind_cases::evaluate_stuck_behind_case(case_json),
         Some(other) => Err(Error::invalid(format!(
             "unknown case kind {other:?}; known: rules, credential, device_link, account_store, \
              roster, join_request, call, welcome_frame, carried_commit, device_seal, \
              typing, resend_commitment, client_refusals, remote_flags, capabilities, stamp, \
-             keytrans"
+             keytrans, redelivery, seal_gate, stuck_behind"
         ))),
     }
 }

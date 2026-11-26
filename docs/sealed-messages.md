@@ -2,7 +2,7 @@
 # Sealed messages
 
 **Status:** describes the protocol as implemented by the `peachy-protocol`
-0.3.0 release. **Revision:** 2, 2026-11-22. **Editor:** Peachy Social, Inc.
+0.3.0 release. **Revision:** 3, 2026-11-26. **Editor:** Peachy Social, Inc.
 
 This document specifies what a Peachy device puts inside an MLS group: the
 envelope every sealed byte travels in, the plaintext of an application
@@ -615,6 +615,28 @@ commitment = SHA-256("peachy resend author v1"
   `wrong_group`, `not_sealed`, `not_the_author`, `no_commitment`,
   `not_asked`, `already_held`. An accepted answer replaces a quotation
   ([History shares](#history-shares)).
+
+**A frame that arrives again.** The same transcript frame (one sender, one
+`i`) MAY reach a device in more than one envelope. A receiver:
+
+- MUST file at most one row per (sender, `i`) in a group, and MUST NOT file
+  again a frame it deleted or let expire.
+- When a frame opens that it has not filed, MUST compute the commitment of
+  (group, the MLS sender's actor, `i`) and, if a commitment it kept for an
+  unopened envelope of that group equals it and that envelope's placeholder
+  still stands, MUST place the message in that placeholder's seat, under
+  the unopened envelope's id and at its time, and end its ask. It MUST NOT also file
+  the message under the new envelope. Zeros and a frame with no `i` equal
+  nothing.
+- MUST check an answer that is for this device and from the committed author
+  against the frames it has filed before drawing anything: if the answer's
+  `i` from that sender is already filed under another envelope, or was
+  deleted or expired here, it removes the placeholder and files nothing.
+- MUST NOT show a frame or an answer whose placeholder stands at or before
+  the time the chat was cleared on this account.
+- MUST ask for one message at most 3 times. An ask MAY be made again only
+  after this device is seated again in the group, or after a commit that
+  adds a device to it; a commit that only updates a leaf does not count.
 
 Fixture: `mls/fixtures/formats/resend.json` (`acceptCases`,
 `commitmentCases`).
@@ -1567,9 +1589,16 @@ back is drawn against it
 ### Blocked accounts
 
 A block is a `contact` record in the person's account store
-([Account store](account-store.md)), and only the blocker's devices enforce
-it: a blocked person with a session can still fetch the blocker's
-KeyPackages, add the blocker to a group and send to the blocker's devices.
+([Account store](account-store.md)). A block kept on the blocker's devices
+is enforced only by them: a blocked person with a session can still fetch
+the blocker's KeyPackages, add the blocker to a group and send to the
+blocker's devices. A block the person also applies across Peachy
+([`acrossPeachy`](account-store.md)) closes the directory between the two:
+`FetchKeyPackages` and `ListPeopleDevices` answer each as having no device
+for the other, and a signed-in `SubmitCommit` from one MUST NOT carry a
+Welcome for the other ([SubmitCommit](delivery.md#submitcommit)). A
+sessionless send names no sender and goes as before; the block's new access
+key reaches the blocked person only in a conversation they still share.
 
 - A device MUST identify the sender of anything it opens by the sender's leaf
   credential, never by a payload field.

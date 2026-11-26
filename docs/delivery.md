@@ -2,7 +2,7 @@
 # Delivery
 
 **Status:** describes the protocol as implemented by the `peachy-protocol`
-0.3.0 release. **Revision:** 2, 2026-11-22. **Editor:** Peachy Social, Inc.
+0.3.0 release. **Revision:** 3, 2026-11-26. **Editor:** Peachy Social, Inc.
 
 This document specifies how a client moves sealed bytes through the Peachy
 server: conversation handles, the wrapped envelope, the per-device mailbox,
@@ -437,7 +437,7 @@ own devices alone
    KeyPackages). Pairs that fail are dropped with no error, and are absent
    from `placement` ([Placement](#placement)). Device ids that do
    not exist or are revoked come back in `stale_device_ids`. A device marked
-   retired gets nothing and comes back in `retired_device_ids`
+   retired is placed for like any other, and `retired_device_ids` is empty
    ([Retired devices](#retired-devices)).
 
 The server then stores the payload once, with one mailbox entry per accepted
@@ -461,7 +461,7 @@ shows as `Device.revocation`) or a lapsed credential (see
 #### Placement
 
 `placement.device_ids` lists the devices this call gave a mailbox entry, and
-no others: never a device dropped in step 5, a stale or retired device, or a
+no others: never a device dropped in step 5, a stale device, or a
 throttled bot device ([Throttling](bots.md#throttling)). The server always
 sets `placement`; a typing frame's list is empty. A retry answered by its
 retry key ([Idempotency](#idempotency)) answers what the first call placed,
@@ -623,22 +623,35 @@ Server behavior:
    ([A refused add](#submitcommit)). Every Welcome MUST name a package
    that device published, which the server checks
    ([A Welcome names a package its device published](#a-welcome-names-a-package-its-device-published)).
+   A signed-in commit's Welcome to a person with whom the caller has a
+   block across Peachy, either way, is refused the same way, as a device
+   that is not live.
 4. Lock the head. No head: `not_found` ("no such conversation"). A head at
    another epoch: `failed_precondition`, but for a rewind, taken below the
    head ([Rewinding a wedged head](#rewinding-a-wedged-head)). `SHA-256(send_key)` not equal to the
    head's verifier, or a send key that is not 32 bytes: `permission_denied`
    ("not allowed").
-   Then the handle's commit budget, and each Welcome's person's
-   ([Welcomes are metered per person](#welcomes-are-metered-per-person)): a
-   short one is `resource_exhausted`, naming the Welcomes of every person
-   whose bucket is short, and nothing is placed or charged.
+   Then the handle's commit budget (`resource_exhausted`). Each Welcome's
+   person's budget
+   ([Welcomes are metered per person](#welcomes-are-metered-per-person)) is
+   charged just before the lock, once the head as it stands has proved the
+   send key (for a rewind, the verifier log's row at its epoch, under a head
+   above it): a short one is `resource_exhausted`, naming the Welcomes of
+   every person whose bucket is short, and nothing is placed or charged. A
+   caller who cannot prove the key is charged nothing and is answered by the
+   lock alone, never from a bucket. A commit refused after the
+   charge gives every seat back. A commit whose Welcomes charge a seat and
+   that reaches the lock uncharged, because it was sent before the commit ahead of it had
+   moved the head, is `failed_precondition` and moves nothing: a client
+   MUST NOT submit a commit with Welcomes before the answer to the one
+   before it, and handles this refusal as any `failed_precondition`.
 5. Move the head to `epoch + 1` with `next_verifier`. Mark the group-photo
    objects in `meta_object_keys` taken, so the sweep keeps them; one minted
    with a session is left as it was ([Abandon, delete](#abandon-delete)).
 
 6. Place the commit (`MAILBOX_KIND_COMMIT`) for every accepted recipient
-   device **except** the devices that receive a Welcome, and except a device
-   marked retired, which comes back in `retired_device_ids`. Place each
+   device **except** the devices that receive a Welcome; a device marked
+   retired is placed for like any other. Place each
    Welcome (`MAILBOX_KIND_WELCOME`) for its one device.
 7. Poke every account given an entry with `STATE_DOMAIN_MAILBOX`. A commit
    made with a session also pokes the caller's account with
@@ -672,8 +685,11 @@ key transparency proofs block. The API reads no request over 80 MiB
 several commits.
 
 The response is `SubmitCommitResponse { seq, epoch, stale_device_ids,
-stale_revocations, retired_device_ids }`, where `epoch` is the new epoch and
-`seq` equals it. Commits are not metered per recipient; Welcomes are, per person
+stale_revocations, retired_device_ids, received_at }`, where `epoch` is the
+new epoch and `seq` equals it, and `received_at` is when the server took the
+commit, to the second: the one every recipient reads on the commit's mailbox
+envelope. The head keeps only its hour. An answer without `received_at` is
+read as no time. Commits are not metered per recipient; Welcomes are, per person
 ([Welcomes are metered per person](#welcomes-are-metered-per-person)).
 
 **On success** the committer merges its staged commit
@@ -893,6 +909,29 @@ reuse one sweep for 30 seconds, but MUST judge a head below its local epoch
 only on a sweep begun after it read that epoch
 ([A commit the server refuses](#a-commit-the-server-refuses)).
 
+**Only the heads that moved.** A sweep's answer carries `as_of`, the server's
+clock when it read the page, to the second. A sweep with `moved_since` set
+returns only the heads that last moved in or after the hour which that time,
+less a margin of two minutes, falls in; everything else about the sweep is
+the same, and it still names no conversation, since the same pages go to
+every caller with the same time. A head carries the hour its commit's
+transaction began in, never the second
+([The verifier log](metadata.md#the-verifier-log)), and shows only once that
+transaction ends; the margin is what finds a commit that was in flight
+across the top of an hour while the last sweep read. A client:
+
+- hands back the `as_of` of the **first** page of its last sweep that ran to
+  the end, the same value on every page of the new one, and keeps a new
+  `as_of` only once that sweep has reached its last page;
+- sweeps everything (no `moved_since`) the first time and whenever its kept
+  time is more than a day old;
+- treats an answer with no `as_of` as a sweep of everything;
+- MUST NOT take a head that is absent from a delta as proof its copy is in
+  step, unless it already judged that copy in step at its present epoch on
+  an earlier reading. Absent means only "did not move since".
+
+`moved_since` beside `handles` is `invalid_argument`.
+
 **By handle**, `FetchConversationHead { handles }`, is sessionless and metered
 per IP. At most 500 handles (`invalid_argument` otherwise). Handles that are
 not 32 bytes are ignored; unknown handles are absent from the answer. A
@@ -1069,7 +1108,10 @@ group opens is acknowledged and dropped. A version 3 one may also be sealed
 at an epoch this device's copy never reached, so the client MUST then check
 every group it holds against its head, as after a lost mailbox
 ([Retention](#retention)), and SHOULD do so at most once every ten minutes.
-The envelope itself is acknowledged.
+The envelope itself is acknowledged. That check also judges a fork: a copy
+on another branch at the head's own epoch opens none of its group's
+envelopes, so this is the only reading it gets, and `forked` rejoins under
+the backoff below ([A commit the server refuses](#a-commit-the-server-refuses)).
 
 Before acknowledging a version 3 message envelope (mailbox kind MLS) that
 opened for no group, the client hands it to its core to keep
@@ -1119,7 +1161,7 @@ open with no commit of its own in flight, taking the head from a sweep
 ([FetchConversationHead](#fetchconversationhead)).
 
 A client also runs it when a conversation is opened whose head it last read
-a week ago or more, never for the copy it holds, or at a time its clock now
+ten minutes ago or more, never for the copy it holds, or at a time its clock now
 places in the future (`note_head_read` / `last_head_read` in `mls/core`,
 kept with the copy, not during a fork backoff), under the once-a-minute limit
 per group and at most one sweep per ten minutes.
@@ -1130,7 +1172,10 @@ per group and at most one sweep per ten minutes.
   more than 30 minutes apart start over), or once after a message sealed past
   its epoch, it rejoins as for `forked`. A
   `behind` reading that strands nothing is read again after the next complete
-  drain begun after it, outside the once-a-minute limit.
+  drain begun after it, outside the once-a-minute limit. A device whose core
+  was handed the remote flag `sealed.strand_on_evidence` as on drops the
+  three-readings rule: only the drain strands a copy, and a message sealed
+  past its epoch ([Group recovery](mls-core.md#group-recovery)).
 - **`forked`** rejoins: forget the group, ask back in.
 - **Rolled back** keeps the copy (`head_rolled_back` in `mls/core`). Within
   the last 64 epochs the copy keeps verifiers for (`COPY_VERIFIERS_KEPT`), the
@@ -1202,9 +1247,21 @@ signing key over `statement`. `mls/fixtures/join-request.json` pins it.
    that actor is not a current member.
 3. Decide against the tree:
    - **add** when device `d` holds no leaf;
-   - **replace** when it holds a leaf and the local epoch has not moved since
+   - **replace** when it holds a leaf and the asker has not landed since
      this device drained the ask;
    - **drop** otherwise.
+
+   The asker has landed when a commit this device took in since the ask
+   added the asking device. A client that does not track that reads any
+   move of its local epoch as a landing (`seatAskStep`, fact `landed`),
+   which drops the ask of a second device whenever another's re-seat moved
+   the epoch first; the asker's next ask covers it (below).
+
+   Where no rule says who commits (a group that is not governed), a
+   member's device SHOULD wait its rank before a Welcome (`resyncAnswerRank`
+   over the tree: two ranks at once, each later one 20 seconds after the one
+   before, a device past the eighth after all of them) and judge the ask
+   again when its turn comes.
 
    In a governed group (`seatAskStep`), where a committing device would add
    or replace, any other answers by resync at its rank
@@ -1264,6 +1321,13 @@ opens and becomes a placeholder and a resend ask to its author. The reseating
 member walks its kept epochs from the newest down and stops at the first it
 holds no secret for, whose adds it does not know, or whose commit added the
 device being reseated. A plain add carries no gap block.
+
+**The asker asks again.** An ask can land in every mailbox and seat nobody:
+its members were away, dropped it, or lost their commit's race. A device
+still out of a group that is not governed SHOULD send a new ask (a new
+proof) 2 minutes after the last, doubling to an hour, each wait spread by a
+quarter either way, until a Welcome lands. A governed group's asks follow
+[The asker](#the-asker).
 
 **A rejoin forgets MLS state, not history.** `forget_group` drops the
 group's secrets and tree; the conversation and its placeholders stay. Once
@@ -1346,7 +1410,7 @@ People. Then, against the head the client reads:
 |---|---|---|
 | holds an unconfirmed copy | settled, at the joined or the current context | the signer confirms the copy |
 | holds no copy | at the head (`SHA-256(send_key)` is the head's verifier) | it joins at once, own-scope, unstamped; settled answers at the head that agree confirm it |
-| holds no copy | below the head, not waiting | dropped; the ask is due again at once |
+| holds no copy | below the head, not waiting | dropped; the ask is due again on the retry ladder |
 | any | below the head, settled and waiting | kept; when Need people's kept answers agree (same context, tree and send key) and this account is an admin whose stamp key the answer's state names, it joins by a stamped rewind, replacing an unconfirmed copy if one is held, settled from the start |
 | holds a settled copy it cannot follow | at the head, settled | kept; when Need people's kept answers agree, an own-scope join replaces the copy, settled from the start |
 
@@ -1359,7 +1423,16 @@ own device key, if one is left), merged at once and submitted in a version 2
 envelope of kind 2 with the answer's epoch and send key, own-scope and
 unstamped but for the rewind. A refused submit forgets that copy
 (`resync_refused`), keeps the epoch mark where it stood, and the ask is due
-again at once, then after 30 seconds, 5 minutes and an hour.
+again on the retry ladder: 30 seconds after the previous ask, doubling with
+each failure since the last landing to an hour (1, 2, 4, 8, 16, 32 minutes),
+each step stretched by up to a quarter by a jitter drawn from the group, the
+device and the step (`resync_jitter`), then every 20 hours. Never at once:
+whatever the record says (a Welcome that leaves the copy unconfirmed makes a
+`c` ask due now, and a landing starts the ladder over), no two asks for one
+group go within 30 seconds of each other (`RESYNC_ASK_MIN_MS`). An ask a
+client could not send (no device list, nobody to address, the send refused)
+is never noted to the core, which keeps it due, so the client holds that
+group back on the same ladder of its own until one goes.
 
 #### Confirming a copy
 
@@ -1386,7 +1459,7 @@ welcomed by its own person's trusted device. Any other Welcome into a group
 governed by the Welcome's state or by this device's own records, to a device
 holding a resync record, seats it unconfirmed: the record and its kept
 answers stay, its signer counts as one confirmation when People names them,
-and a `c` ask is due at once. An unconfirmed copy's state is never the state
+and a `c` ask is due at once, 30 seconds after the last ask at the earliest. An unconfirmed copy's state is never the state
 the rejoin rule judges a later Welcome against.
 
 An unconfirmed copy speaks only for itself: no account-store record is
@@ -1539,8 +1612,12 @@ durable. A payload is deleted when its last entry is.
 1. Fetch a page.
 2. Process each envelope in order: open it, apply it, and make the result
    durable.
-3. Acknowledge what it processed, in one call, only after step 2 is durable,
-   and no sooner than the page's floor ([The ack's floor](#the-acks-floor)).
+3. Acknowledge what it processed, only after step 2 is durable for every id
+   named, and no sooner than the page's floor ([The ack's floor](#the-acks-floor)).
+   A client MAY make a long page durable and acknowledge it in chunks, in
+   page order, each after its own step 2 (the web client closes a chunk at
+   25 envelopes or 1 second), so a reload loses at most a chunk; every chunk's
+   acknowledgment still waits for the page's floor.
 4. If an envelope was **held**, stop: do not acknowledge it or anything after
    it, and try again on the next drain.
 5. Otherwise, while `more`, go to 1. A page followed by another fetch MUST be
@@ -1587,7 +1664,7 @@ looks at the page, the client MUST draw the page's floor, uniformly between 1 an
 and MUST NOT acknowledge the page sooner than that after the answer. It
 acknowledges it at the floor, or once step 2 is durable if that takes
 longer. The rule holds for every page, whatever it holds. The last page's
-acknowledgement MAY go after the drain has otherwise finished; a drain that
+acknowledgment MAY go after the drain has otherwise finished; a drain that
 starts before it lands meets those envelopes again, already processed, and
 acknowledges them at its own page's floor.
 
@@ -1644,7 +1721,9 @@ On `lost`, the client MUST:
 3. **Wait** for a member's device to re-seat it with `replace_member`, and join
    on the Welcome.
 
-Groups where the device is not behind are kept.
+Groups where the device is not behind are kept, but for one the head shows
+`forked` ([A commit the server refuses](#a-commit-the-server-refuses)), which
+rejoins as there.
 
 ## Welcome semantics
 
@@ -1706,16 +1785,22 @@ is a package of the Welcome's recipient device that the directory handed
 out: consumed, or that device's last-resort package. The server counts a
 Welcome that names no such package, and still places it.
 
+A taken package is deleted minutes after its take; in its place the server
+keeps SHA-256 of the device id and the ref, with the hour, for one to two
+hours, so a Welcome submitted late still binds.
+
 It does not bind a Welcome to its commit, nor a package to whoever fetched
-it, and keeps no refs.
+it, and records no ref a Welcome names.
 
 ### Welcomes are metered per person
 
 Each `SubmitCommit` charges every person it welcomes one seat, however many
-of their devices it names, all or none, after the head has proved the send
-key, from buckets a server restart does not refill. The bucket's row,
-written in the commit's transaction, ties the person to the conversation
-until it reads full again, at most about two hours
+of their devices it names, all or none, from buckets a server restart does
+not refill. The server charges them
+just before the commit's transaction, in statements of their own, once the
+head as it stands has proved the send key, and gives them back if the commit
+is then refused. While a bucket reads below full, at most about two hours,
+its row can tie the person to the conversation
 ([The verifier log](metadata.md#the-verifier-log)).
 
 | Who commits | Bucket | Size |
@@ -2027,6 +2112,12 @@ Each `FetchedKeyPackage` carries `user_id`, `device_id`, `ciphersuite`,
 `key_package`, `key_package_ref` and `used_last_resort`. Two concurrent
 callers never receive the same ordinary package.
 
+A person with whom the caller has a block across Peachy, either way, is
+answered as an account with no device: no package and nothing in
+`devices_without_packages`
+([Blocked accounts](sealed-messages.md#blocked-accounts)). A block kept only
+on the blocker's devices is never the server's to see.
+
 Fetching is metered per (caller, person) and per caller, and is
 `resource_exhausted` beyond it. A caller fetching its own account's packages
 skips the per-person meter. Across both doors, at most 80 fetches naming
@@ -2047,9 +2138,9 @@ NOT fall back to `FetchKeyPackages`.
 
 `ListPeopleDevices { user_ids }` needs a session: 1 to 128 user ids, and for
 each, in the order named, `{ user_id, device_ids }`, the devices
-`FetchKeyPackages` would hand a package each, with no package spent; a bot or
-an unknown account answers none. It addresses a seat ask to people a device
-holds no tree of ([A device back in by itself](#a-device-back-in-by-itself)).
+`FetchKeyPackages` would hand a package each, with no package spent; a bot,
+an unknown account and a person blocked across Peachy either way answer
+none. It addresses a seat ask to people a device holds no tree of ([A device back in by itself](#a-device-back-in-by-itself)).
 Each person listed counts toward the caller's daily people cap shared with
 `FetchKeyPackages` (once within a minute), plus one token per person per
 caller, and per (caller, person) three at once and then one a minute; the
@@ -2411,25 +2502,26 @@ build number of the minimum it fell below (public, never the device's own
 build). While a device is marked, and its platform's minimum is still at or
 above that number:
 
-- **It is sent nothing.** A sender that names it gets nothing placed for it,
-  as for a revoked device. A Welcome to it is still placed, so a device that
-  updates can be seated by a commit already in flight.
-- **Senders are told.** `SendSealed` and `SubmitCommit` answer with
-  `retired_device_ids`. A current device removes such a leaf only through
-  the core's `remove_stale_leaf`, where `stale_leaf_removable` allows a
-  removal without a signed revocation (another live leaf of the same person,
-  or a lapsed credential), with no row in the transcript. A person's last leaf
-  stays until 56 days past its credential's expiry
-  (`EXPIRED_LEAF_GRACE_SECONDS`), when every client evicts it anyway, and any
-  leaf goes on the account's signed revocation. These are the remover's rules
-  ([Revocation reaches a seated leaf through the roster](identity.md#revocation-reaches-a-seated-leaf-through-the-roster)).
-  A client forgets each id ten minutes after it was last told.
-- **Nobody seats it again.** Its key packages are not handed out.
+- **It is placed for.** A sender that names it gets an entry placed for it,
+  commits and messages as for any device, under the ordinary 30-day
+  retention, and a Welcome to it is placed. It cannot drain while its build
+  is refused; once it updates it drains what waited, as a build that reads
+  everything it was sent.
+- **Senders are not told.** `retired_device_ids` is always empty, in
+  `SendSealed` and `SubmitCommit` answers alike, and a retired device never
+  comes back in `stale_device_ids`: it is the person's live device, and its
+  leaf stays. A client that still acts on the list removes such a leaf only
+  through the core's `remove_stale_leaf`, and forgets each id ten minutes
+  after it was last told.
+- **Nobody seats it in a new group.** Its key packages are not handed out,
+  and `ListPeopleDevices` leaves it out.
 
-Retired ids travel apart from `stale_device_ids`, which a client may keep
-for as long as it runs. An updated device's first served call clears the
-mark; it finds itself behind or removed and asks back in with the ordinary
-seat ask (envelope kind 3).
+An updated device's first served call clears the mark, and the clear owes
+it a lost mailbox once, on the first fetch with nothing older left in its
+mailbox
+([The client contract on `behind_retention`](#the-client-contract-on-behind_retention)):
+it reads every group's head, keeps a copy that is level, and asks back into
+one that is behind with the ordinary seat ask (envelope kind 3).
 
 **What a current device drops.** A frame a retired device seals after its leaf
 is gone is refused as not from a member (code 17), and a version 1 envelope

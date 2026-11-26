@@ -180,6 +180,13 @@ export type MlsRecoveryStep =
     | "rejoin_forked" | "rejoin_stuck" | "rejoin_lost" | "backoff"
     | "no_copy" | "read_again" | "read_head" | "settle_first" | "hold";
 
+/** What the seal gate says to do with a person's send (`sealGate`;
+ *  docs/mls-core.md §The seal gate): seal it; seal it and leave its
+ *  sent record unverified (start a mailbox drain); hold it while the copy
+ *  catches up; or wait a short, bounded time for a head read already in
+ *  flight, then seal as for `"go_unverified"`. */
+export type MlsSealGate = "go" | "go_unverified" | "hold" | "read_wanted";
+
 /** Why a head was read (`recoveryJudge`): the fork check, the fork check
  *  with a message sealed past the copy known, or a lost mailbox. */
 export type MlsHeadReadKind = "check" | "sealed_ahead" | "lost";
@@ -519,6 +526,10 @@ extern "C" {
     pub type GroupIdsJs;
     #[wasm_bindgen(typescript_type = "MlsRecoveryStep")]
     pub type MlsRecoveryStepJs;
+    #[wasm_bindgen(typescript_type = "MlsSealGate")]
+    pub type MlsSealGateJs;
+    #[wasm_bindgen(typescript_type = "string[]")]
+    pub type FrameIdsJs;
     #[wasm_bindgen(typescript_type = "Uint8Array[]")]
     pub type ProposalsJs;
     #[wasm_bindgen(typescript_type = "{ actorId: string; deviceId: string }[]")]
@@ -1638,6 +1649,37 @@ impl MlsClient {
         })
     }
 
+    /// Put `deviceId`, a row of this account's own device list, on this
+    /// device's approval chain when the row's approval verifies under a
+    /// device already on it: the evidence `checkOwnDeviceApproval` records,
+    /// read from the row (`Client::vouch_own_device_key`). Answers what
+    /// `checkOwnDeviceKey` answers; only `approved` writes. Called for each
+    /// live row of the list, so a sibling's Welcome is drawn as one of this
+    /// person's own devices (docs/identity.md §What the adder
+    /// checks). Throws only on a closed client; an `approved` answer
+    /// writes, so `await flush()` after it.
+    #[wasm_bindgen(js_name = vouchOwnDeviceKey)]
+    pub fn vouch_own_device_key(
+        &mut self,
+        device_id: &str,
+        device_key: &[u8],
+        approver_device_id: &str,
+        approval_signature: &[u8],
+    ) -> Result<MlsOwnDeviceVerdictJs, JsError> {
+        live()?;
+        let verdict = self.inner.vouch_own_device_key(
+            device_id,
+            device_key,
+            approver_device_id,
+            approval_signature,
+        );
+        to_js(&OwnDeviceVerdictDto {
+            code: verdict.code(),
+            name: verdict.name(),
+            seats: verdict.seats(),
+        })
+    }
+
     /// Remember the device that let this one in, as this device learned it
     /// while taking the account key (the box opened under `signingKey`).
     /// Call it once, right after the account key is accepted from an
@@ -2554,6 +2596,9 @@ impl MlsClient {
     /// A mailbox drain that began at `startedAtMs` ran to the end. `evidence`
     /// false: its first page came on the stream. Answers the groups owed a
     /// second head reading now (kind `"check"`), each handed out once.
+    /// When a drain that is evidence began is also kept in the store, for
+    /// the seal gate and for the tabs that never drain: `await flush()`
+    /// after it.
     #[wasm_bindgen(js_name = recoveryDrainComplete)]
     pub fn recovery_drain_complete(
         &mut self,
@@ -2569,6 +2614,213 @@ impl MlsClient {
             out.push(&Uint8Array::from(id.as_slice()));
         }
         Ok(JsValue::from(out).unchecked_into())
+    }
+
+    // ---- The sent record (docs/mls-core.md §The sent record) ---------------
+    //
+    // Which of this device's own messages were sealed behind the group's
+    // head. Bookkeeping only: nothing here sends or changes what any other
+    // method answers. The core writes a record itself when it seals a
+    // transcript message (`encryptWithHint`, hint 1).
+
+    /// The delivery service answered the send of the frame `frameId` in the
+    /// group: `serverAtMs` is the receive time in its answer, kept only when
+    /// the record has none, and `untilMs` when the record ends (the chat's
+    /// timer), never later than 14 days after the first time the core has
+    /// for it. Zero or less for either: not given. A frame with no record changes
+    /// nothing. `await flush()` after it.
+    #[wasm_bindgen(js_name = sentNoteAnswer)]
+    pub fn sent_note_answer(
+        &mut self,
+        group_id: &[u8],
+        frame_id: &str,
+        server_at_ms: f64,
+        until_ms: f64,
+    ) -> Result<(), JsError> {
+        live()?;
+        let server_at = millis_arg(server_at_ms, "serverAtMs")?;
+        let until = millis_arg(until_ms, "untilMs")?;
+        self.inner
+            .sent_note_answer(group_id, frame_id, server_at, until)
+            .map_err(throw)
+    }
+
+    /// The message with `frameId` was deleted or expired on this device: its
+    /// sent record goes. A frame with no record changes nothing. `await
+    /// flush()` after it.
+    #[wasm_bindgen(js_name = sentForget)]
+    pub fn sent_forget(&mut self, group_id: &[u8], frame_id: &str) -> Result<(), JsError> {
+        live()?;
+        self.inner.sent_forget(group_id, frame_id).map_err(throw)
+    }
+
+    /// The delivery service's receive time of a commit this copy applied:
+    /// `epochAfter` is the epoch the commit led to, `receivedAtMs` the
+    /// mailbox envelope's receive time, or for this device's own commit the
+    /// one in the submit's answer. The first time noted for an epoch stands;
+    /// the newest 64 epochs are kept, across `forgetGroup`. A commit that no
+    /// sent record of the group sits below is not kept. `await flush()`
+    /// after it.
+    #[wasm_bindgen(js_name = commitTimeNote)]
+    pub fn commit_time_note(
+        &mut self,
+        group_id: &[u8],
+        epoch_after: f64,
+        received_at_ms: f64,
+    ) -> Result<(), JsError> {
+        live()?;
+        if !(epoch_after.is_finite() && epoch_after >= 0.0 && epoch_after.fract() == 0.0) {
+            return Err(JsError::new(
+                "invalid argument: the epoch is not a whole number",
+            ));
+        }
+        let received_at = millis_arg(received_at_ms, "receivedAtMs")?;
+        self.inner
+            .commit_time_note(group_id, epoch_after as u64, received_at)
+            .map_err(throw)
+    }
+
+    /// The head reading that confirmed this copy at `epoch` began at
+    /// `readBeganAtMs`: call it after `recoveryJudge` answers `"in_step"`,
+    /// with the epoch the copy held when the read began. Kept only when the
+    /// judge found the head naming this copy's own verifier at that epoch;
+    /// otherwise it changes nothing. `await flush()` after it.
+    #[wasm_bindgen(js_name = sentNoteInStep)]
+    pub fn sent_note_in_step(
+        &mut self,
+        group_id: &[u8],
+        epoch: f64,
+        read_began_at_ms: f64,
+    ) -> Result<(), JsError> {
+        live()?;
+        if !(epoch.is_finite() && epoch >= 0.0 && epoch.fract() == 0.0) {
+            return Err(JsError::new(
+                "invalid argument: the epoch is not a whole number",
+            ));
+        }
+        let began = millis_arg(read_began_at_ms, "readBeganAtMs")?;
+        self.inner
+            .sent_note_in_step(group_id, epoch as u64, began)
+            .map_err(throw)
+    }
+
+    /// Judge the sent records of the group against the copy held now, or
+    /// for a forgotten group the last epoch it held, and drop the ones past
+    /// their end at `nowMs`. `await flush()` after it.
+    #[wasm_bindgen(js_name = sentJudge)]
+    pub fn sent_judge(&mut self, group_id: &[u8], now_ms: f64) -> Result<(), JsError> {
+        live()?;
+        let now = millis_arg(now_ms, "nowMs")?;
+        self.inner.sent_judge(group_id, now).map_err(throw)
+    }
+
+    /// The frame `frameId` was sealed again for the people it first went to:
+    /// a suspect record counts one more, and is done at three. Any other
+    /// record, or none, changes nothing.
+    /// `await flush()` after it.
+    #[wasm_bindgen(js_name = sentNoteResent)]
+    pub fn sent_note_resent(&mut self, group_id: &[u8], frame_id: &str) -> Result<(), JsError> {
+        live()?;
+        self.inner
+            .sent_note_resent(group_id, frame_id)
+            .map_err(throw)
+    }
+
+    /// The frame ids (lowercased) of the group's suspect sent records not
+    /// past their end at `nowMs`, oldest first, at most 100. Reads only; it judges nothing
+    /// (`sentJudge`).
+    #[wasm_bindgen(js_name = sentDue)]
+    pub fn sent_due(&self, group_id: &[u8], now_ms: f64) -> Result<FrameIdsJs, JsError> {
+        live()?;
+        let now = millis_arg(now_ms, "nowMs")?;
+        let out = Array::new();
+        for id in self.inner.sent_due(group_id, now).map_err(throw)? {
+            out.push(&JsValue::from_str(&id));
+        }
+        Ok(JsValue::from(out).unchecked_into())
+    }
+
+    /// The sent record of the frame `frameId` in the group, as JSON:
+    /// `{"epoch","sealedAtMs","serverAtMs","untilMs","state","resent"}`,
+    /// with `serverAtMs` null until noted and `state` one of `unverified`,
+    /// `clean`, `suspect`, `resent` or `done`; undefined when none is kept.
+    /// Reads only.
+    #[wasm_bindgen(js_name = sentRecord)]
+    pub fn sent_record(&self, group_id: &[u8], frame_id: &str) -> Result<Option<String>, JsError> {
+        live()?;
+        Ok(self
+            .inner
+            .sent_record(group_id, frame_id)
+            .map_err(throw)?
+            .map(|record| record.to_json()))
+    }
+
+    // ---- The seal gate (docs/mls-core.md §The seal gate) -------------
+    //
+    // Whether this device knows its copy of a group is level with the
+    // group's head, asked before a person's send is sealed. The gate reads
+    // no head and holds nothing: it answers from what the recovery driver
+    // kept in the store, which every tab on the store reads.
+
+    /// The delivery service's time of the head read about to be judged (the
+    /// `asOf` of the answer the head came from): call it between
+    /// `recoveryBegin` and `recoveryJudge`, which then keeps its reading
+    /// for the seal gate with that time and, on a head that names this
+    /// copy's own verifier, does what `sentNoteInStep` does with it. For a
+    /// read that carried no `asOf`, do not call it. Throws when no begin
+    /// came first. In memory.
+    #[wasm_bindgen(js_name = recoveryNoteAsOf)]
+    pub fn recovery_note_as_of(&mut self, group_id: &[u8], as_of_ms: f64) -> Result<(), JsError> {
+        live()?;
+        let as_of = millis_arg(as_of_ms, "asOfMs")?;
+        self.inner
+            .recovery_note_as_of(group_id, as_of)
+            .map_err(throw)
+    }
+
+    /// The seal gate for a person's send into the group: one of
+    /// `MlsSealGate`, from the last judged reading of the group's head and
+    /// the last complete mailbox drain, both read from the store (so a tab
+    /// that never drains answers from what another tab kept, once it has
+    /// opened the store again). `nowMs` is the caller's estimate of the
+    /// delivery service's time (its clock plus the skew it keeps);
+    /// `mailboxQuiet` whether the caller knows the mailbox holds nothing
+    /// for this device. A group with no active copy here answers
+    /// `"go_unverified"`. Reads only.
+    #[wasm_bindgen(js_name = sealGate)]
+    pub fn seal_gate(
+        &self,
+        group_id: &[u8],
+        now_ms: f64,
+        mailbox_quiet: bool,
+    ) -> Result<MlsSealGateJs, JsError> {
+        live()?;
+        let now = millis_arg(now_ms, "nowMs")?;
+        let gate = self
+            .inner
+            .seal_gate(group_id, now, mailbox_quiet)
+            .map_err(throw)?;
+        Ok(JsValue::from_str(gate.name()).unchecked_into())
+    }
+
+    /// A head read that ran to its end at `asOfMs` did not list this group's
+    /// head as moved: carry the group's in-step reading forward to that
+    /// time. Only for a read that asked for the heads moved since an earlier
+    /// read, reached its last page, asked from a time at or before the kept
+    /// reading's own, and named no head for this group. False: nothing
+    /// vouches for this copy, and the group's head must be read whole.
+    /// `await flush()` after it.
+    #[wasm_bindgen(js_name = sealGateNoteUnmoved)]
+    pub fn seal_gate_note_unmoved(
+        &mut self,
+        group_id: &[u8],
+        as_of_ms: f64,
+    ) -> Result<bool, JsError> {
+        live()?;
+        let as_of = millis_arg(as_of_ms, "asOfMs")?;
+        self.inner
+            .seal_gate_note_unmoved(group_id, as_of)
+            .map_err(throw)
     }
 
     /// Add a member from their published key package.

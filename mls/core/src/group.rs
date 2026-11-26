@@ -5061,6 +5061,9 @@ impl Client {
             storage.forget_rejoin_report(group_id)?;
             storage.forget_leaf_people(group_id)?;
             storage.forget_account_leaf_records(group_id)?;
+            // And what this device sent there (`crate::sent`): nothing is
+            // re-sent into a group the person left.
+            crate::sent::SentBook(storage).forget_group(group_id)?;
             Ok(())
         })
     }
@@ -8617,6 +8620,7 @@ impl Client {
         // And the leaves its conversation settled for the security-code
         // notice: kept only across a rejoin, and this is no rejoin.
         storage.forget_account_leaf_records(group_id)?;
+        crate::sent::SentBook(storage).forget_group(group_id)?;
         self.flushed(())
     }
 
@@ -9150,10 +9154,16 @@ impl Client {
             let confirm = held && record.seat.is_some();
             let due = crate::rejoin::resync_ask_due(&crate::rejoin::ResyncDueFacts {
                 last_ask_ms: record.last_ask_ms,
+                last_sent_ms: record.last_sent_ms,
                 retries: record.retries,
                 failed: record.retry_due,
                 seat_joined_at_ms: record.seat.as_ref().map(|s| s.joined_at_ms),
                 holds: held && record.held_at.is_some(),
+                jitter_permille: crate::rejoin::resync_jitter(
+                    &group_id,
+                    &self.identity.device_id,
+                    record.retries,
+                ),
                 now_ms,
             });
             if !due.due {
@@ -9232,6 +9242,7 @@ impl Client {
             let storage = client.provider.peachy_storage();
             if let Some(mut record) = storage.resync_record(group_id)? {
                 record.last_ask_ms = now_ms;
+                record.last_sent_ms = now_ms;
                 record.asks = record.asks.saturating_add(1);
                 record.retry_due = false;
                 storage.set_resync_record(group_id, &record)?;
@@ -14396,6 +14407,10 @@ impl Client {
         self.raise_epoch_mark_to_held(group_id)?;
         let mut group = self.groups.remove(group_id).ok_or(Error::NoSuchGroup)?;
         let founding_only = group.epoch().as_u64() == 0;
+        // The sent records outlive the copy, and are judged against the last
+        // epoch it held (`crate::sent`). Best effort: bookkeeping never
+        // fails a forget.
+        self.sent_note_copy_forgotten(group_id, group.epoch().as_u64());
         self.refused_commits.remove(group_id);
         self.recovery.forget_copy(group_id);
         self.saved_stages.remove(group_id);
@@ -16756,12 +16771,19 @@ impl Client {
         let commitment = crate::hint::resend_secret_of(hint, plaintext).map(|secret| {
             crate::hint::resend_author_commitment(group_id, &self.identity.actor_id, &secret)
         });
-        self.encrypt_padded_to(
-            group_id,
-            plaintext,
-            APPLICATION_PADDING_BLOCK,
-            crate::hint::hint_aad_with_commitment(hint, commitment),
-        )
+        let aad = crate::hint::hint_aad_with_commitment(hint, commitment);
+        // THE SENT RECORD (`crate::sent`) is written in the seal's own
+        // transaction, before the flush that commits the ratchet advance: a
+        // transcript message sealed is a record kept, or neither.
+        self.synced(|client| {
+            client.encrypt_padded_with(
+                group_id,
+                plaintext,
+                APPLICATION_PADDING_BLOCK,
+                aad,
+                Some(hint),
+            )
+        })
     }
 
     /// Encrypt a call signal for the MLS lane (`crate::call::session`): an
@@ -16811,6 +16833,19 @@ impl Client {
         plaintext: &[u8],
         padding: usize,
         aad: Vec<u8>,
+    ) -> Result<Vec<u8>> {
+        self.encrypt_padded_with(group_id, plaintext, padding, aad, None)
+    }
+
+    /// [`Self::encrypt_padded_now`]; `recorded` is the content hint of a
+    /// message whose sent record is written with it (`crate::sent`).
+    fn encrypt_padded_with(
+        &mut self,
+        group_id: &[u8],
+        plaintext: &[u8],
+        padding: usize,
+        aad: Vec<u8>,
+        recorded: Option<u8>,
     ) -> Result<Vec<u8>> {
         self.refuse_to_seal_on_lapsed_leaf(group_id)?;
         let group = self.groups.get_mut(group_id).ok_or(Error::NoSuchGroup)?;
@@ -16869,6 +16904,9 @@ impl Client {
         self.provider
             .peachy_storage()
             .set_leaf_rotation(group_id, at, sent.saturating_add(1))?;
+        if let Some(hint) = recorded {
+            self.sent_record_seal(group_id, hint, plaintext);
+        }
         // The sending ratchet advanced past the key this message used; the
         // old ratchet state is erased, not just replaced.
         self.flushed_and_erased(bytes)

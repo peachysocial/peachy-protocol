@@ -2,7 +2,7 @@
 # Bots
 
 **Status:** describes the protocol as implemented by the `peachy-protocol`
-0.3.0 release. **Revision:** 1, 2026-11-22. **Editor:** Peachy Social, Inc.
+0.3.0 release. **Revision:** 2, 2026-11-26. **Editor:** Peachy Social, Inc.
 
 This document specifies how a bot takes part in sealed conversations: its
 account and its one device, the `pdc3` credential that names it a bot, the
@@ -366,8 +366,15 @@ removed member can read a listed group's join asks until the next reset.
 
 ### Its own person-to-bot chat
 
-A bot replies there with a transcript frame whose `r` names the person's
-message and `b: true`. A frame from a bot the person blocked is dropped,
+A bot answers there as a person does in a direct chat, with a transcript
+frame of its own: no `r` while the message it answers is still the newest
+the person sent there, and `r` naming that message with `b: true` once they
+have sent more since, so the answer reads in context. The bot MAY quote, or
+not, either way, and MAY quote an earlier message it holds there instead,
+as a person does: `r` names that message, with `b: true`. In a group a bot
+quotes as a person's Reply does, in the quoted message's thread: `r` names
+the thread's top-level parent, with `b` when it is also sent to the chat.
+Either way it is an ordinary reply frame, judged as any other. A frame from a bot the person blocked is dropped,
 always. Any other transcript frame from the bot is an ordinary message once
 the person has ever written there or accepted its request, and before that a
 **message request**, answered as a stranger's. It is dropped instead when
@@ -1064,7 +1071,8 @@ account no code runs has no device, so nobody can message, mention or add it.
 Any account may run as a bot, once and for good: its `User.kind` becomes
 `USER_KIND_BOT`, and every rule of this document applies to it. The first
 account stays the organization's page when it does: its handle, name and
-logo still follow the organization, and it goes only with the organization.
+logo still follow the organization (`UpdateBotListing` refuses a change to
+them), and it goes only with the organization.
 In private chats an organization's account is always code.
 
 ### The seal

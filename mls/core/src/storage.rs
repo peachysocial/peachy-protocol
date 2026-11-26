@@ -1056,6 +1056,13 @@ const NS_HEAD_VOUCHED: &[u8] = b"head_vouched";
 /// against one log is never read against another.
 const NS_KT: &[u8] = b"kt";
 
+/// Peachy's own: the sent records (`crate::sent`): one row per transcript
+/// message this device sealed, one row of facts per group (its noted commit
+/// times, its confirmed epoch), and one count. Read only by the doors of
+/// `crate::sent` and the seal of a transcript message, never at open. Kept
+/// across a forget of the group; dropped when the person leaves it for good.
+const NS_SENT: &[u8] = b"sent";
+
 /// How many epochs' verifiers [`NS_COPY_VERIFIERS`] keeps per group.
 pub(crate) const COPY_VERIFIERS_KEPT: usize = 64;
 
@@ -1735,6 +1742,33 @@ impl PeachyStorage {
     pub fn remember_group(&self, group_id: &[u8]) -> Result<(), KvError> {
         self.kv
             .put(&storage_key(NS_GROUP_INDEX, group_id), group_id)
+    }
+
+    /// A sent-record row ([`NS_SENT`]), by its key under the namespace.
+    pub(crate) fn sent_get(&self, key: &[u8]) -> Result<Option<Vec<u8>>, KvError> {
+        self.kv.get(&storage_key(NS_SENT, key))
+    }
+
+    /// Write a sent-record row ([`NS_SENT`]).
+    pub(crate) fn sent_put(&self, key: &[u8], value: &[u8]) -> Result<(), KvError> {
+        self.kv.put(&storage_key(NS_SENT, key), value)
+    }
+
+    /// Drop a sent-record row ([`NS_SENT`]).
+    pub(crate) fn sent_delete(&self, key: &[u8]) -> Result<(), KvError> {
+        self.kv.delete(&storage_key(NS_SENT, key))
+    }
+
+    /// Every sent-record row ([`NS_SENT`]) whose key starts with `prefix`,
+    /// each under its key within the namespace.
+    pub(crate) fn sent_scan(&self, prefix: &[u8]) -> Result<Vec<KvEntry>, KvError> {
+        let skip = namespace_prefix(NS_SENT).len();
+        Ok(self
+            .kv
+            .scan(&storage_key(NS_SENT, prefix))?
+            .into_iter()
+            .map(|(key, value)| (key.get(skip..).unwrap_or_default().to_vec(), value.to_vec()))
+            .collect())
     }
 
     /// A key transparency record ([`NS_KT`]), by its key under the namespace.
@@ -4430,8 +4464,12 @@ pub(crate) struct ResyncRecord {
     /// given them): asks then name whom they went to (`t`).
     #[serde(default)]
     pub named: bool,
-    /// When the last ask went (unix ms); 0: never.
+    /// When the last ask went (unix ms); 0: never, or due again "now".
     pub last_ask_ms: u64,
+    /// When an ask last actually went (unix ms), never zeroed: the floor
+    /// between two asks counts from it ([`crate::rejoin::RESYNC_ASK_MIN_MS`]).
+    #[serde(default)]
+    pub last_sent_ms: u64,
     /// Asks sent, for the `c` ask's rotation.
     pub asks: u32,
     /// Failed attempts since the last landing.

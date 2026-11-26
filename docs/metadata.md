@@ -2,7 +2,7 @@
 # Metadata
 
 **Status:** describes the protocol as implemented by the `peachy-protocol`
-0.3.0 release. **Revision:** 2, 2026-11-22. **Editor:** Peachy Social, Inc.
+0.3.0 release. **Revision:** 3, 2026-11-26. **Editor:** Peachy Social, Inc.
 
 What the Peachy server holds about private conversations (every DM and
 private group, all end-to-end encrypted with MLS), for how long, and what it
@@ -20,12 +20,13 @@ Every push about a private conversation is the same payload.
 | Every credential issued to each device: the device key and account key it vouches for, the day it was issued, when it expires, and the day it was revoked | While the account exists |
 | For each approved device, which device approved it, when, and the approval's signature; and the account-key box sealed to it and the approver's sealed list of signed-out keys sent with it, also after they are fetched | While the account exists; the boxes until the device is removed or the store is wiped |
 | A handed-out KeyPackage, with when it was handed out; the day of a device's latest one | About ten minutes; the day, 30 days |
+| After a handed-out KeyPackage is deleted: SHA-256 of its device id and its ref, with the hour ([A Welcome names a package its device published](delivery.md#a-welcome-names-a-package-its-device-published)) | One to two hours |
 | A hash of each account's access key ([Access keys](delivery.md#access-keys)) | While the account exists |
 | The account's identity key, public, and the day it was set ([The account identity key](identity.md#the-account-identity-key)) | While the account exists, until [ClaimSoleDevice](identity.md#claimsoledevice) or a PIN restore ([Who may certify](identity.md#who-may-certify)) replaces it |
 | Each identity key the account moved off, public, and the day it was retired, so it is never pinned again | While the account exists |
 | If the person set a PIN: the registration lock's salt and a hash of a token derived from the store key, whether the lock is on, the PIN vault's public key, the day's wrong tries and when they began, the day the PIN was set, the last day any of the account's logins made a request ([UnlockRegistration](identity.md#unlockregistration)), each unlock ticket, how many times a PIN has been set, and when a login without the account key asked the vault for it or unlocked the lock with it | Until the PIN is turned off or ClaimSoleDevice, while the account exists; a ticket until it is used or the next sign-in replaces it; the count while the account exists; the login's time until it ends or a restore completes |
 | For an account that set a PIN and was deleted or started over ([ClaimSoleDevice](identity.md#claimsoledevice)), the ask that the PIN vault drop its backup: the account's id, when the ask was queued, how many times it was tried, and when it is next due | Until the vault confirms it, at most 30 days |
-| Each conversation's opaque handle, its epoch, the time of its last commit (to the second), and its send-key verifier at each of its last 4096 epochs, each marked own-scope or not ([The verifier log](#the-verifier-log)) | While the handle exists |
+| Each conversation's opaque handle, its epoch, the hour of its last commit, and its send-key verifier at each of its last 4096 epochs, each marked own-scope or not ([The verifier log](#the-verifier-log)) | While the handle exists |
 | A governed group's stamp set: one public key per admin ([Commit stamps](#commit-stamps)) | While the handle exists |
 | The account that opened a handle signed in, to claim it as a community's group ([Commit stamps](#commit-stamps)) | Until the handle's first commit |
 | For each community: its name, photo and link page; its roster, with each member's role, when they joined and left, whether by its link and who approved them; its join requests with the note each asker writes, bans and invites, with who decided, banned or invited; the bots its admins say read its Chat; the organization that owns it; and the communities it shares groups with (never which groups) and its share offers, with who offered and accepted. For each organization: its owner, admins, accounts and grants, who follows its accounts, its admin invites and ownership offers with who made and answered each, and a log of their acts | While the community or organization exists; a closed join request 30 days; an invite or a share offer 30 days after it was sent; a share until it ends; an answered or canceled admin invite 30 days; a follow until it ends; the log a year |
@@ -106,8 +107,9 @@ holds, and those accounts' keys and stores
 - **G8. Member lists.** A conversation's group id never reaches the server;
   members' devices enforce roles and policy. A commit made with a session
   names the committer's account. While a commit or a Welcome waits in a
-  mailbox, the stored rows tie its conversation to the devices it waits for
-  ([The verifier log](#the-verifier-log)). A governed group's stamp set shows
+  mailbox, what the server keeps can tie its conversation to the devices it
+  waits for ([The verifier log](#the-verifier-log)). A governed group's
+  stamp set shows
   how many admins it has and which admin's key made each commit; a
   signed-in commit, the founding always, names that key's admin
   ([Commit stamps](#commit-stamps)).
@@ -131,12 +133,15 @@ epochs, so it shows how many commits a handle took. Each row marks whether
 its commit was own-scope
 ([Rewinding a wedged head](delivery.md#rewinding-a-wedged-head)), which on a
 governed handle shows which commits a member made alone and which an admin
-stamped. A commit's head and log
-rows, its mailbox entries and the Welcome allowance it spends are written in
-one database transaction and carry its id, which can be set against wall
-time; the head's last-commit time is also the commit's receive time. So
-while a commit or a Welcome waits in a mailbox, the server's data ties the
-conversation's handle to the devices it waits for and their accounts.
+stamped.
+
+A commit's head and log rows and its mailbox entries are written in one
+database transaction, and the head holds the hour of its last commit, not
+the second. About once an hour the server rewrites, unchanged, every head
+that moved and each new log row. While a commit or a Welcome waits in a
+mailbox, the server's data can tie the conversation's handle to the devices
+it waits for and their accounts.
+
 `FetchVerifierAt` is sessionless ([FetchVerifierAt](delivery.md#fetchverifierat)).
 
 ## Admin orders and listings

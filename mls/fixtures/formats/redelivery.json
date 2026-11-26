@@ -1,0 +1,3790 @@
+{
+  "_about": [
+    "Golden cases for the sent record: what a device keeps about its own transcript messages so it can tell, later, which were sealed behind the group's head. Nothing in these cases is sent: the record holds ids, an epoch and times, never words, and no peer or server sees it.",
+    "Normative: docs/mls-core.md §The sent record.",
+    "A record is keyed by its group and the frame's own id (the transcript frame's `i`, lowercased) and holds `epoch` (the epoch the FIRST sealing used), `sealedAtMs`, `serverAtMs` (the delivery service's receive time of the first attempt, null until its answer is noted), `untilMs` (when the record ends) and a state: `unverified`, `clean`, `suspect`, `resent` or `done`, with `resent` the number of times it was noted re-sent.",
+    "Judging, with e the record's epoch, t its receive time and c the receive time of the commit that led to e + 1. Times are whole seconds in milliseconds and a tie is suspect. (1) t and c known: clean when c > t, else suspect. (2) Else a confirmed reading of the head at exactly e that began at least `inStepMarginMs` after t: clean (a commit carries the time its transaction on the delivery service began and is seen by a head read only once the transaction ends, so an earlier reading may have missed a commit stamped at or before t). (3) Else the copy past e (for a group not held, the last epoch its copy held): suspect. (4) Else unverified. Suspect is final. A commit time is kept for the newest `commitTimesKept` epochs of a group, and the first time noted for an epoch stands. A commit that no record of the group sits below (no record at an epoch under the one it led to) is not kept.",
+    "A rejoin step of the recovery driver marks records first. `behind`: an unverified record at the abandoned epoch is suspect. `forked`: when the step names the head it was judged against, the confirmed epoch is first lowered to the last epoch the copy can share with that head's branch, when it is above it: `headEpoch` itself when the head names the verifier the copy had there (`headIsCopys` true: the copy ran ahead of the head), the epoch before `headEpoch` otherwise, and none at all below epoch 0. Then every unverified or clean record above the group's confirmed epoch is suspect, and with no confirmed epoch every one of the group. The rest are then judged as above at the abandoned epoch.",
+    "Bounds: `sentKept` records a device, the oldest dropped first (by receive time, else seal time, then the order written); a record ends `sentLifetimeMs` after the first time known for it, or at the noted end when that is sooner; at most `sentDueMax` suspect records of a group are due at once, oldest first; a record noted re-sent `sentResendsMax` times is done.",
+    "Each case is a script. `steps` run in order against an empty store; every step is an object with one key and names its `group`. `seal` (`frame`, `epoch`, `atMs`); `sealMany` (`prefix`, `count`, `epoch`, `fromMs`, `stepMs`: frame i, from 0, is `<prefix>-0000-4000-8000-<i as 12 hex digits>`, sealed at `fromMs + i * stepMs`); `answer` (`frame`, `serverAtMs`, `untilMs`, 0 for not given); `commit` (`epochAfter`, `receivedAtMs`); `commits` (`fromEpochAfter`, `count`, `fromMs`, `stepMs`); `confirmed` (`epoch`: a head reading found this copy's verifier there); `inStep` (`epoch`, `readBeganAtMs`, `currentEpoch`: kept only at the confirmed epoch, and then the records are judged at `currentEpoch`); `judge` (`currentEpoch`, null when no copy is held, `nowMs`); `rejoin` (`how`, `abandonedEpoch`, `nowMs`, and for `forked` optionally `headEpoch` and `headIsCopys`); `forgotten` (`epoch`); `forget` (`frame`); `resent` (`frame`); `leave`.",
+    "`read` names the records to answer and the group whose due list to read at `nowMs` (`show`: only the first that many ids). `expect` is `records` (each one asked for, in order, or null when none is kept), `due`, `dueCount` (how many are due, at most `sentDueMax`) and `held` (how many records the device holds). A `read` with `facts` naming a group adds `facts` to `expect`: the group's `confirmed` epoch (null for none) and `commitTimes`, how many commit times it keeps.",
+    "Ids in these cases are test values. The MLS core replays the table in Rust, and each binding replays it through the fixture door (`kind` `redelivery`).",
+    "To replay: run each case through your own implementation of the format and compare the result with the case's expectation, field by field."
+  ],
+  "sentKept": 2000,
+  "sentLifetimeMs": 1209600000,
+  "commitTimesKept": 64,
+  "sentDueMax": 100,
+  "sentResendsMax": 3,
+  "inStepMarginMs": 120000,
+  "cases": [
+    {
+      "id": "clean/commit-after",
+      "why": "The commit out of the record's epoch reached the delivery service after the message did: the message was sealed at the head.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 4,
+            "receivedAtMs": 3000000
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 4,
+            "nowMs": 4000000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 4000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "clean",
+            "resent": 0
+          }
+        ],
+        "due": [],
+        "dueCount": 0,
+        "held": 1
+      }
+    },
+    {
+      "id": "suspect/tie",
+      "why": "Receive times are whole seconds, so a commit and a message in the same second cannot be ordered: a tie is suspect.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 4,
+            "receivedAtMs": 2000000
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 4,
+            "nowMs": 4000000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 4000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "suspect",
+            "resent": 0
+          }
+        ],
+        "due": [
+          "aaaaaaaa-0000-4000-8000-000000000001"
+        ],
+        "dueCount": 1,
+        "held": 1
+      }
+    },
+    {
+      "id": "suspect/commit-before",
+      "why": "The commit out of the record's epoch was received before the message: the message was sealed behind the head.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 4,
+            "receivedAtMs": 1999000
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 4,
+            "nowMs": 4000000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 4000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "suspect",
+            "resent": 0
+          }
+        ],
+        "due": [
+          "aaaaaaaa-0000-4000-8000-000000000001"
+        ],
+        "dueCount": 1,
+        "held": 1
+      }
+    },
+    {
+      "id": "suspect/commit-time-never-noted",
+      "why": "The copy is past the record's epoch and no receive time was noted for the commit that took it there (the client noted none, or the delivery service's answer carried none).",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 4,
+            "nowMs": 4000000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 4000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "suspect",
+            "resent": 0
+          }
+        ],
+        "due": [
+          "aaaaaaaa-0000-4000-8000-000000000001"
+        ],
+        "dueCount": 1,
+        "held": 1
+      }
+    },
+    {
+      "id": "suspect/commit-time-rolled-out",
+      "why": "Only the newest 64 commit times of a group are kept. 64 newer commits pushed out the one this record needed before it was judged.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 4,
+            "receivedAtMs": 3000000
+          }
+        },
+        {
+          "commits": {
+            "group": "g",
+            "fromEpochAfter": 5,
+            "count": 64,
+            "fromMs": 4000000,
+            "stepMs": 1000
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 68,
+            "nowMs": 5000000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 5000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "suspect",
+            "resent": 0
+          }
+        ],
+        "due": [
+          "aaaaaaaa-0000-4000-8000-000000000001"
+        ],
+        "dueCount": 1,
+        "held": 1
+      }
+    },
+    {
+      "id": "clean/commit-time-still-kept",
+      "why": "With 63 newer commits the one this record needs is the oldest of the 64 kept.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 4,
+            "receivedAtMs": 3000000
+          }
+        },
+        {
+          "commits": {
+            "group": "g",
+            "fromEpochAfter": 5,
+            "count": 63,
+            "fromMs": 4000000,
+            "stepMs": 1000
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 67,
+            "nowMs": 5000000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 5000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "clean",
+            "resent": 0
+          }
+        ],
+        "due": [],
+        "dueCount": 0,
+        "held": 1
+      }
+    },
+    {
+      "id": "suspect/no-server-time",
+      "why": "The answer to the send never arrived, so the record has no receive time. Once the copy is past its epoch it is suspect, whatever the commit's time.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 4,
+            "receivedAtMs": 3000000
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 4,
+            "nowMs": 4000000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 4000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": null,
+            "untilMs": 1210600000,
+            "state": "suspect",
+            "resent": 0
+          }
+        ],
+        "due": [
+          "aaaaaaaa-0000-4000-8000-000000000001"
+        ],
+        "dueCount": 1,
+        "held": 1
+      }
+    },
+    {
+      "id": "unverified/still-the-copys-epoch",
+      "why": "A record whose epoch is still the copy's is not judged yet.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 3,
+            "nowMs": 4000000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 4000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "unverified",
+            "resent": 0
+          }
+        ],
+        "due": [],
+        "dueCount": 0,
+        "held": 1
+      }
+    },
+    {
+      "id": "clean/in-step-at-its-epoch",
+      "why": "A head reading that found this copy's verifier at the record's own epoch, begun after the message was received: the copy was the head when it sealed.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "confirmed": {
+            "group": "g",
+            "epoch": 3
+          }
+        },
+        {
+          "inStep": {
+            "group": "g",
+            "epoch": 3,
+            "readBeganAtMs": 2500000,
+            "currentEpoch": 3
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 4000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "clean",
+            "resent": 0
+          }
+        ],
+        "due": [],
+        "dueCount": 0,
+        "held": 1
+      }
+    },
+    {
+      "id": "unverified/in-step-began-with-the-message",
+      "why": "A reading that began in the message's own second does not show the message came first.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "confirmed": {
+            "group": "g",
+            "epoch": 3
+          }
+        },
+        {
+          "inStep": {
+            "group": "g",
+            "epoch": 3,
+            "readBeganAtMs": 2000000,
+            "currentEpoch": 3
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 4000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "unverified",
+            "resent": 0
+          }
+        ],
+        "due": [],
+        "dueCount": 0,
+        "held": 1
+      }
+    },
+    {
+      "id": "suspect/in-step-at-a-newer-epoch",
+      "why": "A confirmed reading at a newer epoch says nothing of a record sealed at an older one.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "confirmed": {
+            "group": "g",
+            "epoch": 5
+          }
+        },
+        {
+          "inStep": {
+            "group": "g",
+            "epoch": 5,
+            "readBeganAtMs": 9000000,
+            "currentEpoch": 5
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 9500000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "suspect",
+            "resent": 0
+          }
+        ],
+        "due": [
+          "aaaaaaaa-0000-4000-8000-000000000001"
+        ],
+        "dueCount": 1,
+        "held": 1
+      }
+    },
+    {
+      "id": "unverified/in-step-the-judge-did-not-confirm",
+      "why": "A reading the recovery driver did not find this copy's verifier in is not kept, whatever the caller says of it.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "inStep": {
+            "group": "g",
+            "epoch": 3,
+            "readBeganAtMs": 2500000,
+            "currentEpoch": 3
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 3,
+            "nowMs": 4000000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 4000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "unverified",
+            "resent": 0
+          }
+        ],
+        "due": [],
+        "dueCount": 0,
+        "held": 1
+      }
+    },
+    {
+      "id": "suspect/commit-time-beats-in-step",
+      "why": "A noted commit time at or before the message's is evidence; a reading's start time is the device's own clock. The commit time wins.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "confirmed": {
+            "group": "g",
+            "epoch": 3
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 4,
+            "receivedAtMs": 2000000
+          }
+        },
+        {
+          "inStep": {
+            "group": "g",
+            "epoch": 3,
+            "readBeganAtMs": 2500000,
+            "currentEpoch": 4
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 4000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "suspect",
+            "resent": 0
+          }
+        ],
+        "due": [
+          "aaaaaaaa-0000-4000-8000-000000000001"
+        ],
+        "dueCount": 1,
+        "held": 1
+      }
+    },
+    {
+      "id": "rejoin/behind",
+      "why": "The copy was stuck behind the head at epoch 5 and is given up. An unverified record at epoch 5 is suspect; one already clean there stays clean; the ones below are judged by the kept commit times.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 4,
+            "receivedAtMs": 3000000
+          }
+        },
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002",
+            "epoch": 4,
+            "atMs": 1001000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002",
+            "serverAtMs": 3500000,
+            "untilMs": 0
+          }
+        },
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000003",
+            "epoch": 5,
+            "atMs": 1002000
+          }
+        },
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000004",
+            "epoch": 5,
+            "atMs": 1003000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000004",
+            "serverAtMs": 5500000,
+            "untilMs": 0
+          }
+        },
+        {
+          "confirmed": {
+            "group": "g",
+            "epoch": 5
+          }
+        },
+        {
+          "inStep": {
+            "group": "g",
+            "epoch": 5,
+            "readBeganAtMs": 6000000,
+            "currentEpoch": 5
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000003",
+            "serverAtMs": 7000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "rejoin": {
+            "group": "g",
+            "how": "behind",
+            "abandonedEpoch": 5,
+            "nowMs": 8000000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          },
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002"
+          },
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000003"
+          },
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000004"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 8000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "clean",
+            "resent": 0
+          },
+          {
+            "epoch": 4,
+            "sealedAtMs": 1001000,
+            "serverAtMs": 3500000,
+            "untilMs": 1210601000,
+            "state": "suspect",
+            "resent": 0
+          },
+          {
+            "epoch": 5,
+            "sealedAtMs": 1002000,
+            "serverAtMs": 7000000,
+            "untilMs": 1210602000,
+            "state": "suspect",
+            "resent": 0
+          },
+          {
+            "epoch": 5,
+            "sealedAtMs": 1003000,
+            "serverAtMs": 5500000,
+            "untilMs": 1210603000,
+            "state": "clean",
+            "resent": 0
+          }
+        ],
+        "due": [
+          "aaaaaaaa-0000-4000-8000-000000000002",
+          "aaaaaaaa-0000-4000-8000-000000000003"
+        ],
+        "dueCount": 2,
+        "held": 4
+      }
+    },
+    {
+      "id": "rejoin/forked-above-the-confirmed-epoch",
+      "why": "The copy was off the head's branch. Its own commits carry receive times, so the commit rule called the record at epoch 5 clean; nobody on the head's branch can read it. Every record above the last epoch a head reading confirmed (4) is suspect; the ones at or below it are judged as usual.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 4,
+            "receivedAtMs": 3000000
+          }
+        },
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002",
+            "epoch": 4,
+            "atMs": 1001000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002",
+            "serverAtMs": 3500000,
+            "untilMs": 0
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 5,
+            "receivedAtMs": 4000000
+          }
+        },
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000003",
+            "epoch": 5,
+            "atMs": 1002000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000003",
+            "serverAtMs": 4500000,
+            "untilMs": 0
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 6,
+            "receivedAtMs": 5000000
+          }
+        },
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000004",
+            "epoch": 6,
+            "atMs": 1003000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000004",
+            "serverAtMs": 5500000,
+            "untilMs": 0
+          }
+        },
+        {
+          "confirmed": {
+            "group": "g",
+            "epoch": 4
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 6,
+            "nowMs": 6000000
+          }
+        },
+        {
+          "rejoin": {
+            "group": "g",
+            "how": "forked",
+            "abandonedEpoch": 6,
+            "nowMs": 7000000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          },
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002"
+          },
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000003"
+          },
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000004"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 7000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "clean",
+            "resent": 0
+          },
+          {
+            "epoch": 4,
+            "sealedAtMs": 1001000,
+            "serverAtMs": 3500000,
+            "untilMs": 1210601000,
+            "state": "clean",
+            "resent": 0
+          },
+          {
+            "epoch": 5,
+            "sealedAtMs": 1002000,
+            "serverAtMs": 4500000,
+            "untilMs": 1210602000,
+            "state": "suspect",
+            "resent": 0
+          },
+          {
+            "epoch": 6,
+            "sealedAtMs": 1003000,
+            "serverAtMs": 5500000,
+            "untilMs": 1210603000,
+            "state": "suspect",
+            "resent": 0
+          }
+        ],
+        "due": [
+          "aaaaaaaa-0000-4000-8000-000000000003",
+          "aaaaaaaa-0000-4000-8000-000000000004"
+        ],
+        "dueCount": 2,
+        "held": 4
+      }
+    },
+    {
+      "id": "rejoin/forked-with-no-confirmed-epoch",
+      "why": "No head reading ever confirmed a copy of the group here, so nothing says where the fork began: every record of the group is suspect.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 4,
+            "receivedAtMs": 3000000
+          }
+        },
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002",
+            "epoch": 4,
+            "atMs": 1001000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002",
+            "serverAtMs": 3500000,
+            "untilMs": 0
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 5,
+            "receivedAtMs": 4000000
+          }
+        },
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000003",
+            "epoch": 5,
+            "atMs": 1002000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000003",
+            "serverAtMs": 4500000,
+            "untilMs": 0
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 6,
+            "receivedAtMs": 5000000
+          }
+        },
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000004",
+            "epoch": 6,
+            "atMs": 1003000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000004",
+            "serverAtMs": 5500000,
+            "untilMs": 0
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 6,
+            "nowMs": 6000000
+          }
+        },
+        {
+          "rejoin": {
+            "group": "g",
+            "how": "forked",
+            "abandonedEpoch": 6,
+            "nowMs": 7000000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          },
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002"
+          },
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000003"
+          },
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000004"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 7000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "suspect",
+            "resent": 0
+          },
+          {
+            "epoch": 4,
+            "sealedAtMs": 1001000,
+            "serverAtMs": 3500000,
+            "untilMs": 1210601000,
+            "state": "suspect",
+            "resent": 0
+          },
+          {
+            "epoch": 5,
+            "sealedAtMs": 1002000,
+            "serverAtMs": 4500000,
+            "untilMs": 1210602000,
+            "state": "suspect",
+            "resent": 0
+          },
+          {
+            "epoch": 6,
+            "sealedAtMs": 1003000,
+            "serverAtMs": 5500000,
+            "untilMs": 1210603000,
+            "state": "suspect",
+            "resent": 0
+          }
+        ],
+        "due": [
+          "aaaaaaaa-0000-4000-8000-000000000001",
+          "aaaaaaaa-0000-4000-8000-000000000002",
+          "aaaaaaaa-0000-4000-8000-000000000003",
+          "aaaaaaaa-0000-4000-8000-000000000004"
+        ],
+        "dueCount": 4,
+        "held": 4
+      }
+    },
+    {
+      "id": "retry/first-epoch-kept",
+      "why": "A retry seals the same frame again, here two epochs later and with its id in capitals. The delivery service answers a repeated retry key with the first envelope, so the first attempt's epoch stands and no second record is made.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "seal": {
+            "group": "g",
+            "frame": "AAAAAAAA-0000-4000-8000-000000000001",
+            "epoch": 5,
+            "atMs": 9000000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 9500000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": null,
+            "untilMs": 1210600000,
+            "state": "unverified",
+            "resent": 0
+          }
+        ],
+        "due": [],
+        "dueCount": 0,
+        "held": 1
+      }
+    },
+    {
+      "id": "answer/first-server-time-kept",
+      "why": "A second answer for the frame does not replace the first attempt's receive time.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 5000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 4,
+            "receivedAtMs": 3000000
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 4,
+            "nowMs": 6000000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 6000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "clean",
+            "resent": 0
+          }
+        ],
+        "due": [],
+        "dueCount": 0,
+        "held": 1
+      }
+    },
+    {
+      "id": "commit/first-time-kept",
+      "why": "A second receive time for the same epoch does not replace the first.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 4,
+            "receivedAtMs": 3000000
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 4,
+            "receivedAtMs": 1500000
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 4,
+            "nowMs": 6000000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 6000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "clean",
+            "resent": 0
+          }
+        ],
+        "due": [],
+        "dueCount": 0,
+        "held": 1
+      }
+    },
+    {
+      "id": "commit/another-groups-times",
+      "why": "Commit times are kept per group.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "commit": {
+            "group": "h",
+            "epochAfter": 4,
+            "receivedAtMs": 3000000
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 4,
+            "nowMs": 6000000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 6000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "suspect",
+            "resent": 0
+          }
+        ],
+        "due": [
+          "aaaaaaaa-0000-4000-8000-000000000001"
+        ],
+        "dueCount": 1,
+        "held": 1
+      }
+    },
+    {
+      "id": "suspect/final",
+      "why": "Suspect is final: a commit time noted after the judging does not make the record clean.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 4,
+            "nowMs": 4000000
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 4,
+            "receivedAtMs": 3000000
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 4,
+            "nowMs": 5000000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 5000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "suspect",
+            "resent": 0
+          }
+        ],
+        "due": [
+          "aaaaaaaa-0000-4000-8000-000000000001"
+        ],
+        "dueCount": 1,
+        "held": 1
+      }
+    },
+    {
+      "id": "until/expired-at-a-judging",
+      "why": "The chat's timer ends the first record at 2,600,000. A judging at that time drops it; the other record keeps its 14 days.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002",
+            "epoch": 3,
+            "atMs": 1001000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 2600000
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 3,
+            "nowMs": 2600000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          },
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 2600000
+        }
+      },
+      "expect": {
+        "records": [
+          null,
+          {
+            "epoch": 3,
+            "sealedAtMs": 1001000,
+            "serverAtMs": null,
+            "untilMs": 1210601000,
+            "state": "unverified",
+            "resent": 0
+          }
+        ],
+        "due": [],
+        "dueCount": 0,
+        "held": 1
+      }
+    },
+    {
+      "id": "until/due-skips-an-ended-record",
+      "why": "A suspect record past its end is not due, even before a judging has dropped it.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002",
+            "epoch": 3,
+            "atMs": 1001000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 2600000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002",
+            "serverAtMs": 2100000,
+            "untilMs": 0
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 4,
+            "nowMs": 2500000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          },
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 2600000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 2600000,
+            "state": "suspect",
+            "resent": 0
+          },
+          {
+            "epoch": 3,
+            "sealedAtMs": 1001000,
+            "serverAtMs": 2100000,
+            "untilMs": 1210601000,
+            "state": "suspect",
+            "resent": 0
+          }
+        ],
+        "due": [
+          "aaaaaaaa-0000-4000-8000-000000000002"
+        ],
+        "dueCount": 1,
+        "held": 2
+      }
+    },
+    {
+      "id": "until/never-past-the-lifetime",
+      "why": "An end later than 14 days after the seal is cut to 14 days.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 9999999999000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 4000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "unverified",
+            "resent": 0
+          }
+        ],
+        "due": [],
+        "dueCount": 0,
+        "held": 1
+      }
+    },
+    {
+      "id": "until/lifetime-from-the-first-time-known",
+      "why": "Sealed with no clock (time 0), a record has no end until the core has a time for it: the receive time for the first, the judging's own time for the second.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 0
+          }
+        },
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002",
+            "epoch": 3,
+            "atMs": 0
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 3,
+            "nowMs": 5000000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          },
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 5000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 0,
+            "serverAtMs": 2000000,
+            "untilMs": 1211600000,
+            "state": "unverified",
+            "resent": 0
+          },
+          {
+            "epoch": 3,
+            "sealedAtMs": 0,
+            "serverAtMs": null,
+            "untilMs": 1214600000,
+            "state": "unverified",
+            "resent": 0
+          }
+        ],
+        "due": [],
+        "dueCount": 0,
+        "held": 2
+      }
+    },
+    {
+      "id": "bound/2000-records",
+      "why": "A device keeps 2,000 records. One more, in another group, drops the oldest.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "sealMany": {
+            "group": "g",
+            "prefix": "c0000000",
+            "count": 2000,
+            "epoch": 1,
+            "fromMs": 1000000,
+            "stepMs": 1000
+          }
+        },
+        {
+          "seal": {
+            "group": "h",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 1,
+            "atMs": 9000000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "c0000000-0000-4000-8000-000000000000"
+          },
+          {
+            "group": "g",
+            "frame": "c0000000-0000-4000-8000-000000000001"
+          },
+          {
+            "group": "h",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 9500000
+        }
+      },
+      "expect": {
+        "records": [
+          null,
+          {
+            "epoch": 1,
+            "sealedAtMs": 1001000,
+            "serverAtMs": null,
+            "untilMs": 1210601000,
+            "state": "unverified",
+            "resent": 0
+          },
+          {
+            "epoch": 1,
+            "sealedAtMs": 9000000,
+            "serverAtMs": null,
+            "untilMs": 1218600000,
+            "state": "unverified",
+            "resent": 0
+          }
+        ],
+        "due": [],
+        "dueCount": 0,
+        "held": 2000
+      }
+    },
+    {
+      "id": "bound/oldest-by-receive-time",
+      "why": "Oldest is by receive time when one is known, else by seal time. The first record was received late, so the second is the oldest.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "sealMany": {
+            "group": "g",
+            "prefix": "c0000000",
+            "count": 2000,
+            "epoch": 1,
+            "fromMs": 1000000,
+            "stepMs": 1000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "c0000000-0000-4000-8000-000000000000",
+            "serverAtMs": 9500000,
+            "untilMs": 0
+          }
+        },
+        {
+          "seal": {
+            "group": "h",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 1,
+            "atMs": 9600000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "c0000000-0000-4000-8000-000000000000"
+          },
+          {
+            "group": "g",
+            "frame": "c0000000-0000-4000-8000-000000000001"
+          },
+          {
+            "group": "h",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 9700000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 1,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 9500000,
+            "untilMs": 1210600000,
+            "state": "unverified",
+            "resent": 0
+          },
+          null,
+          {
+            "epoch": 1,
+            "sealedAtMs": 9600000,
+            "serverAtMs": null,
+            "untilMs": 1219200000,
+            "state": "unverified",
+            "resent": 0
+          }
+        ],
+        "due": [],
+        "dueCount": 0,
+        "held": 2000
+      }
+    },
+    {
+      "id": "due/100-a-group",
+      "why": "150 suspect records in one group: the oldest 100 are due, oldest first. `show` 3 lists the first three.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "sealMany": {
+            "group": "g",
+            "prefix": "d0000000",
+            "count": 150,
+            "epoch": 1,
+            "fromMs": 1000000,
+            "stepMs": 1000
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 2,
+            "nowMs": 2000000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "d0000000-0000-4000-8000-000000000000"
+          },
+          {
+            "group": "g",
+            "frame": "d0000000-0000-4000-8000-000000000095"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 2000000,
+          "show": 3
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 1,
+            "sealedAtMs": 1000000,
+            "serverAtMs": null,
+            "untilMs": 1210600000,
+            "state": "suspect",
+            "resent": 0
+          },
+          {
+            "epoch": 1,
+            "sealedAtMs": 1149000,
+            "serverAtMs": null,
+            "untilMs": 1210749000,
+            "state": "suspect",
+            "resent": 0
+          }
+        ],
+        "due": [
+          "d0000000-0000-4000-8000-000000000000",
+          "d0000000-0000-4000-8000-000000000001",
+          "d0000000-0000-4000-8000-000000000002"
+        ],
+        "dueCount": 100,
+        "held": 150
+      }
+    },
+    {
+      "id": "resent/counted",
+      "why": "Noted re-sent twice, a suspect record is `resent` with a count of 2, and no longer due.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 4,
+            "nowMs": 2000000
+          }
+        },
+        {
+          "resent": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        },
+        {
+          "resent": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 2000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": null,
+            "untilMs": 1210600000,
+            "state": "resent",
+            "resent": 2
+          }
+        ],
+        "due": [],
+        "dueCount": 0,
+        "held": 1
+      }
+    },
+    {
+      "id": "resent/done-at-three",
+      "why": "The third note ends the record: done, and a fourth changes nothing.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 4,
+            "nowMs": 2000000
+          }
+        },
+        {
+          "resent": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        },
+        {
+          "resent": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        },
+        {
+          "resent": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        },
+        {
+          "resent": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 2000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": null,
+            "untilMs": 1210600000,
+            "state": "done",
+            "resent": 3
+          }
+        ],
+        "due": [],
+        "dueCount": 0,
+        "held": 1
+      }
+    },
+    {
+      "id": "resent/only-a-suspect-record",
+      "why": "A record that is not suspect is not counted.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "resent": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 2000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": null,
+            "untilMs": 1210600000,
+            "state": "unverified",
+            "resent": 0
+          }
+        ],
+        "due": [],
+        "dueCount": 0,
+        "held": 1
+      }
+    },
+    {
+      "id": "forgotten/judged-at-the-last-epoch",
+      "why": "The copy was forgotten at epoch 5 and none is held. Records are judged against that last epoch: the one below it is suspect, the one at it waits.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 4,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002",
+            "epoch": 5,
+            "atMs": 1001000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002",
+            "serverAtMs": 2500000,
+            "untilMs": 0
+          }
+        },
+        {
+          "forgotten": {
+            "group": "g",
+            "epoch": 5
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": null,
+            "nowMs": 3000000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          },
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 3000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 4,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "suspect",
+            "resent": 0
+          },
+          {
+            "epoch": 5,
+            "sealedAtMs": 1001000,
+            "serverAtMs": 2500000,
+            "untilMs": 1210601000,
+            "state": "unverified",
+            "resent": 0
+          }
+        ],
+        "due": [
+          "aaaaaaaa-0000-4000-8000-000000000001"
+        ],
+        "dueCount": 1,
+        "held": 2
+      }
+    },
+    {
+      "id": "forgotten/judged-after-the-rejoin",
+      "why": "Seated again at epoch 9, the copy is past both records, and it never applied the commits out of their epochs.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 4,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002",
+            "epoch": 5,
+            "atMs": 1001000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002",
+            "serverAtMs": 2500000,
+            "untilMs": 0
+          }
+        },
+        {
+          "forgotten": {
+            "group": "g",
+            "epoch": 5
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": null,
+            "nowMs": 3000000
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 9,
+            "nowMs": 4000000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          },
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 4000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 4,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "suspect",
+            "resent": 0
+          },
+          {
+            "epoch": 5,
+            "sealedAtMs": 1001000,
+            "serverAtMs": 2500000,
+            "untilMs": 1210601000,
+            "state": "suspect",
+            "resent": 0
+          }
+        ],
+        "due": [
+          "aaaaaaaa-0000-4000-8000-000000000001",
+          "aaaaaaaa-0000-4000-8000-000000000002"
+        ],
+        "dueCount": 2,
+        "held": 2
+      }
+    },
+    {
+      "id": "forget/one-message",
+      "why": "A message deleted or expired on this device takes its record with it.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002",
+            "epoch": 3,
+            "atMs": 1001000
+          }
+        },
+        {
+          "forget": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          },
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 2000000
+        }
+      },
+      "expect": {
+        "records": [
+          null,
+          {
+            "epoch": 3,
+            "sealedAtMs": 1001000,
+            "serverAtMs": null,
+            "untilMs": 1210601000,
+            "state": "unverified",
+            "resent": 0
+          }
+        ],
+        "due": [],
+        "dueCount": 0,
+        "held": 1
+      }
+    },
+    {
+      "id": "leave/drops-the-group",
+      "why": "A person who leaves a group for good keeps nothing of what they sent there; another group's records stay.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 4,
+            "receivedAtMs": 3000000
+          }
+        },
+        {
+          "seal": {
+            "group": "h",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002",
+            "epoch": 1,
+            "atMs": 1001000
+          }
+        },
+        {
+          "leave": {
+            "group": "g"
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          },
+          {
+            "group": "h",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 2000000
+        }
+      },
+      "expect": {
+        "records": [
+          null,
+          {
+            "epoch": 1,
+            "sealedAtMs": 1001000,
+            "serverAtMs": null,
+            "untilMs": 1210601000,
+            "state": "unverified",
+            "resent": 0
+          }
+        ],
+        "due": [],
+        "dueCount": 0,
+        "held": 1
+      }
+    },
+    {
+      "id": "unverified/in-step-inside-the-margin",
+      "why": "A commit carries the time its transaction on the delivery service began and is seen by a head read only once the transaction ends. A reading that began less than `inStepMarginMs` after the message was received may have missed a commit stamped before the message, so it cleans nothing.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "confirmed": {
+            "group": "g",
+            "epoch": 3
+          }
+        },
+        {
+          "inStep": {
+            "group": "g",
+            "epoch": 3,
+            "readBeganAtMs": 2119999,
+            "currentEpoch": 3
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 4000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "unverified",
+            "resent": 0
+          }
+        ],
+        "due": [],
+        "dueCount": 0,
+        "held": 1
+      }
+    },
+    {
+      "id": "clean/in-step-at-the-margin",
+      "why": "A reading that began exactly `inStepMarginMs` after the message was received is late enough: every commit stamped at or before the message had become visible to it.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "confirmed": {
+            "group": "g",
+            "epoch": 3
+          }
+        },
+        {
+          "inStep": {
+            "group": "g",
+            "epoch": 3,
+            "readBeganAtMs": 2120000,
+            "currentEpoch": 3
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 4000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "clean",
+            "resent": 0
+          }
+        ],
+        "due": [],
+        "dueCount": 0,
+        "held": 1
+      }
+    },
+    {
+      "id": "suspect/in-step-inside-the-margin-then-past",
+      "why": "A reading inside the margin leaves the record unverified, so once the copy is past the record's epoch with no commit time noted it is suspect like any other.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "confirmed": {
+            "group": "g",
+            "epoch": 3
+          }
+        },
+        {
+          "inStep": {
+            "group": "g",
+            "epoch": 3,
+            "readBeganAtMs": 2060000,
+            "currentEpoch": 3
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 4,
+            "nowMs": 4000000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 4000000
+        }
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "suspect",
+            "resent": 0
+          }
+        ],
+        "due": [
+          "aaaaaaaa-0000-4000-8000-000000000001"
+        ],
+        "dueCount": 1,
+        "held": 1
+      }
+    },
+    {
+      "id": "rejoin/forked-lowers-the-confirmed-epoch",
+      "why": "A fork rejoin judged against a head at epoch 4 that is not this copy's lowers the confirmed epoch from 5 to 3 first: the branches parted below 4, so the head's branch never held this copy's epochs 4 and 5, whatever a reading confirmed there. The record at 4, clean by its commit's time, is then above the confirmed epoch and suspect with the one at 5.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 4,
+            "receivedAtMs": 3000000
+          }
+        },
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002",
+            "epoch": 4,
+            "atMs": 1001000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002",
+            "serverAtMs": 3500000,
+            "untilMs": 0
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 5,
+            "receivedAtMs": 4000000
+          }
+        },
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000003",
+            "epoch": 5,
+            "atMs": 1002000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000003",
+            "serverAtMs": 4500000,
+            "untilMs": 0
+          }
+        },
+        {
+          "confirmed": {
+            "group": "g",
+            "epoch": 5
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 5,
+            "nowMs": 5000000
+          }
+        },
+        {
+          "rejoin": {
+            "group": "g",
+            "how": "forked",
+            "abandonedEpoch": 5,
+            "nowMs": 6000000,
+            "headEpoch": 4
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          },
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002"
+          },
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000003"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 6000000
+        },
+        "facts": "g"
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "clean",
+            "resent": 0
+          },
+          {
+            "epoch": 4,
+            "sealedAtMs": 1001000,
+            "serverAtMs": 3500000,
+            "untilMs": 1210601000,
+            "state": "suspect",
+            "resent": 0
+          },
+          {
+            "epoch": 5,
+            "sealedAtMs": 1002000,
+            "serverAtMs": 4500000,
+            "untilMs": 1210602000,
+            "state": "suspect",
+            "resent": 0
+          }
+        ],
+        "due": [
+          "aaaaaaaa-0000-4000-8000-000000000002",
+          "aaaaaaaa-0000-4000-8000-000000000003"
+        ],
+        "dueCount": 2,
+        "held": 3,
+        "facts": {
+          "confirmed": 3,
+          "commitTimes": 2
+        }
+      }
+    },
+    {
+      "id": "rejoin/forked-at-the-confirmed-epoch",
+      "why": "The copy was confirmed at epoch 5, and the head at 5 now names another verifier. Epoch 5 of this copy is not the head's, so the confirmed epoch drops to 4 and the record sealed at 5 is suspect. Left at 5, the confirmed epoch would have spared it.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 4,
+            "receivedAtMs": 3000000
+          }
+        },
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002",
+            "epoch": 4,
+            "atMs": 1001000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002",
+            "serverAtMs": 3500000,
+            "untilMs": 0
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 5,
+            "receivedAtMs": 4000000
+          }
+        },
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000003",
+            "epoch": 5,
+            "atMs": 1002000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000003",
+            "serverAtMs": 4500000,
+            "untilMs": 0
+          }
+        },
+        {
+          "confirmed": {
+            "group": "g",
+            "epoch": 5
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 5,
+            "nowMs": 5000000
+          }
+        },
+        {
+          "rejoin": {
+            "group": "g",
+            "how": "forked",
+            "abandonedEpoch": 5,
+            "nowMs": 6000000,
+            "headEpoch": 5
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          },
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002"
+          },
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000003"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 6000000
+        },
+        "facts": "g"
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "clean",
+            "resent": 0
+          },
+          {
+            "epoch": 4,
+            "sealedAtMs": 1001000,
+            "serverAtMs": 3500000,
+            "untilMs": 1210601000,
+            "state": "clean",
+            "resent": 0
+          },
+          {
+            "epoch": 5,
+            "sealedAtMs": 1002000,
+            "serverAtMs": 4500000,
+            "untilMs": 1210602000,
+            "state": "suspect",
+            "resent": 0
+          }
+        ],
+        "due": [
+          "aaaaaaaa-0000-4000-8000-000000000003"
+        ],
+        "dueCount": 1,
+        "held": 3,
+        "facts": {
+          "confirmed": 4,
+          "commitTimes": 2
+        }
+      }
+    },
+    {
+      "id": "rejoin/forked-ahead-of-a-head-that-is-the-copys",
+      "why": "The copy ran ahead of the head: the head at 4 names the verifier this copy had at 4. Epoch 4 is shared, the confirmed epoch 4 stands, and only the record sealed past it is suspect.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 4,
+            "receivedAtMs": 3000000
+          }
+        },
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002",
+            "epoch": 4,
+            "atMs": 1001000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002",
+            "serverAtMs": 3500000,
+            "untilMs": 0
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 5,
+            "receivedAtMs": 4000000
+          }
+        },
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000003",
+            "epoch": 5,
+            "atMs": 1002000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000003",
+            "serverAtMs": 4500000,
+            "untilMs": 0
+          }
+        },
+        {
+          "confirmed": {
+            "group": "g",
+            "epoch": 4
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 5,
+            "nowMs": 5000000
+          }
+        },
+        {
+          "rejoin": {
+            "group": "g",
+            "how": "forked",
+            "abandonedEpoch": 5,
+            "nowMs": 6000000,
+            "headEpoch": 4,
+            "headIsCopys": true
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          },
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002"
+          },
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000003"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 6000000
+        },
+        "facts": "g"
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "clean",
+            "resent": 0
+          },
+          {
+            "epoch": 4,
+            "sealedAtMs": 1001000,
+            "serverAtMs": 3500000,
+            "untilMs": 1210601000,
+            "state": "clean",
+            "resent": 0
+          },
+          {
+            "epoch": 5,
+            "sealedAtMs": 1002000,
+            "serverAtMs": 4500000,
+            "untilMs": 1210602000,
+            "state": "suspect",
+            "resent": 0
+          }
+        ],
+        "due": [
+          "aaaaaaaa-0000-4000-8000-000000000003"
+        ],
+        "dueCount": 1,
+        "held": 3,
+        "facts": {
+          "confirmed": 4,
+          "commitTimes": 2
+        }
+      }
+    },
+    {
+      "id": "rejoin/forked-below-the-first-epoch-confirms-nothing",
+      "why": "A head at epoch 0 that is not this copy's shares no epoch with it: no confirmed epoch is left, and every record of the group is suspect.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 4,
+            "receivedAtMs": 3000000
+          }
+        },
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002",
+            "epoch": 4,
+            "atMs": 1001000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002",
+            "serverAtMs": 3500000,
+            "untilMs": 0
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 5,
+            "receivedAtMs": 4000000
+          }
+        },
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000003",
+            "epoch": 5,
+            "atMs": 1002000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000003",
+            "serverAtMs": 4500000,
+            "untilMs": 0
+          }
+        },
+        {
+          "confirmed": {
+            "group": "g",
+            "epoch": 5
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 5,
+            "nowMs": 5000000
+          }
+        },
+        {
+          "rejoin": {
+            "group": "g",
+            "how": "forked",
+            "abandonedEpoch": 5,
+            "nowMs": 6000000,
+            "headEpoch": 0
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          },
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002"
+          },
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000003"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 6000000
+        },
+        "facts": "g"
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "suspect",
+            "resent": 0
+          },
+          {
+            "epoch": 4,
+            "sealedAtMs": 1001000,
+            "serverAtMs": 3500000,
+            "untilMs": 1210601000,
+            "state": "suspect",
+            "resent": 0
+          },
+          {
+            "epoch": 5,
+            "sealedAtMs": 1002000,
+            "serverAtMs": 4500000,
+            "untilMs": 1210602000,
+            "state": "suspect",
+            "resent": 0
+          }
+        ],
+        "due": [
+          "aaaaaaaa-0000-4000-8000-000000000001",
+          "aaaaaaaa-0000-4000-8000-000000000002",
+          "aaaaaaaa-0000-4000-8000-000000000003"
+        ],
+        "dueCount": 3,
+        "held": 3,
+        "facts": {
+          "confirmed": null,
+          "commitTimes": 2
+        }
+      }
+    },
+    {
+      "id": "rejoin/forked-again-does-not-trust-the-first-forks-epochs",
+      "why": "After the first fork lowered the confirmed epoch to 3, the device rejoins and seals at epoch 5. A second fork, with no head to judge against, marks that record: 5 is above the confirmed epoch. Had the confirmed epoch stayed 5, the record would have been left unverified, as a record at the abandoned epoch that nothing else judges.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 3,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 2000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 4,
+            "receivedAtMs": 3000000
+          }
+        },
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002",
+            "epoch": 4,
+            "atMs": 1001000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002",
+            "serverAtMs": 3500000,
+            "untilMs": 0
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 5,
+            "receivedAtMs": 4000000
+          }
+        },
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000003",
+            "epoch": 5,
+            "atMs": 1002000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000003",
+            "serverAtMs": 4500000,
+            "untilMs": 0
+          }
+        },
+        {
+          "confirmed": {
+            "group": "g",
+            "epoch": 5
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 5,
+            "nowMs": 5000000
+          }
+        },
+        {
+          "rejoin": {
+            "group": "g",
+            "how": "forked",
+            "abandonedEpoch": 5,
+            "nowMs": 6000000,
+            "headEpoch": 4
+          }
+        },
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000004",
+            "epoch": 5,
+            "atMs": 1003000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000004",
+            "serverAtMs": 7000000,
+            "untilMs": 0
+          }
+        },
+        {
+          "rejoin": {
+            "group": "g",
+            "how": "forked",
+            "abandonedEpoch": 5,
+            "nowMs": 8000000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          },
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000002"
+          },
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000003"
+          },
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000004"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 8000000
+        },
+        "facts": "g"
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 3,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 2000000,
+            "untilMs": 1210600000,
+            "state": "clean",
+            "resent": 0
+          },
+          {
+            "epoch": 4,
+            "sealedAtMs": 1001000,
+            "serverAtMs": 3500000,
+            "untilMs": 1210601000,
+            "state": "suspect",
+            "resent": 0
+          },
+          {
+            "epoch": 5,
+            "sealedAtMs": 1002000,
+            "serverAtMs": 4500000,
+            "untilMs": 1210602000,
+            "state": "suspect",
+            "resent": 0
+          },
+          {
+            "epoch": 5,
+            "sealedAtMs": 1003000,
+            "serverAtMs": 7000000,
+            "untilMs": 1210603000,
+            "state": "suspect",
+            "resent": 0
+          }
+        ],
+        "due": [
+          "aaaaaaaa-0000-4000-8000-000000000002",
+          "aaaaaaaa-0000-4000-8000-000000000003",
+          "aaaaaaaa-0000-4000-8000-000000000004"
+        ],
+        "dueCount": 3,
+        "held": 4,
+        "facts": {
+          "confirmed": 3,
+          "commitTimes": 2
+        }
+      }
+    },
+    {
+      "id": "commit/not-kept-with-no-record-below-it",
+      "why": "A commit's time judges only records sealed below the epoch it led to, so with none it is not kept: a group this device never sends in grows no row. The second commit here is kept, for the record sealed at epoch 4.",
+      "kind": "redelivery",
+      "steps": [
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 4,
+            "receivedAtMs": 3000000
+          }
+        },
+        {
+          "seal": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "epoch": 4,
+            "atMs": 1000000
+          }
+        },
+        {
+          "answer": {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001",
+            "serverAtMs": 3500000,
+            "untilMs": 0
+          }
+        },
+        {
+          "commit": {
+            "group": "g",
+            "epochAfter": 5,
+            "receivedAtMs": 4000000
+          }
+        },
+        {
+          "judge": {
+            "group": "g",
+            "currentEpoch": 5,
+            "nowMs": 5000000
+          }
+        }
+      ],
+      "read": {
+        "records": [
+          {
+            "group": "g",
+            "frame": "aaaaaaaa-0000-4000-8000-000000000001"
+          }
+        ],
+        "due": {
+          "group": "g",
+          "nowMs": 5000000
+        },
+        "facts": "g"
+      },
+      "expect": {
+        "records": [
+          {
+            "epoch": 4,
+            "sealedAtMs": 1000000,
+            "serverAtMs": 3500000,
+            "untilMs": 1210600000,
+            "state": "clean",
+            "resent": 0
+          }
+        ],
+        "due": [],
+        "dueCount": 0,
+        "held": 1,
+        "facts": {
+          "confirmed": null,
+          "commitTimes": 1
+        }
+      }
+    }
+  ]
+}

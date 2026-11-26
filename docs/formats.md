@@ -2,7 +2,7 @@
 # Message formats
 
 **Status:** describes the protocol as implemented by the `peachy-protocol`
-0.3.0 release. **Revision:** 2, 2026-11-22. **Editor:** Peachy Social, Inc.
+0.3.0 release. **Revision:** 3, 2026-11-26. **Editor:** Peachy Social, Inc.
 
 This page lists the golden tables that pin the message formats in these
 specs. A golden table is a JSON file of cases: inputs and the exact output
@@ -35,8 +35,8 @@ in the specs that use them: [MLS core](mls-core.md), [Device identity](identity.
 `mls/fixtures/formats/` pin formats that live above the MLS core: the frames
 inside application messages, the group's own state, self-notes, and a few
 client decisions. Each client replays them with its own code; the core's
-tests also replay `commit-refusal`, `typing`, `resend`, `self-note-trust` and
-`bot-ask` (`mls/core/tests/`). An independent client SHOULD replay them the
+tests also replay `commit-refusal`, `typing`, `resend`, `self-note-trust`,
+`bot-ask`, `redelivery` and `seal-gate` (`mls/core/tests/`). An independent client SHOULD replay them the
 same way.
 
 ## Reading a table
@@ -240,7 +240,12 @@ Normative: [A write](account-store.md#a-write) and
 Pins what a device does when `SubmitCommit` refuses its commit (`verdicts`),
 whether a commit whose answer was lost was taken anyway (`commitsTaken`), when
 being behind becomes stranded (`stuckBehind`), and how rejoins after a fork
-are spaced out (`forkRejoinDelays`, `forkRejoins`).
+are spaced out (`forkRejoinDelays`, `forkRejoins`). `stuckBehindOnEvidence`
+pins the stuck rule of a core handed the remote flag
+`sealed.strand_on_evidence`, and `sealedAhead` the single reading that
+strands a copy a message was sealed past, under either rule; the MLS core
+replays those two in Rust and every binding through the fixture door
+(`kind` `stuck_behind`).
 
 Normative: [A commit the server refuses](delivery.md#a-commit-the-server-refuses)
 and [SubmitCommit](delivery.md#submitcommit).
@@ -289,6 +294,29 @@ Normative: [Addressing bot leaves](bots.md#addressing-bot-leaves),
 [What a seated bot sends](bots.md#what-a-seated-bot-sends),
 [Typing](bots.md#typing) and
 [The person's bot settings](bots.md#the-persons-bot-settings).
+
+### redelivery.json
+
+Pins the sent record: what a device keeps about its own transcript messages
+and how each record is judged clean or suspect from commit receive times, a
+confirmed head reading and the recovery driver's rejoin steps, with the
+bounds (`cases`, each a script of steps and what to read afterwards). Nothing
+in it is sent. The MLS core replays it in Rust and every binding through the
+fixture door (`kind` `redelivery`).
+
+Normative: [The sent record](mls-core.md#the-sent-record).
+
+### seal-gate.json
+
+Pins the seal gate: what a device answers before a person's send is sealed
+(`go`, `go_unverified`, `hold`, `read_wanted`), from the last judged reading
+of the group's head, the last complete mailbox drain and whether the mailbox
+is quiet, with the two-minute bound and a reading carried forward by a read
+that found the head unmoved (`cases`). Nothing in it is sent. The MLS core
+replays it in Rust and every binding through the fixture door (`kind`
+`seal_gate`).
+
+Normative: [The seal gate](mls-core.md#the-seal-gate).
 
 ## Retiring a wire format
 

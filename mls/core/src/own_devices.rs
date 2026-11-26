@@ -21,8 +21,8 @@
 //!
 //! ## Which keys this device trusts
 //!
-//! Only keys it learned on the APPROVAL CHAIN, never from the device list
-//! and never from a tree alone ([`Client::own_device_anchors`]):
+//! Only keys it learned on the APPROVAL CHAIN, never on the device list's
+//! word and never from a tree alone ([`Client::own_device_anchors`]):
 //!
 //! - its own signing key;
 //! - the device that let it in, remembered when it took the account key
@@ -31,7 +31,11 @@
 //! - a device whose approval verified here under a key already on the chain
 //!   ([`Client::check_own_device_approval`] answering
 //!   [`OwnDeviceVerdict::Approved`]), so the chain grows one approval at a
-//!   time from this device and its approver.
+//!   time from this device and its approver;
+//! - the same approval read from the device list's row instead of a key
+//!   package ([`Client::vouch_own_device_key`] answering
+//!   [`OwnDeviceVerdict::Approved`]): the list says where to look, and only
+//!   the signature, checked under a chain key, is believed.
 //!
 //! Each is recorded as it happens and kept; none is read back out of a tree.
 //! A leaf naming THIS device's id under another key is never on the chain:
@@ -967,34 +971,95 @@ impl Client {
         approver_device_id: &str,
         approval_signature: &[u8],
     ) -> OwnDeviceVerdict {
+        self.judge_own_device_key(
+            device_id,
+            device_key,
+            approver_device_id,
+            approval_signature,
+        )
+        .0
+    }
+
+    /// Put a sibling on this device's approval chain from its device-list
+    /// row, on the same evidence [`Self::check_own_device_approval`] records
+    /// for a key package: an approval of `(device_id, device_key)` that
+    /// verifies under the key of a device already on the chain. Answers what
+    /// [`Self::check_own_device_key`] answers for the row; only
+    /// [`OwnDeviceVerdict::Approved`] writes, recording the device as vouched
+    /// for by that approver ([`Self::own_device_anchors`]) and dropping a
+    /// record that it was seen seated unvouched. Nothing else changes: the
+    /// row's own say-so, a tree, or the server's word vouches for nothing.
+    ///
+    /// The clients call it for each live row of their own device list, so a
+    /// sibling another device approved and seated (the Mac a phone linked,
+    /// re-seating a browser the same phone linked) is one of this device's
+    /// own when its Welcome arrives, rather than drawn as a device that is
+    /// not (docs/identity.md §What the adder checks).
+    ///
+    /// Never fails: a store that cannot be read or written answers
+    /// [`OwnDeviceVerdict::Unanchored`], and the write is rolled back.
+    pub fn vouch_own_device_key(
+        &mut self,
+        device_id: &str,
+        device_key: &[u8],
+        approver_device_id: &str,
+        approval_signature: &[u8],
+    ) -> OwnDeviceVerdict {
+        self.synced(|client| {
+            let (verdict, approver) = client.judge_own_device_key(
+                device_id,
+                device_key,
+                approver_device_id,
+                approval_signature,
+            );
+            if let (OwnDeviceVerdict::Approved, Some(approver)) = (verdict, approver) {
+                let store = client.peachy_storage();
+                store.clear_own_unvouched(device_id, device_key)?;
+                store.note_own_vouched(device_id, device_key, &approver)?;
+            }
+            Ok(verdict)
+        })
+        .unwrap_or(OwnDeviceVerdict::Unanchored)
+    }
+
+    /// [`Self::check_own_device_key`]'s verdict, with the chain key the
+    /// approval verified under when it answers [`OwnDeviceVerdict::Approved`].
+    fn judge_own_device_key(
+        &self,
+        device_id: &str,
+        device_key: &[u8],
+        approver_device_id: &str,
+        approval_signature: &[u8],
+    ) -> (OwnDeviceVerdict, Option<Vec<u8>>) {
+        let verdict = |v: OwnDeviceVerdict| (v, None);
         if !crate::credential::is_valid_id(device_id) || device_key.len() != 32 {
-            return OwnDeviceVerdict::CredentialRejected;
+            return verdict(OwnDeviceVerdict::CredentialRejected);
         }
         let me = self.identity();
         if device_id == me.device_id {
-            return OwnDeviceVerdict::NotOwnDevice;
+            return verdict(OwnDeviceVerdict::NotOwnDevice);
         }
         // This device's key under any other id is another device wearing it.
         if device_key == me.device_key.as_slice() {
-            return OwnDeviceVerdict::Unanchored;
+            return verdict(OwnDeviceVerdict::Unanchored);
         }
         if self.is_forgotten_own_device(device_id, device_key) {
-            return OwnDeviceVerdict::Unanchored;
+            return verdict(OwnDeviceVerdict::Unanchored);
         }
         let Ok(anchors) = self.own_device_anchors() else {
-            return OwnDeviceVerdict::Unanchored;
+            return verdict(OwnDeviceVerdict::Unanchored);
         };
         if anchors
             .iter()
             .any(|(id, key)| id == device_id && key.as_slice() == device_key)
         {
-            return OwnDeviceVerdict::Known;
+            return verdict(OwnDeviceVerdict::Known);
         }
         if !crate::credential::is_valid_id(approver_device_id)
             || approval_signature.is_empty()
             || approver_device_id == device_id
         {
-            return OwnDeviceVerdict::Unanchored;
+            return verdict(OwnDeviceVerdict::Unanchored);
         }
         let approver_keys: Vec<&Vec<u8>> = anchors
             .iter()
@@ -1002,14 +1067,13 @@ impl Client {
             .map(|(_, key)| key)
             .collect();
         if approver_keys.is_empty() {
-            return OwnDeviceVerdict::Unanchored;
+            return verdict(OwnDeviceVerdict::Unanchored);
         }
-        if approver_keys.iter().any(|approver| {
+        match approver_keys.into_iter().find(|approver| {
             verify_device_approval(approver, device_id, device_key, approval_signature)
         }) {
-            OwnDeviceVerdict::Approved
-        } else {
-            OwnDeviceVerdict::BadApproval
+            Some(approver) => (OwnDeviceVerdict::Approved, Some(approver.clone())),
+            None => verdict(OwnDeviceVerdict::BadApproval),
         }
     }
 }

@@ -7,6 +7,9 @@
     "Only `checkedCodes` are worth reading the head for; any other code is `retry`.",
     "`commitsTaken`: a submit that failed without an answer, and whether the server took it anyway. `commitEpoch` is the epoch the commit was built at, `headEpoch` the head's afterwards (null for none), and `headVerifierIsNext` whether the head's verifier is the one this commit would have set (null when the head carried none). `taken` true means merge the staged commit instead of clearing it.",
     "`stuckBehind`: one group's `behind` verdicts in order, each at `atMs` with this device's `localEpoch`; `stuck` is whether that verdict strands the device. A `clear` event resets the count, as any other verdict or a rejoin does. `lastDrainStartedAtMs`, when present, is when the last complete mailbox drain began. `stuckBehindMs`, `stuckBehindChecks` and `stuckBehindWindowMs` are the constants. A case with `governed` true is a governed group's twin: there a stuck verdict on a settled copy holds it (`step` \"hold\": keep the copy, answer from it and ask) instead of forgetting it (`rejoin_stuck`, the step when `step` is absent).",
+    "`stuckBehindOnEvidence`: the same events under the other stuck rule, which a device follows while the remote flag `sealed.strand_on_evidence` is on for it (`onEvidence` true): a `behind` reading strands the copy only when a complete drain began after the reading before it, at the same epoch. Time and count alone never strand, so a copy catching up through a long drain is not forgotten for being slow. `stuckBehind` above is the rule without the flag.",
+    "`sealedAhead`: a head read made over a message sealed past the copy's epoch (`kind` `sealed_ahead`; `check` is any other fork check). Such a reading strands the copy at once under either rule (`onEvidence` false and true): the commit that would carry the copy up came before that message and did not apply. `stuck` is what the run of readings says, `strands` whether the reading strands the copy.",
+    "The cases of `stuckBehindOnEvidence` and `sealedAhead` are also replayed through the MLS core's fixture door (`kind` `stuck_behind`), which answers `{\"events\": [...]}`: `{\"stuck\", \"strands\"}` for a reading, `{\"recheck\"}` for a drain, `{\"cleared\": true}` for a clear.",
     "`forkRejoinDelays`: how long a group rejoined over a fork waits before another fork may rejoin it, by rejoins so far. `forkRejoins`: one group's events in order; `rejoinedAt` records a rejoin and `checkAt` asks whether one may go ahead then (`may`). `forkRejoinFirstMs` and `forkRejoinCapMs` are the constants.",
     "To replay: run each case through your own implementation of the format and compare the result with the case's expectation, field by field."
   ],
@@ -936,6 +939,712 @@
         {
           "checkAt": 21600000,
           "may": true
+        }
+      ]
+    }
+  ],
+  "stuckBehindOnEvidence": [
+    {
+      "name": "one behind is a race",
+      "kind": "stuck_behind",
+      "onEvidence": true,
+      "events": [
+        {
+          "atMs": 0,
+          "localEpoch": 4,
+          "stuck": false
+        }
+      ]
+    },
+    {
+      "name": "three checks over five minutes at one epoch strand nothing",
+      "kind": "stuck_behind",
+      "onEvidence": true,
+      "events": [
+        {
+          "atMs": 0,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 60000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 300000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 600000,
+          "localEpoch": 4,
+          "stuck": false
+        }
+      ]
+    },
+    {
+      "name": "a slow drain: a reading every fifty seconds for thirty minutes, and the copy is never stranded",
+      "kind": "stuck_behind",
+      "onEvidence": true,
+      "events": [
+        {
+          "atMs": 0,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 50000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 100000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 150000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 200000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 250000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 300000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 350000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 400000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 450000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 500000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 550000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 600000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 650000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 700000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 750000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 800000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 850000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 900000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 950000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 1000000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 1050000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 1100000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 1150000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 1200000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 1250000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 1300000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 1350000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 1400000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 1450000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 1500000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 1550000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 1600000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 1650000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 1700000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 1750000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 1800000,
+          "localEpoch": 4,
+          "stuck": false
+        }
+      ]
+    },
+    {
+      "name": "readings while no drain has ever finished strand nothing",
+      "kind": "stuck_behind",
+      "onEvidence": true,
+      "events": [
+        {
+          "atMs": 0,
+          "localEpoch": 8,
+          "lastDrainStartedAtMs": null,
+          "stuck": false
+        },
+        {
+          "atMs": 1000,
+          "localEpoch": 8,
+          "lastDrainStartedAtMs": null,
+          "stuck": false
+        },
+        {
+          "atMs": 400000,
+          "localEpoch": 8,
+          "lastDrainStartedAtMs": null,
+          "stuck": false
+        }
+      ]
+    },
+    {
+      "name": "the head at N+1, a whole drain since, and still at N",
+      "kind": "stuck_behind",
+      "onEvidence": true,
+      "events": [
+        {
+          "atMs": 0,
+          "localEpoch": 8,
+          "stuck": false
+        },
+        {
+          "atMs": 2000,
+          "localEpoch": 8,
+          "lastDrainStartedAtMs": 1000,
+          "stuck": true
+        }
+      ]
+    },
+    {
+      "name": "the drain carried it up: a new epoch starts over",
+      "kind": "stuck_behind",
+      "onEvidence": true,
+      "events": [
+        {
+          "atMs": 0,
+          "localEpoch": 8,
+          "stuck": false
+        },
+        {
+          "atMs": 2000,
+          "localEpoch": 9,
+          "lastDrainStartedAtMs": 1000,
+          "stuck": false
+        }
+      ]
+    },
+    {
+      "name": "a drain that began before the last reading proves nothing, however many readings follow",
+      "kind": "stuck_behind",
+      "onEvidence": true,
+      "events": [
+        {
+          "atMs": 1000,
+          "localEpoch": 8,
+          "lastDrainStartedAtMs": 500,
+          "stuck": false
+        },
+        {
+          "atMs": 2000,
+          "localEpoch": 8,
+          "lastDrainStartedAtMs": 1000,
+          "stuck": false
+        },
+        {
+          "atMs": 400000,
+          "localEpoch": 8,
+          "lastDrainStartedAtMs": 1000,
+          "stuck": false
+        },
+        {
+          "atMs": 800000,
+          "localEpoch": 8,
+          "lastDrainStartedAtMs": 1000,
+          "stuck": false
+        }
+      ]
+    },
+    {
+      "name": "the first reading never strands, however recent the drain",
+      "kind": "stuck_behind",
+      "onEvidence": true,
+      "events": [
+        {
+          "atMs": 2000,
+          "localEpoch": 8,
+          "lastDrainStartedAtMs": 1999,
+          "stuck": false
+        }
+      ]
+    },
+    {
+      "name": "after a clear the drain must follow the new first reading",
+      "kind": "stuck_behind",
+      "onEvidence": true,
+      "events": [
+        {
+          "atMs": 0,
+          "localEpoch": 8,
+          "stuck": false
+        },
+        {
+          "atMs": 2000,
+          "localEpoch": 8,
+          "lastDrainStartedAtMs": 1000,
+          "stuck": true
+        },
+        {
+          "clear": true
+        },
+        {
+          "atMs": 3000,
+          "localEpoch": 8,
+          "lastDrainStartedAtMs": 1000,
+          "stuck": false
+        },
+        {
+          "atMs": 4000,
+          "localEpoch": 8,
+          "lastDrainStartedAtMs": 1000,
+          "stuck": false
+        },
+        {
+          "atMs": 6000,
+          "localEpoch": 8,
+          "lastDrainStartedAtMs": 5000,
+          "stuck": true
+        }
+      ]
+    },
+    {
+      "name": "a run older than the window starts over, and the next drain strands it",
+      "kind": "stuck_behind",
+      "onEvidence": true,
+      "events": [
+        {
+          "atMs": 0,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 1800001,
+          "localEpoch": 4,
+          "lastDrainStartedAtMs": 1000,
+          "stuck": false
+        },
+        {
+          "atMs": 1900000,
+          "localEpoch": 4,
+          "lastDrainStartedAtMs": 1850000,
+          "stuck": true
+        }
+      ]
+    },
+    {
+      "name": "a copy seated on a dead branch: read again after a whole drain, and stranded",
+      "kind": "stuck_behind",
+      "onEvidence": true,
+      "events": [
+        {
+          "atMs": 1000,
+          "localEpoch": 11,
+          "stuck": false
+        },
+        {
+          "drainCompleteStartedAtMs": 1000,
+          "recheck": false
+        },
+        {
+          "drainCompleteStartedAtMs": 60000,
+          "recheck": true
+        },
+        {
+          "drainCompleteStartedAtMs": 90000,
+          "recheck": false
+        },
+        {
+          "atMs": 120000,
+          "localEpoch": 11,
+          "lastDrainStartedAtMs": 90000,
+          "stuck": true
+        },
+        {
+          "drainCompleteStartedAtMs": 150000,
+          "recheck": false
+        }
+      ]
+    },
+    {
+      "name": "a reading taken while a drain ran owes the drain after it",
+      "kind": "stuck_behind",
+      "onEvidence": true,
+      "events": [
+        {
+          "atMs": 0,
+          "localEpoch": 8,
+          "stuck": false
+        },
+        {
+          "atMs": 1500,
+          "localEpoch": 8,
+          "lastDrainStartedAtMs": null,
+          "stuck": false
+        },
+        {
+          "drainCompleteStartedAtMs": 1000,
+          "recheck": false
+        },
+        {
+          "drainCompleteStartedAtMs": 2000,
+          "recheck": true
+        },
+        {
+          "atMs": 2500,
+          "localEpoch": 8,
+          "lastDrainStartedAtMs": 2000,
+          "stuck": true
+        }
+      ]
+    },
+    {
+      "name": "the head at N+1, a whole drain since, and still at N, in a governed group: held",
+      "kind": "stuck_behind",
+      "onEvidence": true,
+      "governed": true,
+      "events": [
+        {
+          "atMs": 0,
+          "localEpoch": 8,
+          "stuck": false
+        },
+        {
+          "atMs": 2000,
+          "localEpoch": 8,
+          "lastDrainStartedAtMs": 1000,
+          "stuck": true,
+          "step": "hold"
+        }
+      ]
+    },
+    {
+      "name": "three checks over five minutes at one epoch strand nothing, in a governed group",
+      "kind": "stuck_behind",
+      "onEvidence": true,
+      "governed": true,
+      "events": [
+        {
+          "atMs": 0,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 60000,
+          "localEpoch": 4,
+          "stuck": false
+        },
+        {
+          "atMs": 300000,
+          "localEpoch": 4,
+          "stuck": false
+        }
+      ]
+    }
+  ],
+  "sealedAhead": [
+    {
+      "name": "a message sealed past the copy strands it on one reading, under the clock rule",
+      "kind": "stuck_behind",
+      "onEvidence": false,
+      "events": [
+        {
+          "atMs": 0,
+          "localEpoch": 4,
+          "kind": "sealed_ahead",
+          "stuck": false,
+          "strands": true
+        }
+      ]
+    },
+    {
+      "name": "an ordinary check does not strand on one reading, under the clock rule",
+      "kind": "stuck_behind",
+      "onEvidence": false,
+      "events": [
+        {
+          "atMs": 0,
+          "localEpoch": 4,
+          "kind": "check",
+          "stuck": false,
+          "strands": false
+        }
+      ]
+    },
+    {
+      "name": "a check, then a message sealed ahead a second later, under the clock rule",
+      "kind": "stuck_behind",
+      "onEvidence": false,
+      "events": [
+        {
+          "atMs": 0,
+          "localEpoch": 4,
+          "kind": "check",
+          "stuck": false,
+          "strands": false
+        },
+        {
+          "atMs": 1000,
+          "localEpoch": 4,
+          "kind": "sealed_ahead",
+          "stuck": false,
+          "strands": true
+        }
+      ]
+    },
+    {
+      "name": "a message sealed ahead after the copy moved up an epoch still strands it, under the clock rule",
+      "kind": "stuck_behind",
+      "onEvidence": false,
+      "events": [
+        {
+          "atMs": 0,
+          "localEpoch": 4,
+          "kind": "check",
+          "stuck": false,
+          "strands": false
+        },
+        {
+          "atMs": 1000,
+          "localEpoch": 5,
+          "kind": "sealed_ahead",
+          "stuck": false,
+          "strands": true
+        }
+      ]
+    },
+    {
+      "name": "a message sealed past the copy, in a governed group: held, under the clock rule",
+      "kind": "stuck_behind",
+      "onEvidence": false,
+      "governed": true,
+      "events": [
+        {
+          "atMs": 0,
+          "localEpoch": 4,
+          "kind": "sealed_ahead",
+          "stuck": false,
+          "strands": true,
+          "step": "hold"
+        }
+      ]
+    },
+    {
+      "name": "a message sealed past the copy strands it on one reading, on evidence alone",
+      "kind": "stuck_behind",
+      "onEvidence": true,
+      "events": [
+        {
+          "atMs": 0,
+          "localEpoch": 4,
+          "kind": "sealed_ahead",
+          "stuck": false,
+          "strands": true
+        }
+      ]
+    },
+    {
+      "name": "an ordinary check does not strand on one reading, on evidence alone",
+      "kind": "stuck_behind",
+      "onEvidence": true,
+      "events": [
+        {
+          "atMs": 0,
+          "localEpoch": 4,
+          "kind": "check",
+          "stuck": false,
+          "strands": false
+        }
+      ]
+    },
+    {
+      "name": "a check, then a message sealed ahead a second later, on evidence alone",
+      "kind": "stuck_behind",
+      "onEvidence": true,
+      "events": [
+        {
+          "atMs": 0,
+          "localEpoch": 4,
+          "kind": "check",
+          "stuck": false,
+          "strands": false
+        },
+        {
+          "atMs": 1000,
+          "localEpoch": 4,
+          "kind": "sealed_ahead",
+          "stuck": false,
+          "strands": true
+        }
+      ]
+    },
+    {
+      "name": "a message sealed ahead after the copy moved up an epoch still strands it, on evidence alone",
+      "kind": "stuck_behind",
+      "onEvidence": true,
+      "events": [
+        {
+          "atMs": 0,
+          "localEpoch": 4,
+          "kind": "check",
+          "stuck": false,
+          "strands": false
+        },
+        {
+          "atMs": 1000,
+          "localEpoch": 5,
+          "kind": "sealed_ahead",
+          "stuck": false,
+          "strands": true
+        }
+      ]
+    },
+    {
+      "name": "a message sealed past the copy, in a governed group: held, on evidence alone",
+      "kind": "stuck_behind",
+      "onEvidence": true,
+      "governed": true,
+      "events": [
+        {
+          "atMs": 0,
+          "localEpoch": 4,
+          "kind": "sealed_ahead",
+          "stuck": false,
+          "strands": true,
+          "step": "hold"
+        }
+      ]
+    },
+    {
+      "name": "a message sealed ahead and a whole drain since: stuck either way, on evidence alone",
+      "kind": "stuck_behind",
+      "onEvidence": true,
+      "events": [
+        {
+          "atMs": 0,
+          "localEpoch": 4,
+          "kind": "check",
+          "stuck": false,
+          "strands": false
+        },
+        {
+          "atMs": 2000,
+          "localEpoch": 4,
+          "lastDrainStartedAtMs": 1000,
+          "kind": "sealed_ahead",
+          "stuck": true,
+          "strands": true
         }
       ]
     }

@@ -689,6 +689,10 @@ message SubmitCommitResponse {
 
   // As SendSealedResponse.retired_device_ids.
   repeated string retired_device_ids = 5;
+
+  // When the server took the commit, to the second, as recipients read it on its
+  // MailboxEnvelope.received_at. See docs/delivery.md.
+  google.protobuf.Timestamp received_at = 6;
 }
 
 // Versions are dotted numbers compared component by component, a missing
@@ -1153,9 +1157,9 @@ message SendSealedResponse {
   // 56 days past expiry; the stale list alone is never enough.
   repeated DeviceRevocation stale_revocations = 4;
 
-  // Devices marked retired: nothing was placed for them. Act on them only through
-  // the core's remove_stale_leaf, and forget each ten minutes after it was last
-  // listed. See docs/delivery.md.
+  // Always empty: a device marked retired is placed for like any other. A client
+  // that reads it removes a leaf only through the core's remove_stale_leaf. See
+  // docs/delivery.md.
   repeated string retired_device_ids = 5;
 
   // Named devices this send left out: nothing was delivered to them, and the send
@@ -1422,6 +1426,10 @@ message FetchConversationHeadRequest {
 
   // With every: empty for the first page, else the last handle of the page before.
   bytes after = 3;
+
+  // With every: only the heads that moved since this time, less a margin. Beside
+  // handles, invalid_argument. See docs/delivery.md.
+  google.protobuf.Timestamp moved_since = 4;
 }
 
 // A conversation's current epoch, by handle.
@@ -1441,6 +1449,10 @@ message FetchConversationHeadResponse {
 
   // With every: another page follows.
   bool more = 2;
+
+  // The server's clock when it read the page, to the second. See
+  // docs/delivery.md.
+  google.protobuf.Timestamp as_of = 3;
 }
 
 // Which door a token opens. Each purpose has its own key and its own origin_info

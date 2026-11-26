@@ -2,7 +2,7 @@
 # Device identity
 
 **Status:** describes the protocol as implemented by the `peachy-protocol`
-0.3.0 release. **Revision:** 2, 2026-11-22. **Editor:** Peachy Social, Inc.
+0.3.0 release. **Revision:** 3, 2026-11-26. **Editor:** Peachy Social, Inc.
 
 This document specifies who a Peachy client is: how a person signs in, how
 each install registers a device key, the server-signed `pdc1` credential an
@@ -1283,18 +1283,26 @@ The check believes an approver's key only if it is on the device's
   (`remember_own_approver`);
 - a device whose approval verified under a key already on the chain when this
   device checked it for seating (`check_own_device_approval` answering
-  `approved`).
+  `approved`);
+- a device whose `ListDevices` row carries an approval that verified under a
+  key already on the chain (`vouch_own_device_key` answering `approved`). The
+  clients hand the core each live row of their own device list, after
+  forgetting the removed ones, repeating while a pass adds one, so the chain
+  follows the account's approvals in order. It is the evidence the seat check
+  records, read from the row instead of a key package.
 
-`check_own_device_key` reads the chain and adds nothing to it, so the chain
-grows only through the device's own seat checks. A sibling that another device
-seats first in every group they share is never checked here and never joins it.
-Nor is a sibling a founding commit seats: the founder judges her other devices
-by `founding_refusals` alone, as anybody else's, with no call to the server
+`check_own_device_key` reads the chain and adds nothing to it. A third-party
+client the person links with [ApproveDevice](#approvedevice) opens the
+account key and certifies itself as any app does, so these rules count it as
+one of the person's devices, on the chain the same way. A sibling a founding
+commit seats is judged by
+`founding_refusals` alone, as anybody else's, with no call to the server
 ([Founding a conversation](delivery.md#founding-a-conversation)).
 
-Nothing joins the chain from a tree or from a seat the device watched: a leaf
-of its own actor already in the tree at its Welcome, or seated by a sibling,
-is seen, not trusted, and counts only for the new-device notice; a Welcome it
+Nothing joins the chain from a tree, from a seat the device watched, or from
+a row whose approval no key on the chain made: a leaf of its own actor
+already in the tree at its Welcome, or seated by a sibling, is seen, not
+trusted, and counts only for the new-device notice; a Welcome such a device
 signs into a group this device knew is drawn as a device that isn't one of
 the person's own
 ([A Welcome into a group this device knew](delivery.md#a-welcome-into-a-group-this-device-knew)).

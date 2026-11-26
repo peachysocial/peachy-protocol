@@ -49,8 +49,8 @@
 //! | `rejoinRecord` | `groupMeta`, `members` (everyone seated, bots left out), `me`, `held`? (what the group's `chat` record's `rejoin` names now) | the people to write as `rejoin` (admins first, at most 16, never `me`); `[]` to REMOVE the field, when the group is no longer governed and `held` names people (only a settled copy reaches this writer); or null when nothing needs writing: not governed and naming nobody, nobody else, or `held` still names only seated people and as many as there are ([`crate::rejoin::rejoin_record`]) |
 //! | `rejoinAsks` | `records` (`[{g, rejoin, leftAt?, successor?}]`, the account's `chat` records), `held` (the group ids this device holds) | `[{g, people}]`: the groups a device asks back into, each seat ask going to those people's devices ([`crate::rejoin::rejoin_asks`]) |
 //! | `resyncAnswerRank` | `group`, `asker` (the asking device), `ask` (the ask's proof `p`, base64, as received), `owners` (`[{a, d}]`: the devices that answer by resync as this device holds the group, with their people: not the asker's person's, a bot's or a committing one's), `to`? (the ask's `t`), `me` (this device) | `{rank, delayMs}`: answer after `delayMs` (0 for the first two, two different people whenever two exist), and past the first two only if the asker has not landed; null: never answer ([`crate::rejoin::resync_answer_rank`]) |
-//! | `seatAskStep` | `governed`, `commitsHere`, `confirm` (the ask carries `c`), `hasLeaf`, `askEpoch`, `currentEpoch`, `settled` (this device's `resyncStatus` is not `unconfirmed`), `waits` | `"welcome-add"`, `"welcome-replace"`, `"answer"`, `"confirm"` or `"drop"` ([`crate::rejoin::seat_ask_step`]) |
-//! | `resyncAskDue` | `lastAskMs`, `retries`, `failed`?, `seatJoinedAtMs`?, `holds`, `now` (unix ms) | `{due, nextMs}` ([`crate::rejoin::resync_ask_due`]) |
+//! | `seatAskStep` | `governed`, `commitsHere`, `confirm` (the ask carries `c`), `hasLeaf`, `askEpoch`, `currentEpoch`, `settled` (this device's `resyncStatus` is not `unconfirmed`), `waits`, optional `landed` (a commit since the ask added the asking device) | `"welcome-add"`, `"welcome-replace"`, `"answer"`, `"confirm"` or `"drop"` ([`crate::rejoin::seat_ask_step`]) |
+//! | `resyncAskDue` | `lastAskMs`, `lastSentMs`?, `retries`, `failed`?, `seatJoinedAtMs`?, `holds`, `jitter`? (thousandths), `now` (unix ms) | `{due, nextMs}` ([`crate::rejoin::resync_ask_due`]) |
 //! | `encodeResyncConfirm` | none | `{wire}`: the confirm frame ([`crate::group::RESYNC_CONFIRM_WIRE`]) |
 //! | `parseResyncConfirm` | `wire` | bool: a confirm frame, a salted one included ([`crate::rejoin::is_resync_confirm`]) |
 //! | `stampSetHonored` | `groupMeta`, `stampSet` | bool: the server's set is the sealed `stk` ([`crate::stamps::stamp_set_honored`]) |
@@ -759,6 +759,7 @@ pub fn evaluate_roots(request_json: &str) -> Result<String> {
                 current_epoch: epoch("currentEpoch")?,
                 settled: flag(&req, "settled"),
                 waits: flag(&req, "waits"),
+                landed: req.get("landed").and_then(Value::as_bool),
             })
             .name())
         }
@@ -770,6 +771,7 @@ pub fn evaluate_roots(request_json: &str) -> Result<String> {
             };
             let due = crate::rejoin::resync_ask_due(&crate::rejoin::ResyncDueFacts {
                 last_ask_ms: ms("lastAskMs")?,
+                last_sent_ms: req.get("lastSentMs").and_then(Value::as_u64).unwrap_or(0),
                 retries: req
                     .get("retries")
                     .and_then(Value::as_u64)
@@ -777,6 +779,10 @@ pub fn evaluate_roots(request_json: &str) -> Result<String> {
                 failed: flag(&req, "failed"),
                 seat_joined_at_ms: req.get("seatJoinedAtMs").and_then(Value::as_u64),
                 holds: flag(&req, "holds"),
+                jitter_permille: req
+                    .get("jitter")
+                    .and_then(Value::as_u64)
+                    .map_or(0, |j| u16::try_from(j).unwrap_or(u16::MAX)),
                 now_ms: ms("now")?,
             });
             json!({ "due": due.due, "nextMs": due.next_ms })

@@ -2,7 +2,7 @@
 # MLS core
 
 **Status:** describes the protocol as implemented by the `peachy-protocol`
-0.3.0 release. **Revision:** 2, 2026-11-22. **Editor:** Peachy Social, Inc.
+0.3.0 release. **Revision:** 3, 2026-11-26. **Editor:** Peachy Social, Inc.
 
 This is a guide to the `mls/` workspace: the Rust engine every Peachy client uses for end-to-end encryption, and its C, JavaScript and Swift bindings. It fixes the MLS profile a conforming client MUST speak (ciphersuite, extensions, capabilities, ratchet limits, padding, wire format), the leaf credential, the group policy every member enforces, and the key-package and leaf-rotation rules. It also says how to build, test and cross-compile the workspace, and which golden fixtures pin each rule. Transport is in [delivery](delivery.md); the credential format is in [identity](identity.md).
 
@@ -409,7 +409,14 @@ and sends the seat ask.
   messages owe a head read now (one a minute per group, or sooner for one
   sealed past the copy).
 - `recovery_drain_complete(started_at_ms, evidence, now_ms)`: a mailbox
-  drain ran to the end; answers the groups owed a second read.
+  drain ran to the end; answers the groups owed a second read. When a drain
+  that is evidence began is also kept in the store, for
+  [the seal gate](#the-seal-gate).
+- `recovery_note_as_of(group_id, as_of_ms)`: the delivery service's time of
+  the head read about to be judged (the `as_of` of its
+  [FetchConversationHead](delivery.md#fetchconversationhead) answer), given
+  between the begin and the judge. The judge keeps its reading for the seal
+  gate with that time. A read that carried none does not call it.
 
 The steps (`PEACHY_MLS_RECOVERY_*`):
 
@@ -430,6 +437,173 @@ The rules are [A commit the server refuses](delivery.md#a-commit-the-server-refu
 and [Retention](delivery.md#retention). Steps 3 and 4 are retired, never
 reused. A fork at the copy's own epoch shows only in the verifier, so the
 head's verifier is always compared. Counts are kept in memory, per client.
+
+**The stuck rule has two forms.** A copy that reads `behind` at one epoch is
+stranded when a complete mailbox drain began after the reading before it, or
+after three readings over five minutes. A core handed the remote flag
+`sealed.strand_on_evidence` as on ([Remote flags](#remote-flags)) drops the
+second: only a complete drain that began after the reading before strands
+the copy, and time and count alone never do, so a copy catching up through a
+long drain is not forgotten for being slow. The core reads the flag at each
+judging; both forms keep the same counts. A read made over a message sealed
+past the copy's epoch (`SEALED_AHEAD`) strands on that one reading under
+either form. The `stuckBehindOnEvidence` and `sealedAhead` tables of
+[commit-refusal.json](formats.md#commit-refusaljson) pin both.
+
+### The sent record
+
+A device whose copy fell behind the head seals messages nobody else can
+open. The core keeps what a device needs to tell, later, which of its own
+messages those were (`mls/core/src/sent.rs`). No door re-sends from it,
+and nothing a peer or the delivery service sees changes. A
+record holds a frame id, an epoch, times and a state, never words. The
+record's write shares the seal's store write, and whatever goes wrong in the
+bookkeeping is logged and never fails the seal; only a step the store itself
+refuses loses that write, as it would for the ratchet beside it
+([Storage layout](#storage-layout)).
+
+- **One record per transcript message** this device seals with hint 1
+  ([Content hint](#content-hint)), keyed by the group and the frame's own id
+  (`i`, lowercased), written in the seal's own store write: the epoch the
+  FIRST sealing used, when it was sealed, the delivery service's receive time
+  once noted, when it ends, and a state (`unverified`, `clean`, `suspect`,
+  `resent`, `done`). A second sealing of the frame (a retry) changes nothing:
+  a repeated retry key is answered with the first envelope
+  ([Idempotency](delivery.md#idempotency)). Lane frames are not recorded.
+- **Per group, the receive time of the last 64 commits** the copy applied,
+  by the epoch each led to; the first time noted for an epoch stands. A
+  commit that no record of the group sits below (no record at an epoch
+  under the one it led to) is not kept: its time would judge nothing, and a
+  group the device never sends in grows no row. A record is sealed at the
+  epoch the copy holds, so one sealed later never needs a time skipped
+  before it.
+- **Per group, the confirmed epoch:** the highest epoch at which
+  `recovery_judge` found the head naming this copy's own verifier.
+
+The doors (C `peachy_mls_group_*`):
+
+- `sent_note_answer(group_id, frame_id, server_at_ms, until_ms)`: the answer
+  to the send. The receive time is kept only when the record has none;
+  `until_ms` (the chat's timer) ends the record, never later than 14 days
+  after the first time the core has for it. Zero or less: not given.
+- `commit_time_note(group_id, epoch_after, received_at_ms)`: a commit's
+  receive time, from its mailbox envelope or, for this device's own, from
+  the submit's answer ([SubmitCommit](delivery.md#submitcommit)).
+- `sent_note_in_step(group_id, epoch, read_began_at_ms)`: when the head
+  reading that confirmed the copy at `epoch` began. Kept only at the
+  confirmed epoch. A client that gave the read's time to
+  `recovery_note_as_of` need not call it: the judge did.
+- `sent_judge(group_id, now_ms)`: judge the group's records, and drop the
+  ones past their end.
+- `sent_due(group_id, now_ms)`: the frame ids of the suspect records not
+  past their end, oldest first, at most 100. `sent_record(group_id,
+  frame_id)`: one record, as JSON.
+- `sent_forget(group_id, frame_id)`: the message was deleted or expired
+  here. `sent_note_resent(group_id, frame_id)`: counts a re-send of a
+  suspect record, done at 3.
+
+**Judging.** Times are the delivery service's, whole seconds, and a tie is
+suspect. With `e` the record's epoch, `t` its receive time and `c` the
+receive time of the commit that led to `e + 1`:
+
+1. `t` and `c` known: clean when `c > t`, else suspect.
+2. Else a confirmed head reading at exactly `e` that began at least 120
+   seconds after `t`: clean. A commit carries the time its transaction on
+   the delivery service began and is seen by a head read only once the
+   transaction ends, so a reading sooner than that after `t` may have missed
+   a commit stamped at or before `t` (the margin is the one
+   [FetchConversationHead](delivery.md#fetchconversationhead) reads moved
+   heads with). A reading at a newer epoch says nothing of an older record.
+3. Else the copy past `e` (for a group not held, the last epoch its copy
+   held): suspect. That covers a commit time never noted or no longer kept,
+   and a record whose receive time never arrived.
+4. Else unverified.
+
+On a rejoin step of `recovery_judge`, before the client forgets the group:
+`REJOIN_STUCK` and `REJOIN_LOST` make an unverified record at the abandoned
+epoch suspect; `REJOIN_FORKED` makes every unverified or clean record above
+the confirmed epoch suspect, and with no confirmed epoch every record of the
+group, since a forked copy's own commits carry receive times of their own.
+Before it does, `REJOIN_FORKED` lowers the confirmed epoch to the last epoch
+the copy can still share with the head's branch, when it is above it: the
+head's own epoch when the head names the verifier this copy had there (the
+copy ran ahead of it), else the epoch before the head's, and none at all
+below epoch 0. Nothing a reading confirmed past that counts on the head's
+branch, at this fork or a later one.
+The rest are then judged as above. The step answered is unchanged. Suspect
+is final.
+
+**Bounds.** 2,000 records a device, the oldest dropped first (by receive
+time, else seal time, then the order written). Records and commit times
+outlive `forget_group`, since a rejoin is when they are judged, and go when
+the person leaves the group for good (`forget_remembered_roster`). They are
+stored under the `sent` namespace ([Storage layout](#storage-layout)), about
+110 bytes a record and at most about 1 KB a group, and read by no open: a
+SQLite store costs no memory for them until a door above runs; a wasm host's
+store, read whole at open, holds at most about 220 KB of them.
+
+`mls/fixtures/formats/redelivery.json` pins the rules
+([redelivery.json](formats.md#redeliveryjson)).
+
+### The seal gate
+
+Before a person's send is sealed, a client can ask the core whether the copy
+it would seal with is level with the group's head (`mls/core/src/seal_gate.rs`).
+The gate reads no head and holds nothing. It answers from two things the
+recovery driver keeps in the store, and the client acts on the answer.
+
+**What is kept.**
+
+- **Per group, the last judged reading:** the epoch and verifier of the copy
+  `recovery_judge` judged, what the head said of it (`in step`: the head
+  named that copy's own verifier at its epoch; `behind`: the head was ahead
+  of a copy that is kept), the delivery service's time of the head read when
+  the client gave one (`recovery_note_as_of`), and when the last complete
+  mailbox drain known at the start of that read began. A head that proves
+  nothing (none, or one with no verifier) leaves an in-step reading as it is
+  and drops a `behind` one. A reading that repeats the one kept, at a time
+  under 30 seconds later, is not written again. It goes when the copy is
+  forgotten.
+- **Per device, when the last complete mailbox drain began**, from
+  `recovery_drain_complete`, so a process that never drains reads it.
+
+A reading speaks only for a copy at its own epoch under its own verifier.
+
+**The doors** (C `peachy_mls_group_*`):
+
+- `seal_gate(group_id, now_ms, mailbox_quiet)`: the answer below. `now_ms`
+  is the caller's estimate of the delivery service's time (its clock plus
+  the skew it keeps), since a reading's time is the delivery service's.
+  `mailbox_quiet`: the client knows the mailbox holds nothing for this
+  device. Reads only. A group with no active copy answers `GO_UNVERIFIED`.
+- `seal_gate_note_unmoved(group_id, as_of_ms)`: a head read that asked only
+  for the heads moved since an earlier read (`moved_since`) ran to its last
+  page at `as_of_ms`, asked from a time at or before the kept reading's own,
+  and named no head for this group. An in-step reading for the copy as it
+  is now, with a time of its own, is carried forward to that time. Answers
+  whether one was kept; if not, the group's head must be read whole.
+
+| # | Answer | What is kept for the copy as it is now | The client |
+|---|---|---|---|
+| 0 | `GO` | in step, read under 2 minutes before `now_ms` | seals |
+| 1 | `GO_UNVERIFIED` | behind, and no complete drain is known at all | seals, and leaves the send's record unverified |
+| 2 | `HOLD` | behind, and the mailbox is quiet; or behind, a complete drain was known when that read began, and none has begun since | does not seal yet: drains the mailbox and reads the group's head again, apart from the send, lets the recovery driver catch the copy up or strand it, then asks again |
+| 3 | `READ_WANTED` | nothing, a reading for another epoch or verifier, an in-step reading that is older or has no time, or a behind reading with a complete drain begun since the one it knew of | waits a short, bounded time for a head read already in flight and asks again; then seals as for `GO_UNVERIFIED` |
+
+Which drain a reading followed is settled by what the driver knew when the
+read began, never by comparing the delivery service's clock with the
+device's. Behind does not age: a head does not move back, so the reading
+stands while the copy stays at its epoch. A sent record starts unverified
+([The sent record](#the-sent-record)), so `GO_UNVERIFIED` needs no mark.
+
+**The head read is never made at the send.** A signed-in head read beside a
+sessionless send would link the two. A client reads when a person is about
+to write (the app comes forward, a chat opens, the composer takes focus) and
+whether or not anything is then sent. Marks, receipts and the other frames a
+device sends on its own do not ask the gate.
+
+`mls/fixtures/formats/seal-gate.json` pins the decision
+([seal-gate.json](formats.md#seal-gatejson)).
 
 ### Governing a group
 
