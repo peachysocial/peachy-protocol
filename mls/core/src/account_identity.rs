@@ -83,11 +83,18 @@ pub fn account_identity_root(account_key: &[u8]) -> Result<&[u8]> {
     }
 }
 
+/// The account identity key's Ed25519 seed, from a held account key in
+/// either form (module docs). The link's refusal list agrees with it as
+/// X25519 ([`crate::link_ban`]).
+pub(crate) fn identity_seed(account_key: &[u8]) -> Result<zeroize::Zeroizing<[u8; 32]>> {
+    let root = account_identity_root(account_key)?;
+    hkdf32(root, ACCOUNT_IDENTITY_DOMAIN.as_bytes())
+}
+
 /// The account's private identity key, from a held account key in either
 /// form (module docs).
 pub(crate) fn identity_signing_key(account_key: &[u8]) -> Result<SigningKey> {
-    let root = account_identity_root(account_key)?;
-    let seed = hkdf32(root, ACCOUNT_IDENTITY_DOMAIN.as_bytes())?;
+    let seed = identity_seed(account_key)?;
     Ok(SigningKey::from_bytes(&seed))
 }
 

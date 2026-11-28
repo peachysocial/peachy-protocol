@@ -99,7 +99,7 @@ pub enum VerifyError {
     },
     /// Fewer slots fresh in the head than the build's quorum: auditors
     /// absent from it, or further behind than their lag bound
-    /// (the key transparency design).
+    /// (docs/transparency.md §Tree heads).
     #[error("{fresh} auditors fresh, below the quorum of {quorum}")]
     BelowQuorum {
         /// The slots fresh in the head.
@@ -178,7 +178,7 @@ pub enum VerifyError {
     #[error("no such auditor slot")]
     NoSuchSlot,
     /// A deployment whose auditor set the quorum rule or the set format
-    /// refuses (the key transparency design): a build bug.
+    /// refuses (docs/transparency.md §Tree heads, §The core's doors): a build bug.
     #[error("bad deployment: {0}")]
     BadDeployment(&'static str),
     /// Client state bytes that do not decode.

@@ -97,7 +97,7 @@ impl Serialize for DeviceEntry {
         &self,
         writer: &mut W,
     ) -> core::result::Result<usize, tls_codec::Error> {
-        // The entry's own encoding (the key transparency design) is
+        // The entry's own encoding (docs/transparency.md §The device set) is
         // self-delimiting; it also refuses a device id outside its bounds.
         let bytes = self
             .to_bytes()
@@ -483,7 +483,7 @@ pub struct DeviceClaim<'a> {
 }
 
 /// What the receiver does about a bundle that did not verify
-/// (the key transparency design).
+/// (docs/transparency.md §Failures).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BundleAction {
     /// Treat the bundle as missing: wait for the sender's next one or fetch
@@ -593,7 +593,7 @@ pub struct VerifiedDevice {
     /// `CredentialUpdate` or replaced by a standard bundle; `None` for a
     /// standard one. A provisional result rests on the log's signature
     /// alone and is not auditor-backed: a receiver takes it for its own
-    /// proof only (the key transparency design).
+    /// proof only (docs/transparency.md §The in-band writer).
     pub pending: Option<PendingCredential>,
     /// The time the proof speaks for, in Unix milliseconds, as the log
     /// stamped it ([`credential_as_of`]): a credential shows the greatest
@@ -602,8 +602,8 @@ pub struct VerifiedDevice {
     pub as_of_ms: u64,
 }
 
-/// The time a verified credential speaks for (the key transparency design,
-/// "How old a proof may be"), in the log's Unix milliseconds: for a
+/// The time a verified credential speaks for (docs/transparency.md
+/// §The in-band writer, "How old a proof may be"), in the log's Unix milliseconds: for a
 /// standard credential the timestamp of its anchor, the distinguished entry
 /// at `credential.position` the receiver holds; for a provisional one the
 /// timestamp of the rightmost entry of its signed head (the last of

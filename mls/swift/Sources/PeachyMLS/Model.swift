@@ -241,8 +241,8 @@ public enum CredentialRejection: UInt32, CaseIterable, Error, Sendable, CustomSt
     /// This device's own credential is certified under an account identity
     /// key other than the one it derives from the account key it holds.
     case notOwnAccountKey = 13
-    /// Key transparency: the proven mismatch (the key transparency design).
-    /// Proofs this device verified show the account closed, or the
+    /// Key transparency: the proven mismatch (docs/transparency.md
+    /// §Require). Proofs this device verified show the account closed, or the
     /// claimed account key replaced after this device verified it, and its
     /// view of the log is not at fault. Refused at the adder, the founder and
     /// the joiner (the Welcome's committer only) in ``KtMode/require``; never
@@ -344,7 +344,7 @@ public enum OwnDeviceVerdict: UInt32, Sendable, CaseIterable {
 
 /// The mode key transparency runs in on a client (``MLSClient/ktMode()``,
 /// `peachy_mls.h`'s `PEACHY_MLS_KT_MODE_*`): set from the build, never from
-/// anything a server says (the key transparency design).
+/// anything a server says (docs/transparency.md §The core's doors).
 public enum KtMode: UInt32, Sendable, CaseIterable {
     /// Nothing is verified and no door changes. The default, and what a
     /// build that carries no log for its server runs as.

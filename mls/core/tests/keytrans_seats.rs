@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! A SEAT THAT STAYS UNVERIFIED, AND WHAT THE DOORS DID
-//! (the key transparency design, "A seat that stays unverified" and
+//! (docs/transparency.md §Require, "A seat that stays unverified" and
 //! "What is measured").
 //!
 //! Under `Require` a leaf of another person judged `unverified` keeps a row

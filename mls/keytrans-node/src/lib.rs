@@ -12,7 +12,7 @@
 //!
 //! - **Bytes cross as `Uint8Array`**, copied both ways. Requests and
 //!   responses are the rpc envelope's `KtRequest` and `KtResponse`
-//!   (the key transparency design), opaque to the host.
+//!   (docs/transparency.md §The rpcs), opaque to the host.
 //! - **Rows are plain objects** ([`cache::Rows`]), built and read by
 //!   `serde-wasm-bindgen`. Positions, sizes and timestamps are JS numbers;
 //!   none reaches 2^53.
@@ -90,7 +90,7 @@ pub fn error_kind(err: &Error) -> &'static str {
 }
 
 /// The door's code for a head an outside auditor submitted and the log
-/// refused (the key transparency design): `malformed` (bytes that do
+/// refused (docs/transparency.md §Outside auditors): `malformed` (bytes that do
 /// not decode, another `config_version`), `not_your_key` (a key the log
 /// does not sign for), `outside_log` (size 0 or past the log),
 /// `wrong_timestamp`, `bad_signature` (not over the log's root at that
@@ -242,7 +242,7 @@ pub fn bundle_claim(bundle: &[u8]) -> Result<JsValue, JsError> {
 }
 
 /// Whether `sig` is `oldKey`'s rotation statement naming `newKey` for the
-/// auditor `id` (the key transparency design): the check the ops
+/// auditor `id` (docs/transparency.md §The core's doors): the check the ops
 /// script's `add-key` makes before a second key joins an auditor id.
 #[wasm_bindgen(js_name = verifyAuditorRotation)]
 pub fn verify_auditor_rotation(old_key: &[u8], id: &str, new_key: &[u8], sig: &[u8]) -> bool {
@@ -367,7 +367,7 @@ impl KtLog {
     }
 
     /// Stages a head an outside auditor submitted (an `AuditHead`,
-    /// the key transparency design) to persist, after the checks
+    /// docs/transparency.md §Outside auditors) to persist, after the checks
     /// `stageAuditorHead` makes; returns `{ auditorKey, treeSize }`. A
     /// refusal throws `kt/<code>: ` with the door's code: `malformed`,
     /// `not_your_key`, `outside_log`, `wrong_timestamp`, `bad_signature` or
@@ -391,7 +391,7 @@ impl KtLog {
         })
     }
 
-    /// An `AuditFeed`'s bytes (the key transparency design) for the
+    /// An `AuditFeed`'s bytes (docs/transparency.md §Outside auditors) for the
     /// auditor `auditorKey`: the entries from `from`, at most `limit` (1 to
     /// 256) and 4 MiB, each with the log's signature for that key from the
     /// tree head signed when it was appended, empty before the key was

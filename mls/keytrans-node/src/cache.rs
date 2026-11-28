@@ -18,7 +18,7 @@
 //! anything the database does not.
 //!
 //! Memory: everything the prover may read is held, and each account
-//! version's device list beside it (the key transparency design: the
+//! version's device list beside it (docs/transparency.md §The rpcs: the
 //! owner may ask for it). Per label version that is one [`VersionRecord`]
 //! (about 250 bytes with its label and value), one prefix tree leaf and the
 //! parents its insertion copies (one per level, about log2(leaves) + 2 of them,
@@ -611,7 +611,7 @@ impl KtCore {
     }
 
     /// Stages a head an outside auditor submitted (the `AuditHead` body of
-    /// the key transparency design): decoded as
+    /// docs/transparency.md §Outside auditors): decoded as
     /// [`AuditHead::from_bytes`] decodes it (at most 512 bytes, this
     /// `config_version`, a 32-byte key and a 64-byte signature), then
     /// checked as [`KtCore::stage_auditor_head`] checks a head; applied on
@@ -623,7 +623,7 @@ impl KtCore {
         Ok(head)
     }
 
-    /// The `AuditFeed` (the key transparency design) for the auditor
+    /// The `AuditFeed` (docs/transparency.md §Outside auditors) for the auditor
     /// `auditor_key`: the entries from `from`, at most `limit` (1 to
     /// [`AUDIT_FEED_MAX_ENTRIES`]) of them and [`AUDIT_FEED_MAX_BYTES`] in
     /// all (a first entry is always served whole). Each carries the entry,

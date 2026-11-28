@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! A KEPT KEY TRANSPARENCY STORE (the key transparency design).
+//! A KEPT KEY TRANSPARENCY STORE (docs/transparency.md §Tree heads).
 //!
 //! A device holds verified state: a view of the log, the live auditor's
 //! accepted key, the owner's records and contacts' verified values. The core

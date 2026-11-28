@@ -80,7 +80,7 @@
 //! Versions 3 and 4 are versions 1 and 2 with a proofs block before the
 //! fill: the key transparency proofs of the tree's leaves, sealed to the new
 //! epoch because a proof names its account and the server reads the frame
-//! (the key transparency design):
+//! (docs/transparency.md §Proofs in frames):
 //!
 //! ```text
 //! version 3    = ff 50 57 03 ‖ BE32(len) ‖ welcome ‖ proofs block ‖ 00…

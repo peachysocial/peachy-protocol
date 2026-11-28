@@ -2,7 +2,7 @@
 # Metadata
 
 **Status:** describes the protocol as implemented by the `peachy-protocol`
-0.3.0 release. **Revision:** 3, 2026-11-26. **Editor:** Peachy Social, Inc.
+0.3.0 release. **Revision:** 4, 2026-11-26. **Editor:** Peachy Social, Inc.
 
 What the Peachy server holds about private conversations (every DM and
 private group, all end-to-end encrypted with MLS), for how long, and what it
@@ -212,6 +212,16 @@ fingerprint and the build header it does not send, usually calls from one
 fixed address for both its sessionless and identified calls, and often
 sends after public events. Its sealed sends are
 linkable to it, and should be treated as identified.
+
+## Key transparency
+
+The key transparency log ([Key transparency](transparency.md)) holds, for
+every account, its account identity key and its certified devices' ids,
+keys and account certificates at each version, and who holds each handle
+and each phone number's blind index (never the number), for as long as the
+log runs: it never removes an entry. Its sessionless rpcs show the server
+which address asked about which account, as [What the server
+learns](transparency.md#what-the-server-learns) says.
 
 ## IPR
 

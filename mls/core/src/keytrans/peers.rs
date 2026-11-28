@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! A contact's keys (the key transparency design) and this device's own
-//! proof (the key transparency design): proofs received from any
+//! A contact's keys (docs/transparency.md §A contact's keys) and this device's own
+//! proof (docs/transparency.md §Your own proof): proofs received from any
 //! channel, the sessionless search that stands in for a missing one, what the
 //! log is known to say about a seat, and the seat gate the adder, the founder
 //! and the joiner call.
@@ -32,7 +32,7 @@ use crate::identity::PeachyIdentity;
 use crate::welcome_frame::WELCOME_PROOFS_MAX_ACCOUNTS;
 
 /// The account certificate check every proof makes (check 8 of
-/// the key transparency design).
+/// docs/transparency.md §The proof bundle).
 fn account_sig_ok(account_key: &[u8; 32], device_key: &[u8; 32], sig: &[u8; 64]) -> bool {
     crate::verify_account_device(account_key, device_key, sig)
 }
@@ -45,7 +45,7 @@ enum SearchFor {
     /// device key asks for that device's proof of membership. A version asks
     /// for the label's value at that version instead of its greatest (the
     /// fixed-version search that proves a key was replaced,
-    /// the key transparency design), under the same gate.
+    /// docs/transparency.md §Require), under the same gate.
     #[serde(rename_all = "camelCase")]
     Account {
         actor_id: String,
@@ -77,7 +77,7 @@ enum SearchFor {
 
 impl crate::Client {
     /// The request for this device's own transparency proof (`KtProof`,
-    /// the key transparency design), anchored at the newest
+    /// docs/transparency.md §Your own proof), anchored at the newest
     /// distinguished entry this client holds. Refused before the first verified
     /// head.
     pub fn kt_proof_request(&self) -> Result<Vec<u8>> {
@@ -210,7 +210,7 @@ impl crate::Client {
 
     /// Verify a contact's transparency proof bundle from any channel (beside
     /// a key package, in a transcript frame, in a Welcome frame) and keep
-    /// what it shows (the key transparency design). Verifying never
+    /// what it shows (docs/transparency.md §The proof bundle). Verifying never
     /// changes this client's view of the log. Returns JSON:
     ///
     /// ```json
@@ -223,7 +223,7 @@ impl crate::Client {
     /// or fetch with [`Self::kt_search_request`]); so is a provisional
     /// bundle, whose head only the log signed. `stale`: it verified, for
     /// an older version than one already kept. `asOfMs`, on `verified`: the
-    /// time the proof speaks for (the key transparency design), never
+    /// time the proof speaks for (docs/transparency.md §The in-band writer), never
     /// later than this device's clock.
     /// `not_in_log` is the log's answer to this bundle: the account closed.
     /// `unpublished`: the set holds the device under a certificate that
@@ -253,7 +253,7 @@ impl crate::Client {
         })
     }
 
-    /// Verify every bundle of a proof set (the key transparency design:
+    /// Verify every bundle of a proof set (docs/transparency.md §Proofs in frames:
     /// a transcript frame's `kt` key, base64-decoded by the client) as
     /// [`Self::kt_receive_proof`] does one. Returns a JSON array of its
     /// results, in the set's order; an empty array when the bytes are no set
@@ -289,7 +289,7 @@ impl crate::Client {
     }
 
     /// Verify the proofs a Welcome frame carried
-    /// (the key transparency design), matched to the leaves of the group
+    /// (docs/transparency.md §Proofs in frames), matched to the leaves of the group
     /// just joined, keeping what verifies. Called by the join itself, which
     /// logs an error from here and goes on: nothing here refuses the
     /// Welcome.
@@ -336,7 +336,7 @@ impl crate::Client {
     }
 
     /// Verify the bundles that waited for a head or an auditor key again
-    /// (the key transparency design), after a head or an auditor key
+    /// (docs/transparency.md §The in-band writer), after a head or an auditor key
     /// was taken: each that verifies is kept, each that still waits and
     /// still qualifies waits on (from when it first did), and the rest go,
     /// with any that waited [`WAITING_MAX_AGE_MS`]. Returns how many
@@ -409,7 +409,7 @@ impl crate::Client {
         self.kt_receive_bundle_now(&bundle, source, held, since, keep)
     }
 
-    /// Reads `set`'s pairs one at a time (the key transparency design)
+    /// Reads `set`'s pairs one at a time (docs/transparency.md §The in-band writer)
     /// with work bounded whatever its sender wrote: at most
     /// [`WELCOME_PROOFS_MAX_ACCOUNTS`] accounts; an account skipped whole
     /// when its credential is provisional, past a bundle's bound, names no
@@ -473,7 +473,7 @@ impl crate::Client {
     ) -> Result<serde_json::Value> {
         let (config, store) = self.kt_on()?;
         // Another device's provisional bundle proves nothing
-        // (the key transparency design): its head is signed by the log
+        // (docs/transparency.md §The in-band writer): its head is signed by the log
         // alone, and a bundle cannot carry its consistency with this device's
         // auditor-backed view. Missing, with nothing written, kept or put to
         // wait.
@@ -551,7 +551,7 @@ impl crate::Client {
                     Took::Replaced | Took::Same => {}
                     Took::Stale => return Ok(shown("stale")),
                     // Another value for a version this device holds: no
-                    // proof of anything (the key transparency design).
+                    // proof of anything (docs/transparency.md §The in-band writer).
                     Took::Conflict => return Ok(shown("missing")),
                 }
                 record.add_device(device_id, &device_key);
@@ -639,7 +639,7 @@ impl crate::Client {
         }
     }
 
-    /// A sessionless `KtSearch` (the key transparency design) for the
+    /// A sessionless `KtSearch` (docs/transparency.md §A contact's keys) for the
     /// label `label_json` names:
     ///
     /// ```json
@@ -654,8 +654,8 @@ impl crate::Client {
     /// `version` (accounts only) asks for the label's value at that version
     /// rather than its greatest: the asked-for check sends it once, for the
     /// version before the one a search answered, when that answer held
-    /// another key or a closed account (the key transparency design).
-    /// Its answer proves the leaf's key was the account's there, so
+    /// another key or a closed account (docs/transparency.md
+    /// §Require). Its answer proves the leaf's key was the account's there, so
     /// the next door reads the key as replaced, `not_in_log`.
     ///
     /// The request is gated on what it names (`KtGate::AccountKey` with
@@ -753,13 +753,13 @@ impl crate::Client {
     /// the log left the asked device out of the set, or holds it under a
     /// certificate that does not verify. Not a mismatch: a peer cannot be
     /// shown that a device is absent, and one the log has not reached yet
-    /// looks the same (the key transparency design). `not_in_log`
+    /// looks the same (docs/transparency.md §Failures). `not_in_log`
     /// means the value holds another key or a closed account, and the
     /// asked-for check follows with one fixed-version search for
     /// `version - 1` under the same gate. `stale`: an answer for a version
     /// older than the one this device holds, which writes nothing; `retry`
     /// also for another value at the version it holds, which proves
-    /// nothing and writes nothing (the key transparency design).
+    /// nothing and writes nothing (docs/transparency.md §The in-band writer).
     ///
     /// A fixed-version search (`"version"` in the label) answered below the
     /// version this device holds says nothing about the newest: when its
@@ -860,8 +860,8 @@ impl crate::Client {
                     return Err(Error::invalid("an account search without its account key"));
                 };
                 let mut record = store.peer(&actor)?.unwrap_or_default();
-                // A fixed-version search (the key transparency design)
-                // answered below the version this device holds.
+                // A fixed-version search (docs/transparency.md
+                // §Require) answered below the version this device holds.
                 let below = asked.version.is_some() && version < record.version;
                 let outcome = match AccountValue::from_bytes(&found.value) {
                     Err(_) => "not_in_log",
@@ -896,8 +896,8 @@ impl crate::Client {
                     }) => {
                         // An older version than this device holds writes
                         // nothing, and another value at the version it holds
-                        // proves nothing (the key transparency design):
-                        // neither touches the record's devices.
+                        // proves nothing (docs/transparency.md
+                        // §The in-band writer): neither touches the record's devices.
                         let took = record.fold(
                             version,
                             false,
@@ -975,17 +975,18 @@ impl crate::Client {
     }
 
     /// What the log is known to say about `device_id` under `device_key`, of
-    /// `actor_id` under `account_key` (the key transparency design), as
+    /// `actor_id` under `account_key` (docs/transparency.md §A contact's keys), as
     /// JSON: `{"state": "verified" | "unverified" | "not_in_log" | "not_ready",
     /// "checkedAtMs"?: n, "asOfMs"?: n, "unpublished"?: true}`. Never fails: anything this client cannot
     /// answer from what it verified is `unverified`, or `not_ready` before
     /// its first verified head (and while key transparency is off).
     /// `checkedAtMs` is when this device verified, `asOfMs` the time the
     /// proof speaks for; a `verified` result lapses to `unverified`
-    /// `PROOF_MAX_AGE_MS` after its `asOfMs` (the key transparency design).
+    /// `PROOF_MAX_AGE_MS` after its `asOfMs` (docs/transparency.md
+    /// §The in-band writer).
     ///
-    /// `not_in_log` is the proven mismatch of the key transparency design
-    /// and nothing else: the account is closed, or its key was replaced
+    /// `not_in_log` is the proven mismatch of docs/transparency.md
+    /// §Require and nothing else: the account is closed, or its key was replaced
     /// after this device verified the claimed one, while this device's view
     /// is not at fault. The one state a `Require` door refuses.
     /// `unpublished` rides on `unverified`: the account's value holds the
@@ -1018,7 +1019,7 @@ impl crate::Client {
         out.to_string()
     }
 
-    /// THE VERDICT (the key transparency design) a door and the status
+    /// THE VERDICT (docs/transparency.md §Require) a door and the status
     /// read for one claim of `actor_id`: `Verified`, `NotInLog` (the proven
     /// mismatch: the account closed, or the claimed key replaced after this
     /// device verified it, and this device's view not at fault),
@@ -1063,7 +1064,7 @@ impl crate::Client {
     /// `notices`: leaves the log answered are not among their person's
     /// published devices, or holds under a certificate that does not verify
     /// (`unpublished_device`, `unpublished` in [`Self::kt_status`]); the
-    /// conversation says so (the key transparency design), and the
+    /// conversation says so (docs/transparency.md §A contact's keys), and the
     /// person's own devices and the group's admins may remove them. Read from
     /// the trees as they stand: a received commit refuses nothing. Both empty
     /// while key transparency is off or not ready.
@@ -1072,7 +1073,7 @@ impl crate::Client {
     /// adds `unverified_stale`, once per group that holds it, when the view
     /// is healthy, the floor `kt.proofs_in_band.floor` is held, the leaf lists
     /// `peachy_kt_proofs` and this device opened a transcript frame from it
-    /// since (the key transparency design, "A seat that stays
+    /// since (docs/transparency.md §Require, "A seat that stays
     /// unverified"); the client writes "Couldn't verify {name}'s keys"
     /// once per conversation, person and account key. Read from state on
     /// every call, like `unpublished_device`. The same pass keeps each
@@ -1158,7 +1159,7 @@ impl crate::Client {
         Ok((fetch, notices))
     }
 
-    /// THE SEAT GATE (the key transparency design): called by the
+    /// THE SEAT GATE (docs/transparency.md §Require): called by the
     /// adder and the founder for every device it would seat, and by the
     /// joiner for the Welcome's committer, after the credential checks.
     /// `door`: which of them; `lists_proofs`: the key package's or the
@@ -1230,7 +1231,7 @@ impl crate::Client {
     }
 
     /// Whether the log proves `account_key` as `actor_id`'s order signer
-    /// (the key transparency design "Authority needs proof";
+    /// (docs/transparency.md §A contact's keys, §Require "Authority needs proof";
     /// `docs/sealed-messages.md` §Guest orders step 5b): this
     /// device's kept value for the account label (`peer/<actor>`) holds the
     /// key, live, from a search this device made, and the time of the head
@@ -1263,7 +1264,7 @@ impl crate::Client {
     }
 
     /// Whether this device holds a proven mismatch for `account_key` as
-    /// `actor_id`'s (the key transparency design): the kept value
+    /// `actor_id`'s (docs/transparency.md §Require): the kept value
     /// is closed, or holds another key and this device verified this one at
     /// an earlier version, while its view of the log is not at fault. No
     /// proof of any kind lets such a key speak for the person.
@@ -1340,7 +1341,7 @@ fn outcome_value(outcome: &str) -> serde_json::Value {
     serde_json::json!({ "outcome": outcome })
 }
 
-/// Where a bundle came from (the key transparency design): beside a
+/// Where a bundle came from (docs/transparency.md §The in-band writer): beside a
 /// key package the client fetched, in a transcript frame, or in a Welcome.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProofSource {

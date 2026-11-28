@@ -110,7 +110,7 @@ pub const MIN_LIFETIME_WINDOWS: u64 = 30;
 /// that long, and a credential anchored at an older one has expired), so a
 /// result lapses when its proof could no longer be checked. A `verified`
 /// result this old reads `unverified`, its kept bundle is dropped, and no
-/// writer hands it on (the key transparency design).
+/// writer hands it on (docs/transparency.md §The in-band writer).
 pub const PROOF_MAX_AGE_MS: u64 = 7 * DAY_MS;
 
 /// `auditor_start_pos` for the attested auditor: 0. Every instance, handoff
@@ -218,7 +218,7 @@ impl Profile {
     /// The [`Deployment`] a client build carries for the log whose keys are
     /// `signature_public_key` and `vrf_public_key`: the profile's
     /// parameters, the build's definition of `recency`, and its auditor set
-    /// (`slots` and `quorum`, the key transparency design),
+    /// (`slots` and `quorum`, docs/transparency.md §Tree heads, §The core's doors),
     /// refused as [`Deployment::validate`] refuses. The log signs for a flat
     /// list of keys ([`Profile::new`]); which of them a build counts, and
     /// how many it needs, is the deployment's.

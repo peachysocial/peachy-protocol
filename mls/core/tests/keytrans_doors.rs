@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
-//! KEY TRANSPARENCY AT THE CORE'S DOORS (the key transparency design).
+//! KEY TRANSPARENCY AT THE CORE'S DOORS (docs/transparency.md §What a client checks).
 //!
 //! The pinned set a build carries, the head, a contact's proof and the
 //! sessionless search, the status a seat gets, and the doors that seat
 //! people: in `Compare` every MLS door does exactly what it does in `Off`
 //! (the same results, refusals and pins), `Require` refuses only the proven
-//! mismatch of the key transparency design and seats everything else
+//! mismatch of docs/transparency.md §Require and seats everything else
 //! unverified, and a received commit never refuses in any mode.
 
 #![cfg(all(feature = "development-keys", feature = "test-issuer"))]
@@ -157,7 +157,7 @@ fn auditor_check(c: &mut Client, log: &KtLog) -> serde_json::Value {
 
 /// An attested auditor key no `k` entry logs is never trusted: heads keep
 /// asking for a key, and the check drops it
-/// (the key transparency design).
+/// (docs/transparency.md §The auditor, §Tree heads).
 #[test]
 fn an_auditor_key_missing_from_k_is_never_trusted() {
     let log = world();
@@ -381,7 +381,8 @@ fn a_search_stands_in_for_a_missing_proof() {
     // Carol's key from before she moved: held a version back. A search
     // answers from the current head, so the search reads `not_in_log`; but
     // the head alone does not prove her old key was ever hers, so a door
-    // reads it as unverified, never a mismatch (the key transparency design).
+    // reads it as unverified, never a mismatch (docs/transparency.md
+    // §Require).
     assert_eq!(
         search(&mut alice, &log, by_key(CAROL, &account_key(CAROL)))["outcome"],
         "not_in_log"
@@ -522,7 +523,7 @@ fn search_account(c: &mut Client, log: &KtLog, actor: &str, key: &[u8; 32], devi
 }
 
 /// Require seats every key it cannot check, at the adder, the founder and
-/// the joiner: one case per row of the key transparency design's
+/// the joiner: one case per row of docs/transparency.md §Require,
 /// "What is never a mismatch".
 #[test]
 fn require_seats_every_key_it_cannot_check() {
@@ -1149,8 +1150,8 @@ fn alice_adds_a_laptop(log: &mut KtLog) {
     );
 }
 
-/// A contact's provisional bundle proves nothing (the key transparency design):
-/// its head is signed by the log alone, so a log that forks after an
+/// A contact's provisional bundle proves nothing (docs/transparency.md
+/// §The in-band writer): its head is signed by the log alone, so a log that forks after an
 /// entry the reader holds could sign one for any key or device. The reader
 /// answers `missing` from every carrier and writes nothing, so the contact's
 /// genuine standard bundle of the version before still verifies after it.

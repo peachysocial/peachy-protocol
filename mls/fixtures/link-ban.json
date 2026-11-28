@@ -1,0 +1,393 @@
+{
+  "about": "The link's refusal list (docs/sealed-messages.md §The refusal list; mls/core/src/link_ban.rs). The group's state carries lb = {\"s\": 32-byte secret, \"b\": 9-byte entries}, each entry beacon (6) || check (3): beacon = HKDF-SHA256(ikm = X25519(s, P), salt = group id, info = \"peachy link ban v1\" || S, L = 6) with S = X25519(s, 9) and P the banned person's account identity key as X25519; check = SHA-256(\"peachy link ban entry v1\" || actor id || beacon)[..3]. An entry is live while its check matches an actor ban names. A preview carries b = {\"s\": S, \"n\": 16 fresh bytes, \"t\": 100 slots of 6 bytes}, each live entry's slot HMAC-SHA256(beacon, \"peachy link ban tag v1\" || n)[..6], the rest random, shuffled, and is then padded to exactly 1,792 bytes. A reader tests its own tag from its held account key (either form): X25519(clamp(SHA-512(identity seed)[..32]), S). groupId is a string whose UTF-8 bytes are the group id; meta and inner are text; s, entries, blocks are base64url without padding inside the JSON, other bytes hex. The writer's fresh randomness comes in as seedHex (expanded with HKDF info \"peachy link ban block v1\" into the nonce, the decoys and a Fisher-Yates order) and freshSecretHex. The account keys, group ids, secrets and seeds are test values: no account or group holds them.",
+  "cases": [
+    {
+      "call": "public",
+      "expect": {
+        "publicHex": "b0d08f35b4683381489afb32825e59152d47d19bc9e050d6d5a954984c9d1e2c"
+      },
+      "id": "public/secret",
+      "kind": "link_ban",
+      "secretHex": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+      "why": "S = X25519(s, 9), the block's s."
+    },
+    {
+      "accountKeyHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "call": "beacon",
+      "expect": {
+        "beaconHex": "0834a770bafa"
+      },
+      "groupId": "0f0e0d0c-0b0a-4908-8706-050403020100",
+      "id": "beacon/one-key-form",
+      "kind": "link_ban",
+      "secretHex": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+      "why": "A beacon from an account key in the one-key form: its identity key's public half."
+    },
+    {
+      "accountKeyHex": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+      "call": "beacon",
+      "expect": {
+        "beaconHex": "f638a1e4d18a"
+      },
+      "groupId": "0f0e0d0c-0b0a-4908-8706-050403020100",
+      "id": "beacon/two-key-form",
+      "kind": "link_ban",
+      "secretHex": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+      "why": "The two-key form's identity key comes from its second half (the identity root)."
+    },
+    {
+      "accountKeyHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "call": "beacon",
+      "expect": {
+        "beaconHex": "9c7d3602fe98"
+      },
+      "groupId": "1f1e1d1c-1b1a-4918-9716-151413121110",
+      "id": "beacon/another-group",
+      "kind": "link_ban",
+      "secretHex": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+      "why": "The same person and secret give another beacon in another group: the group id is the HKDF salt."
+    },
+    {
+      "call": "beacon",
+      "expect": {
+        "beaconHex": null
+      },
+      "groupId": "0f0e0d0c-0b0a-4908-8706-050403020100",
+      "id": "beacon/identity-point",
+      "identityKeyHex": "0100000000000000000000000000000000000000000000000000000000000000",
+      "kind": "link_ban",
+      "secretHex": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+      "why": "A key of small order gives no beacon: the device bans without an entry."
+    },
+    {
+      "call": "beacon",
+      "expect": {
+        "beaconHex": null
+      },
+      "groupId": "0f0e0d0c-0b0a-4908-8706-050403020100",
+      "id": "beacon/not-canonical",
+      "identityKeyHex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      "kind": "link_ban",
+      "secretHex": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+      "why": "A key spelled with a y past p gives no beacon."
+    },
+    {
+      "actor": "bbbbbbbb-0000-4000-8000-000000000000",
+      "beaconHex": "0834a770bafa",
+      "call": "entry",
+      "expect": {
+        "entryHex": "0834a770bafa9a9e6a"
+      },
+      "id": "entry/bo",
+      "kind": "link_ban",
+      "why": "An entry is the beacon, then SHA-256(\"peachy link ban entry v1\" || actor id || beacon)[..3]."
+    },
+    {
+      "call": "live",
+      "expect": {
+        "beaconsHex": [
+          "0834a770bafa",
+          "f638a1e4d18a"
+        ]
+      },
+      "id": "live/both-banned",
+      "kind": "link_ban",
+      "meta": "{\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"ban\":[\"bbbbbbbb-0000-4000-8000-000000000000\",\"dddddddd-0000-4000-8000-000000000000\"],\"lb\":{\"b\":\"CDSncLr6mp5q9jih5NGKlaDU\",\"s\":\"WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo\"},\"lk\":{\"a\":\"any\",\"k\":\"AAECAwQFBgcICQoLDA0ODw\",\"r\":\"EBESExQVFhcYGRobHB0eHw\"},\"n\":\"Book club\",\"v\":1}",
+      "why": "Both entries' checks match an actor ban names: both live."
+    },
+    {
+      "call": "live",
+      "expect": {
+        "beaconsHex": [
+          "0834a770bafa"
+        ]
+      },
+      "id": "live/one-lifted",
+      "kind": "link_ban",
+      "meta": "{\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"ban\":[\"bbbbbbbb-0000-4000-8000-000000000000\"],\"lb\":{\"b\":\"CDSncLr6mp5qTqsYy4hrdIzB\",\"s\":\"WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo\"},\"lk\":{\"a\":\"any\",\"k\":\"AAECAwQFBgcICQoLDA0ODw\",\"r\":\"EBESExQVFhcYGRobHB0eHw\"},\"n\":\"Book club\",\"v\":1}",
+      "why": "Cy's ban was lifted (by any build, which carries lb untouched): Cy's entry is dead."
+    },
+    {
+      "call": "live",
+      "expect": {
+        "beaconsHex": []
+      },
+      "id": "live/moved-to-another-actor",
+      "kind": "link_ban",
+      "meta": "{\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"ban\":[\"cccccccc-0000-4000-8000-000000000000\"],\"lb\":{\"b\":\"CDSncLr6mp5q\",\"s\":\"WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo\"},\"lk\":{\"a\":\"any\",\"k\":\"AAECAwQFBgcICQoLDA0ODw\",\"r\":\"EBESExQVFhcYGRobHB0eHw\"},\"n\":\"Book club\",\"v\":1}",
+      "why": "An entry whose check matches no banned actor is dead, whoever ban names now."
+    },
+    {
+      "call": "live",
+      "expect": {
+        "beaconsHex": []
+      },
+      "id": "live/no-list",
+      "kind": "link_ban",
+      "meta": "{\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"ban\":[\"bbbbbbbb-0000-4000-8000-000000000000\"],\"lk\":{\"a\":\"any\",\"k\":\"AAECAwQFBgcICQoLDA0ODw\",\"r\":\"EBESExQVFhcYGRobHB0eHw\"},\"n\":\"Book club\",\"v\":1}",
+      "why": "A state without lb has no live entries."
+    },
+    {
+      "call": "live",
+      "expect": {
+        "beaconsHex": []
+      },
+      "id": "live/unreadable-list",
+      "kind": "link_ban",
+      "meta": "{\"v\":1,\"ban\":[\"bbbbbbbb-0000-4000-8000-000000000000\"],\"lb\":{\"s\":\"short\",\"b\":\"\"}}",
+      "why": "An lb whose s is not 43 characters is no list, never an unreadable state."
+    },
+    {
+      "call": "live",
+      "expect": {
+        "beaconsHex": []
+      },
+      "id": "live/partial-entry",
+      "kind": "link_ban",
+      "meta": "{\"v\":1,\"ban\":[\"bbbbbbbb-0000-4000-8000-000000000000\"],\"lb\":{\"s\":\"WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo\",\"b\":\"AAAA\"}}",
+      "why": "An lb whose b is not whole entries is no list."
+    },
+    {
+      "beaconsHex": [],
+      "call": "block",
+      "expect": {
+        "block": "{\"s\":\"sNCPNbRoM4FImvsygl5ZFS1H0ZvJ4FDW1alUmEydHiw\",\"n\":\"ENofmF4xPM-lW08EKeKZ-Q\",\"t\":\"41Lr0YhZHGih2t3hcAZMphQD78xqYbQNS0kO85-b9E4kcl_Q8QXD-Q8tMFc74mLglg3Nyjr0OI6WhITtsevB8tiC1MqAmJZDgsnwr4nwMza1H6mLtdOy7Yue2nyEEJIKJpAUxeEQ8Vstfd4QmJCqR1M2bY542SkO_IjXbh0GhozLf9plBZv_tty1_xlw7_Z_jRjAw8l48jVu5ZuLKVqW8kt8iagCjX7k0cqaN0Wg0HZy2SQe5dvYtIuuRWv3CGLEbSAwNOFrJF-pmxgJ6rc5Df3nR-LOs63ftDVcgN1KKpmVff_-mceRB5f244YRMDAxdPB4X8MuF49JNMO4hTBL2JJujeBoL28IRTHVQHKTiBBt0Jq2hNSO93NtUvFKaQdfs-Ro1EOjdCTYYsNCDZ7Lc4KoPSfM_R0W9NWUwOrxqWV8nxgzqjRr-O4KALdOlJH8opFGwoHX4irOEo2_YegYHQCXDzN9V_NVi_9Z11hXoygRhCqvBQCebl7By0t5Ciq1oEqPziqkNdWKFdSjs_ZMy-uh1XN_-EgoNZpChVpK4KxZ7LvgxqMHuVv3m642i1aLjbG5zL-CmAyBvJ_vdcBVepTso8Hl5uP43awqAzeXi_ih0pt9UV4xdaaAFc0h6ax7fnJusGc56sUH8_9IsmZlvp86_8jBxQCInhsIzj1SzDLgOypA2MtPCowq8r9aNT9HOqbIGcgFzA6cAKD9TxFciJGIAG_uKC3TAkAa0zaPl4HWTikq3h6Vf4QIO_DDMscj1Mf4VoQfq8EE680ROfjAh-xfp_nWRpRd\"}"
+      },
+      "id": "block/empty",
+      "kind": "link_ban",
+      "secretHex": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+      "seedHex": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "why": "With nothing live the block is all decoys, the same 887 bytes."
+    },
+    {
+      "beaconsHex": [
+        "0834a770bafa",
+        "f638a1e4d18a"
+      ],
+      "call": "block",
+      "expect": {
+        "block": "{\"s\":\"sNCPNbRoM4FImvsygl5ZFS1H0ZvJ4FDW1alUmEydHiw\",\"n\":\"ENofmF4xPM-lW08EKeKZ-Q\",\"t\":\"41Lr0YhZHGih2t3hcAZMphQD78xqYbQNS0kO85-b9E4kcl_Q8QXD-Q8tMFc74mLglg3Nyjr0OI6WhITtsevB8tiC1MqAmJZDgsnwr4nwMza1H6mLtdOy7Yue2nyEEJIKJpAUxeEQ8Vstfd4QmJCqR1M2bY542SkO_IjXbh0GhozLf9plBZv_tty1_xlw7_Z_jRjAw8l48jVu5ZuLKVqW8kt8iagCjX7k0cqaN0Wg0HZy2SQe5dvYtIuuRWv3CGLEbSAwNOFrJF-pmxgJ6rc5Df3nR-LOs63ftDVcgN1KKpmVff_-mceRB5f244YRMDAxdPB4X8MuF49JNMO4hTBL2JJujeBoL28IRTHVQHKTiBBt0Jq2hNSO93NtUvFKaQdfs-Ro1EOjdCTYYsNCDZ7Lc4KoPSfM_R0W9NWUwOrxqWV8nxgzqjRr-O4Ks3YX8Y4NopFGwoHX4irOEo2_YegYHQCXDzN9V_NVi_9Z11hXoygRhCqvBQCebl7By0t5Ciq1oEqPziqkNdWKFdSjs_ZMy-uh1XN_-EgoNZpChVpK4KxZ7LvgxqMHuVv3m642i1aLjbG5zL-CmAyBvJ_vdcBVepTso8Hl5uP43awqAzeXi_ih0pt9UV4xdaaAFc0h6ax7fnJusGc56sUH8_9IsmZlvp86_8jBxQCInhsIzj1SzDLgOypA2MtPCowq8r9aNT9HOqbIGcgFzA6cAKD9XJm1A6VgAG_uKC3TAkAa0zaPl4HWTikq3h6Vf4QIO_DDMscj1Mf4VoQfq8EE680ROfjAh-xfp_nWRpRd\"}"
+      },
+      "id": "block/two",
+      "kind": "link_ban",
+      "secretHex": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+      "seedHex": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "why": "Two tags among 98 decoys, shuffled; the nonce, decoys and order come from the seed."
+    },
+    {
+      "call": "previewWithBlock",
+      "expect": {
+        "inner": "{\"v\":1,\"n\":\"Book club\",\"c\":3,\"ap\":false}                                                                                                                                                                                                                        "
+      },
+      "id": "preview/no-list",
+      "inner": "{\"v\":1,\"n\":\"Book club\",\"c\":3,\"ap\":false}                                                                                                                                                                                                                        ",
+      "kind": "link_ban",
+      "meta": "{\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"ban\":[\"bbbbbbbb-0000-4000-8000-000000000000\"],\"lk\":{\"a\":\"any\",\"k\":\"AAECAwQFBgcICQoLDA0ODw\",\"r\":\"EBESExQVFhcYGRobHB0eHw\"},\"n\":\"Book club\",\"v\":1}",
+      "seedHex": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "why": "A state without lb leaves the preview byte for byte."
+    },
+    {
+      "call": "previewWithBlock",
+      "expect": {
+        "inner": "{\"v\":1,\"n\":\"Book club\",\"c\":3,\"ap\":false,\"b\":{\"s\":\"sNCPNbRoM4FImvsygl5ZFS1H0ZvJ4FDW1alUmEydHiw\",\"n\":\"ENofmF4xPM-lW08EKeKZ-Q\",\"t\":\"41Lr0YhZHGih2t3hcAZMphQD78xqYbQNS0kO85-b9E4kcl_Q8QXD-Q8tMFc74mLglg3Nyjr0OI6WhITtsevB8tiC1MqAmJZDgsnwr4nwMza1H6mLtdOy7Yue2nyEEJIKJpAUxeEQ8Vstfd4QmJCqR1M2bY542SkO_IjXbh0GhozLf9plBZv_tty1_xlw7_Z_jRjAw8l48jVu5ZuLKVqW8kt8iagCjX7k0cqaN0Wg0HZy2SQe5dvYtIuuRWv3CGLEbSAwNOFrJF-pmxgJ6rc5Df3nR-LOs63ftDVcgN1KKpmVff_-mceRB5f244YRMDAxdPB4X8MuF49JNMO4hTBL2JJujeBoL28IRTHVQHKTiBBt0Jq2hNSO93NtUvFKaQdfs-Ro1EOjdCTYYsNCDZ7Lc4KoPSfM_R0W9NWUwOrxqWV8nxgzqjRr-O4Ks3YX8Y4NopFGwoHX4irOEo2_YegYHQCXDzN9V_NVi_9Z11hXoygRhCqvBQCebl7By0t5Ciq1oEqPziqkNdWKFdSjs_ZMy-uh1XN_-EgoNZpChVpK4KxZ7LvgxqMHuVv3m642i1aLjbG5zL-CmAyBvJ_vdcBVepTso8Hl5uP43awqAzeXi_ih0pt9UV4xdaaAFc0h6ax7fnJusGc56sUH8_9IsmZlvp86_8jBxQCInhsIzj1SzDLgOypA2MtPCowq8r9aNT9HOqbIGcgFzA6cAKD9XJm1A6VgAG_uKC3TAkAa0zaPl4HWTikq3h6Vf4QIO_DDMscj1Mf4VoQfq8EE680ROfjAh-xfp_nWRpRd\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            "
+      },
+      "id": "preview/with-list",
+      "inner": "{\"v\":1,\"n\":\"Book club\",\"c\":3,\"ap\":false}                                                                                                                                                                                                                        ",
+      "kind": "link_ban",
+      "meta": "{\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"ban\":[\"bbbbbbbb-0000-4000-8000-000000000000\",\"dddddddd-0000-4000-8000-000000000000\"],\"lb\":{\"b\":\"CDSncLr6mp5q9jih5NGKlaDU\",\"s\":\"WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo\"},\"lk\":{\"a\":\"any\",\"k\":\"AAECAwQFBgcICQoLDA0ODw\",\"r\":\"EBESExQVFhcYGRobHB0eHw\"},\"n\":\"Book club\",\"v\":1}",
+      "seedHex": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "why": "The block goes in as the last key, and the preview is padded to exactly 1,792 bytes."
+    },
+    {
+      "call": "previewWithBlock",
+      "expect": {
+        "inner": "[1,2,3]"
+      },
+      "id": "preview/not-an-object",
+      "inner": "[1,2,3]",
+      "kind": "link_ban",
+      "meta": "{\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"ban\":[\"bbbbbbbb-0000-4000-8000-000000000000\",\"dddddddd-0000-4000-8000-000000000000\"],\"lb\":{\"b\":\"CDSncLr6mp5q9jih5NGKlaDU\",\"s\":\"WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo\"},\"lk\":{\"a\":\"any\",\"k\":\"AAECAwQFBgcICQoLDA0ODw\",\"r\":\"EBESExQVFhcYGRobHB0eHw\"},\"n\":\"Book club\",\"v\":1}",
+      "seedHex": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "why": "A preview that is not a JSON object is left as it is."
+    },
+    {
+      "accountKeyHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "call": "test",
+      "expect": {
+        "banned": true
+      },
+      "groupId": "0f0e0d0c-0b0a-4908-8706-050403020100",
+      "id": "test/banned-one-key-form",
+      "inner": "{\"v\":1,\"n\":\"Book club\",\"c\":3,\"ap\":false,\"b\":{\"s\":\"sNCPNbRoM4FImvsygl5ZFS1H0ZvJ4FDW1alUmEydHiw\",\"n\":\"ENofmF4xPM-lW08EKeKZ-Q\",\"t\":\"41Lr0YhZHGih2t3hcAZMphQD78xqYbQNS0kO85-b9E4kcl_Q8QXD-Q8tMFc74mLglg3Nyjr0OI6WhITtsevB8tiC1MqAmJZDgsnwr4nwMza1H6mLtdOy7Yue2nyEEJIKJpAUxeEQ8Vstfd4QmJCqR1M2bY542SkO_IjXbh0GhozLf9plBZv_tty1_xlw7_Z_jRjAw8l48jVu5ZuLKVqW8kt8iagCjX7k0cqaN0Wg0HZy2SQe5dvYtIuuRWv3CGLEbSAwNOFrJF-pmxgJ6rc5Df3nR-LOs63ftDVcgN1KKpmVff_-mceRB5f244YRMDAxdPB4X8MuF49JNMO4hTBL2JJujeBoL28IRTHVQHKTiBBt0Jq2hNSO93NtUvFKaQdfs-Ro1EOjdCTYYsNCDZ7Lc4KoPSfM_R0W9NWUwOrxqWV8nxgzqjRr-O4Ks3YX8Y4NopFGwoHX4irOEo2_YegYHQCXDzN9V_NVi_9Z11hXoygRhCqvBQCebl7By0t5Ciq1oEqPziqkNdWKFdSjs_ZMy-uh1XN_-EgoNZpChVpK4KxZ7LvgxqMHuVv3m642i1aLjbG5zL-CmAyBvJ_vdcBVepTso8Hl5uP43awqAzeXi_ih0pt9UV4xdaaAFc0h6ax7fnJusGc56sUH8_9IsmZlvp86_8jBxQCInhsIzj1SzDLgOypA2MtPCowq8r9aNT9HOqbIGcgFzA6cAKD9XJm1A6VgAG_uKC3TAkAa0zaPl4HWTikq3h6Vf4QIO_DDMscj1Mf4VoQfq8EE680ROfjAh-xfp_nWRpRd\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ",
+      "kind": "link_ban",
+      "why": "Bo's own account key finds Bo's tag."
+    },
+    {
+      "accountKeyHex": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+      "call": "test",
+      "expect": {
+        "banned": true
+      },
+      "groupId": "0f0e0d0c-0b0a-4908-8706-050403020100",
+      "id": "test/banned-two-key-form",
+      "inner": "{\"v\":1,\"n\":\"Book club\",\"c\":3,\"ap\":false,\"b\":{\"s\":\"sNCPNbRoM4FImvsygl5ZFS1H0ZvJ4FDW1alUmEydHiw\",\"n\":\"ENofmF4xPM-lW08EKeKZ-Q\",\"t\":\"41Lr0YhZHGih2t3hcAZMphQD78xqYbQNS0kO85-b9E4kcl_Q8QXD-Q8tMFc74mLglg3Nyjr0OI6WhITtsevB8tiC1MqAmJZDgsnwr4nwMza1H6mLtdOy7Yue2nyEEJIKJpAUxeEQ8Vstfd4QmJCqR1M2bY542SkO_IjXbh0GhozLf9plBZv_tty1_xlw7_Z_jRjAw8l48jVu5ZuLKVqW8kt8iagCjX7k0cqaN0Wg0HZy2SQe5dvYtIuuRWv3CGLEbSAwNOFrJF-pmxgJ6rc5Df3nR-LOs63ftDVcgN1KKpmVff_-mceRB5f244YRMDAxdPB4X8MuF49JNMO4hTBL2JJujeBoL28IRTHVQHKTiBBt0Jq2hNSO93NtUvFKaQdfs-Ro1EOjdCTYYsNCDZ7Lc4KoPSfM_R0W9NWUwOrxqWV8nxgzqjRr-O4Ks3YX8Y4NopFGwoHX4irOEo2_YegYHQCXDzN9V_NVi_9Z11hXoygRhCqvBQCebl7By0t5Ciq1oEqPziqkNdWKFdSjs_ZMy-uh1XN_-EgoNZpChVpK4KxZ7LvgxqMHuVv3m642i1aLjbG5zL-CmAyBvJ_vdcBVepTso8Hl5uP43awqAzeXi_ih0pt9UV4xdaaAFc0h6ax7fnJusGc56sUH8_9IsmZlvp86_8jBxQCInhsIzj1SzDLgOypA2MtPCowq8r9aNT9HOqbIGcgFzA6cAKD9XJm1A6VgAG_uKC3TAkAa0zaPl4HWTikq3h6Vf4QIO_DDMscj1Mf4VoQfq8EE680ROfjAh-xfp_nWRpRd\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ",
+      "kind": "link_ban",
+      "why": "Di's account key in the two-key form finds Di's tag."
+    },
+    {
+      "accountKeyHex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "call": "test",
+      "expect": {
+        "banned": false
+      },
+      "groupId": "0f0e0d0c-0b0a-4908-8706-050403020100",
+      "id": "test/a-stranger",
+      "inner": "{\"v\":1,\"n\":\"Book club\",\"c\":3,\"ap\":false,\"b\":{\"s\":\"sNCPNbRoM4FImvsygl5ZFS1H0ZvJ4FDW1alUmEydHiw\",\"n\":\"ENofmF4xPM-lW08EKeKZ-Q\",\"t\":\"41Lr0YhZHGih2t3hcAZMphQD78xqYbQNS0kO85-b9E4kcl_Q8QXD-Q8tMFc74mLglg3Nyjr0OI6WhITtsevB8tiC1MqAmJZDgsnwr4nwMza1H6mLtdOy7Yue2nyEEJIKJpAUxeEQ8Vstfd4QmJCqR1M2bY542SkO_IjXbh0GhozLf9plBZv_tty1_xlw7_Z_jRjAw8l48jVu5ZuLKVqW8kt8iagCjX7k0cqaN0Wg0HZy2SQe5dvYtIuuRWv3CGLEbSAwNOFrJF-pmxgJ6rc5Df3nR-LOs63ftDVcgN1KKpmVff_-mceRB5f244YRMDAxdPB4X8MuF49JNMO4hTBL2JJujeBoL28IRTHVQHKTiBBt0Jq2hNSO93NtUvFKaQdfs-Ro1EOjdCTYYsNCDZ7Lc4KoPSfM_R0W9NWUwOrxqWV8nxgzqjRr-O4Ks3YX8Y4NopFGwoHX4irOEo2_YegYHQCXDzN9V_NVi_9Z11hXoygRhCqvBQCebl7By0t5Ciq1oEqPziqkNdWKFdSjs_ZMy-uh1XN_-EgoNZpChVpK4KxZ7LvgxqMHuVv3m642i1aLjbG5zL-CmAyBvJ_vdcBVepTso8Hl5uP43awqAzeXi_ih0pt9UV4xdaaAFc0h6ax7fnJusGc56sUH8_9IsmZlvp86_8jBxQCInhsIzj1SzDLgOypA2MtPCowq8r9aNT9HOqbIGcgFzA6cAKD9XJm1A6VgAG_uKC3TAkAa0zaPl4HWTikq3h6Vf4QIO_DDMscj1Mf4VoQfq8EE680ROfjAh-xfp_nWRpRd\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ",
+      "kind": "link_ban",
+      "why": "Somebody nobody banned finds no tag."
+    },
+    {
+      "accountKeyHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "call": "test",
+      "expect": {
+        "banned": false
+      },
+      "groupId": "1f1e1d1c-1b1a-4918-9716-151413121110",
+      "id": "test/another-group",
+      "inner": "{\"v\":1,\"n\":\"Book club\",\"c\":3,\"ap\":false,\"b\":{\"s\":\"sNCPNbRoM4FImvsygl5ZFS1H0ZvJ4FDW1alUmEydHiw\",\"n\":\"ENofmF4xPM-lW08EKeKZ-Q\",\"t\":\"41Lr0YhZHGih2t3hcAZMphQD78xqYbQNS0kO85-b9E4kcl_Q8QXD-Q8tMFc74mLglg3Nyjr0OI6WhITtsevB8tiC1MqAmJZDgsnwr4nwMza1H6mLtdOy7Yue2nyEEJIKJpAUxeEQ8Vstfd4QmJCqR1M2bY542SkO_IjXbh0GhozLf9plBZv_tty1_xlw7_Z_jRjAw8l48jVu5ZuLKVqW8kt8iagCjX7k0cqaN0Wg0HZy2SQe5dvYtIuuRWv3CGLEbSAwNOFrJF-pmxgJ6rc5Df3nR-LOs63ftDVcgN1KKpmVff_-mceRB5f244YRMDAxdPB4X8MuF49JNMO4hTBL2JJujeBoL28IRTHVQHKTiBBt0Jq2hNSO93NtUvFKaQdfs-Ro1EOjdCTYYsNCDZ7Lc4KoPSfM_R0W9NWUwOrxqWV8nxgzqjRr-O4Ks3YX8Y4NopFGwoHX4irOEo2_YegYHQCXDzN9V_NVi_9Z11hXoygRhCqvBQCebl7By0t5Ciq1oEqPziqkNdWKFdSjs_ZMy-uh1XN_-EgoNZpChVpK4KxZ7LvgxqMHuVv3m642i1aLjbG5zL-CmAyBvJ_vdcBVepTso8Hl5uP43awqAzeXi_ih0pt9UV4xdaaAFc0h6ax7fnJusGc56sUH8_9IsmZlvp86_8jBxQCInhsIzj1SzDLgOypA2MtPCowq8r9aNT9HOqbIGcgFzA6cAKD9XJm1A6VgAG_uKC3TAkAa0zaPl4HWTikq3h6Vf4QIO_DDMscj1Mf4VoQfq8EE680ROfjAh-xfp_nWRpRd\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ",
+      "kind": "link_ban",
+      "why": "The same preview read as another group's names nobody."
+    },
+    {
+      "accountKeyHex": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "call": "test",
+      "expect": {
+        "banned": false
+      },
+      "groupId": "0f0e0d0c-0b0a-4908-8706-050403020100",
+      "id": "test/lifted",
+      "inner": "{\"v\":1,\"n\":\"Book club\",\"c\":3,\"ap\":false,\"b\":{\"s\":\"sNCPNbRoM4FImvsygl5ZFS1H0ZvJ4FDW1alUmEydHiw\",\"n\":\"smauyyWsT5PjPJ9d1RpTiA\",\"t\":\"xgtTznyN_CJYGd7ug4_w1uUB6duZl8r5O7_bBNbhKpmS1VlZvlh2LtKBq8DQH6cI_ZTY0FS4knSWdisWWoX56Kq0hwBVRBlmFW9FceFnwWZ-WAFsIHT7IDBvRgiB2niCVBMSFyvMp5dACVzS45LkS0UJG2exXUf2qU_1F1JmLAcMZmgpcchyo1OcHbjz0f2jllaBUwmKVuQq3770cNrpzhgn7inUh3CLxiReExVSuNZXMvcUb5l3JaJPqgImkUpzadQk8QAtXcb7y-dMT1GGRvaNxjCce-sVoAyQqmHllQzk7Ox4sUvuKShNgRbPBC_Loc9Bg830igqYhJ31JFe7nQawwnUaL6GYUAOBh7GBGARMv5rbRG7IKCHhWd9RP1Y9n61cA_prGzV_xTBOFrnv5a-xmi3cq6tjlLr2HwqZzf1g4z5NyQlHvzvlurRsfOG-yioF48u30gRuWWT4O_hSHqSzaDa51D50w1qiiaS2bwHa6zRTmo8VuVJlOEJgahNy32fIK29pElybC5c6nXsi0ji59ePeXvk-HkNo4eU_zeJ6BlYdh5r87Q4wulSS-nxc2sfLwy4F_BWEccVCz4VzzxmIqnNsBCrmdSfTxUHCMns4AAcANC31W0lgTR4embYrOFW2ywcy2R9GzNJiBYGrHPjD6fvefWtS3M8xwFuvb8khvUjech2BQD_njJYf-NFwsxgx0Tnq7j9vMiY_IQRdQxh7CrnVPuhO8MzKY6BZ7195nD2TPm9Oha0Bx80GLccNUPhIfSL1SYFGPWc_ca4rwixH6n7qqRC1\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ",
+      "kind": "link_ban",
+      "why": "A lifted ban's entry is dead, so its person sees the join page again."
+    },
+    {
+      "accountKeyHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "call": "test",
+      "expect": {
+        "banned": true
+      },
+      "groupId": "0f0e0d0c-0b0a-4908-8706-050403020100",
+      "id": "test/still-banned-beside-a-lift",
+      "inner": "{\"v\":1,\"n\":\"Book club\",\"c\":3,\"ap\":false,\"b\":{\"s\":\"sNCPNbRoM4FImvsygl5ZFS1H0ZvJ4FDW1alUmEydHiw\",\"n\":\"smauyyWsT5PjPJ9d1RpTiA\",\"t\":\"xgtTznyN_CJYGd7ug4_w1uUB6duZl8r5O7_bBNbhKpmS1VlZvlh2LtKBq8DQH6cI_ZTY0FS4knSWdisWWoX56Kq0hwBVRBlmFW9FceFnwWZ-WAFsIHT7IDBvRgiB2niCVBMSFyvMp5dACVzS45LkS0UJG2exXUf2qU_1F1JmLAcMZmgpcchyo1OcHbjz0f2jllaBUwmKVuQq3770cNrpzhgn7inUh3CLxiReExVSuNZXMvcUb5l3JaJPqgImkUpzadQk8QAtXcb7y-dMT1GGRvaNxjCce-sVoAyQqmHllQzk7Ox4sUvuKShNgRbPBC_Loc9Bg830igqYhJ31JFe7nQawwnUaL6GYUAOBh7GBGARMv5rbRG7IKCHhWd9RP1Y9n61cA_prGzV_xTBOFrnv5a-xmi3cq6tjlLr2HwqZzf1g4z5NyQlHvzvlurRsfOG-yioF48u30gRuWWT4O_hSHqSzaDa51D50w1qiiaS2bwHa6zRTmo8VuVJlOEJgahNy32fIK29pElybC5c6nXsi0ji59ePeXvk-HkNo4eU_zeJ6BlYdh5r87Q4wulSS-nxc2sfLwy4F_BWEccVCz4VzzxmIqnNsBCrmdSfTxUHCMns4AAcANC31W0lgTR4embYrOFW2ywcy2R9GzNJiBYGrHPjD6fvefWtS3M8xwFuvb8khvUjech2BQD_njJYf-NFwsxgx0Tnq7j9vMiY_IQRdQxh7CrnVPuhO8MzKY6BZ7195nD2TPm9Oha0Bx80GLccNUPhIfSL1SYFGPWc_ca4rwixH6n7qqRC1\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ",
+      "kind": "link_ban",
+      "why": "Bo, still banned, is still refused beside Cy's lifted ban."
+    },
+    {
+      "accountKeyHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "call": "test",
+      "expect": {
+        "banned": false
+      },
+      "groupId": "0f0e0d0c-0b0a-4908-8706-050403020100",
+      "id": "test/no-block",
+      "inner": "{\"v\":1,\"n\":\"Book club\",\"c\":3,\"ap\":false}                                                                                                                                                                                                                        ",
+      "kind": "link_ban",
+      "why": "A preview without a block refuses nobody: the preview opens as before."
+    },
+    {
+      "accountKeyHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "call": "test",
+      "expect": {
+        "banned": false
+      },
+      "groupId": "0f0e0d0c-0b0a-4908-8706-050403020100",
+      "id": "test/all-zero-point",
+      "inner": "{\"v\":1,\"n\":\"x\",\"c\":1,\"ap\":false,\"b\":{\"s\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"n\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"t\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}}",
+      "kind": "link_ban",
+      "why": "An S that agrees to all zeros refuses nobody."
+    },
+    {
+      "accountKeyHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "call": "test",
+      "expect": {
+        "banned": false
+      },
+      "groupId": "0f0e0d0c-0b0a-4908-8706-050403020100",
+      "id": "test/malformed-block",
+      "inner": "{\"v\":1,\"n\":\"x\",\"c\":1,\"ap\":false,\"b\":{\"s\":\"x\",\"n\":\"y\",\"t\":\"z\"}}",
+      "kind": "link_ban",
+      "why": "A block that does not read refuses nobody."
+    },
+    {
+      "accountKeyHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "actor": "bbbbbbbb-0000-4000-8000-000000000000",
+      "call": "afterBan",
+      "expect": {
+        "lb": "{\"b\":\"5-ZYVxFm4QLo\",\"s\":\"a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s\"}"
+      },
+      "freshSecretHex": "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
+      "groupId": "0f0e0d0c-0b0a-4908-8706-050403020100",
+      "id": "after-ban/mints",
+      "kind": "link_ban",
+      "meta": "{\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"ban\":[\"bbbbbbbb-0000-4000-8000-000000000000\"],\"lk\":{\"a\":\"any\",\"k\":\"AAECAwQFBgcICQoLDA0ODw\",\"r\":\"EBESExQVFhcYGRobHB0eHw\"},\"n\":\"Book club\",\"v\":1}",
+      "why": "The first ban with an entry mints the secret (here the given one) and writes one entry."
+    },
+    {
+      "accountKeyHex": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "actor": "cccccccc-0000-4000-8000-000000000000",
+      "call": "afterBan",
+      "expect": {
+        "lb": "{\"b\":\"5-ZYVxFm4QLoLaQTRtpyGyBv\",\"s\":\"a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s\"}"
+      },
+      "freshSecretHex": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+      "groupId": "0f0e0d0c-0b0a-4908-8706-050403020100",
+      "id": "after-ban/keeps-and-adds",
+      "kind": "link_ban",
+      "meta": "{\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"ban\":[\"bbbbbbbb-0000-4000-8000-000000000000\",\"cccccccc-0000-4000-8000-000000000000\"],\"lb\":{\"b\":\"5-ZYVxFm4QLo\",\"s\":\"a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s\"},\"lk\":{\"a\":\"any\",\"k\":\"AAECAwQFBgcICQoLDA0ODw\",\"r\":\"EBESExQVFhcYGRobHB0eHw\"},\"n\":\"Book club\",\"v\":1}",
+      "why": "A second ban keeps the secret and the live entry, and adds its own."
+    },
+    {
+      "accountKeyHex": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+      "actor": "dddddddd-0000-4000-8000-000000000000",
+      "call": "afterBan",
+      "expect": {
+        "lb": "{\"b\":\"CDSncLr6mp5q9jih5NGKlaDU\",\"s\":\"WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo\"}"
+      },
+      "freshSecretHex": "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
+      "groupId": "0f0e0d0c-0b0a-4908-8706-050403020100",
+      "id": "after-ban/drops-dead",
+      "kind": "link_ban",
+      "meta": "{\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"ban\":[\"bbbbbbbb-0000-4000-8000-000000000000\",\"dddddddd-0000-4000-8000-000000000000\"],\"lb\":{\"b\":\"CDSncLr6mp5qTqsYy4hrdIzB\",\"s\":\"WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo\"},\"lk\":{\"a\":\"any\",\"k\":\"AAECAwQFBgcICQoLDA0ODw\",\"r\":\"EBESExQVFhcYGRobHB0eHw\"},\"n\":\"Book club\",\"v\":1}",
+      "why": "Cy's lifted entry is dropped when Di is banned."
+    },
+    {
+      "accountKeyHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "actor": "bbbbbbbb-0000-4000-8000-000000000000",
+      "call": "afterBan",
+      "expect": {
+        "lb": "{\"b\":\"CDSncLr6mp5q9jih5NGKlaDU\",\"s\":\"WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo\"}"
+      },
+      "freshSecretHex": "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
+      "groupId": "0f0e0d0c-0b0a-4908-8706-050403020100",
+      "id": "after-ban/not-twice",
+      "kind": "link_ban",
+      "meta": "{\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"ban\":[\"bbbbbbbb-0000-4000-8000-000000000000\",\"dddddddd-0000-4000-8000-000000000000\"],\"lb\":{\"b\":\"CDSncLr6mp5q9jih5NGKlaDU\",\"s\":\"WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo\"},\"lk\":{\"a\":\"any\",\"k\":\"AAECAwQFBgcICQoLDA0ODw\",\"r\":\"EBESExQVFhcYGRobHB0eHw\"},\"n\":\"Book club\",\"v\":1}",
+      "why": "Banning with the entry already there leaves lb as it was."
+    },
+    {
+      "actor": "bbbbbbbb-0000-4000-8000-000000000000",
+      "call": "afterBan",
+      "expect": {
+        "lb": null
+      },
+      "freshSecretHex": "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
+      "groupId": "0f0e0d0c-0b0a-4908-8706-050403020100",
+      "id": "after-ban/no-beacon",
+      "identityKeyHex": "0100000000000000000000000000000000000000000000000000000000000000",
+      "kind": "link_ban",
+      "meta": "{\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"ban\":[\"bbbbbbbb-0000-4000-8000-000000000000\"],\"lk\":{\"a\":\"any\",\"k\":\"AAECAwQFBgcICQoLDA0ODw\",\"r\":\"EBESExQVFhcYGRobHB0eHw\"},\"n\":\"Book club\",\"v\":1}",
+      "why": "A key that gives no beacon: lb is null, and the device bans without an entry."
+    }
+  ],
+  "version": 1
+}

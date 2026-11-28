@@ -31,6 +31,7 @@ fn removed_of(seat: &Seat) -> RemovedLeaf {
         account_key: seat.account_key,
         device_key: seat.device_key,
         bot: seat.bot,
+        lagging: false,
     }
 }
 

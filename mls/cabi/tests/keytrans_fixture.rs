@@ -53,7 +53,7 @@ fn evaluate(case: &Value) -> Result<Value, (i32, String)> {
 }
 
 /// The cases a build must answer before it may hold the production set while
-/// a second auditor signs (the key transparency design): a head that
+/// a second auditor signs (docs/transparency.md §Tree heads): a head that
 /// also names an auditor this build does not carry is judged as the same head
 /// without it, under the development set and under the production shape (one
 /// live slot), and a new live auditor instance's key is still read and

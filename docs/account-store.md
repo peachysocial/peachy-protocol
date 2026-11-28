@@ -2,7 +2,7 @@
 # Account store
 
 **Status:** describes the protocol as implemented by the `peachy-protocol`
-0.3.0 release. **Revision:** 2, 2026-11-22. **Editor:** Peachy Social, Inc.
+0.3.0 release. **Revision:** 3, 2026-11-26. **Editor:** Peachy Social, Inc.
 
 The account store holds a person's settings and lists (blocks, mutes, hidden
 and archived chats, accepted message requests, privacy switches), sealed so
@@ -511,6 +511,7 @@ Key `""`.
 | `readReceipts` | `false` | Read receipts are off: send no read marks in sealed conversations and show nobody's. Missing means on. |
 | `typingIndicators` | `false` | Typing indicators are off: send none and show none. Missing means on. |
 | `linkPreviews` | `false` | Build no preview for links this person sends. Missing means on. |
+| `autoKeyVerification` | `false` | Automatic key verification is off: ask the key transparency log nothing about other people and show no contact as verified by it ([The person's switch](transparency.md#the-persons-switch)). Missing means on. |
 | `notificationContent` | `"name"` or `"none"` | What a shown notification reveals. Missing means the name and the message. |
 | `defaultTimer` | integer | Seconds, 1 to 2,419,200. The disappearing-message timer every chat this person founds starts with. Missing means off. |
 | `notify` | object | Which kinds of notification are on. Keys include `dms`, `mentions`, `groups` and `calls`; other keys belong to features out of scope. `false` turns a kind off; a missing key, or any other value, is on. The field being present means the person has chosen. |

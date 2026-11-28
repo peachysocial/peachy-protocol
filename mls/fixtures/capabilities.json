@@ -122,7 +122,7 @@
       "code": "0xF1B6",
       "name": "peachy_kt_proofs",
       "layer": "core",
-      "feature": "Reads key transparency proofs in band: version 3 and 4 Welcome frames (a proofs block sealed to the new epoch, mls/core/src/welcome_frame.rs) and a proof set in a sealed transcript frame's kt key (the key transparency design). A writer writes either form only when every reader lists it, and only while kt.proofs_in_band is on. Not peopleOnly: the bot SDK runs the same core.",
+      "feature": "Reads key transparency proofs in band: version 3 and 4 Welcome frames (a proofs block sealed to the new epoch, mls/core/src/welcome_frame.rs) and a proof set in a sealed transcript frame's kt key (docs/transparency.md §Proofs in frames). A writer writes either form only when every reader lists it, and only while kt.proofs_in_band is on. Not peopleOnly: the bot SDK runs the same core.",
       "status": "advertised",
       "floorFlag": "kt.proofs_in_band.floor"
     },

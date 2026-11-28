@@ -2086,9 +2086,30 @@ pending). Each
 
 1 to 100 packages per call. Anything else is `invalid_argument`. Publishing
 is idempotent on `key_package_ref`. A new last-resort package retires the
-previous one. The response is `{ published, available, has_last_resort }`,
-counting only live packages. A device's mailbox exists from its first publish.
-A successful publish pokes the account with `STATE_DOMAIN_SESSIONS`.
+previous one. The response is `{ published, available, has_last_resort,
+replaced }`, counting only live packages. A device's mailbox exists from its
+first publish. A successful publish pokes the account with
+`STATE_DOMAIN_SESSIONS`.
+
+**Replacing the pool.** With `replace_pool` set, every unconsumed ordinary
+package of the device that the call does not carry is deleted in the same
+write; taken packages are untouched, and the last-resort package follows the
+rule above. The call MUST carry at least one ordinary package
+(`invalid_argument` otherwise). `replaced` is true when the server honored
+it; a server that does not know the field answers false, and the client
+publishes with it again on a later pass.
+
+A KeyPackage advertises the capabilities of the core that minted it, for
+its whole life. An Add of a package that lacks a capability the group
+requires is refused by the adder's core (RFC 9420 §7.3, §11.1) and by
+every member's, so a device whose pool was minted under a different set
+than it now advertises can't be added to such a group until those packages
+are gone. So a device whose advertised set
+(`peachy_mls_client_advertised_capabilities`) differs from the set its pool
+was minted under MUST publish a full ordinary pool with `replace_pool` and a
+new last-resort package (`last_resort_rotation_due` answers true for a
+last-resort package that lists a different set). It keeps the set it
+published under, and asks again on every launch.
 
 **Liveness.** A package is live while its credential's `exp` is more than 5
 days away; a package whose credential carries no readable `exp` is live for 25
@@ -2159,14 +2180,23 @@ The adder MUST verify each package before adding it (see
 
 `KeyPackagePoolStatus` returns `{ devices, low_water }` for the caller's
 unrevoked devices, each `{ device_id, platform, available, has_last_resort,
-low }`. A device SHOULD check its own entry on launch, on every stream
-connect and return to the foreground, and on every `STATE_DOMAIN_MLS` poke,
-and when `low` or `!has_last_resort`, publish up to
-`2 × low_water` live ordinary packages plus a last-resort package if it has
-none.
+low }`. A device MUST check its own entry on launch and on every
+`STATE_DOMAIN_MLS` poke, and SHOULD also on every stream connect and return
+to the foreground. When `low` or `!has_last_resort`, it MUST publish up to
+`2 × low_water` live ordinary packages, plus a last-resort package if it has
+none or `last_resort_rotation_due` answers true.
 
-When a handout leaves a device below `low_water`, the server pokes that
-device's account with `STATE_DOMAIN_MLS`.
+A device that skips this is addable for a while and then is not: every
+ordinary package is taken or stops being live within 25 days, its
+last-resort package with it, and the server then lists the device in
+`devices_without_packages`. An adder can't seat a device with no package,
+so every chat founded or joined from then on goes on without it.
+
+The server pokes the device's account with `STATE_DOMAIN_MLS` when a handout
+leaves the device below `low_water`, and, within about an hour, when its
+packages stop being live (see Liveness above) and leave it below `low_water`
+or with no live last-resort package. Aging out happens on a clock, with
+nobody fetching, so a client that only replenishes on pokes is told too.
 
 **Last resort.** Every device keeps one last-resort package (it carries the
 `last_resort` extension, so it can open more than one Welcome) and replaces it
@@ -2195,7 +2225,7 @@ A poke carries no data. The client answers it by fetching:
 | Domain | Value | Sent when | Client answer |
 |---|---|---|---|
 | `STATE_DOMAIN_MAILBOX` | 18 | an envelope was placed for one of this account's devices | `FetchMailbox` (drain) |
-| `STATE_DOMAIN_MLS` | 14 | this account's KeyPackage pool fell low, or one of its devices committed with a session | `KeyPackagePoolStatus` and replenish; drain |
+| `STATE_DOMAIN_MLS` | 14 | this account's KeyPackage pool fell low (a handout, or packages aging out), or one of its devices committed with a session | `KeyPackagePoolStatus` and replenish; drain |
 | `STATE_DOMAIN_ACCOUNT_STORE` | 17 | a `WriteStore` landed | `ReadStore` the manifest |
 | `STATE_DOMAIN_SESSIONS` | 5 | the account's devices or sessions changed, including a publish | `ListDevices` / `ListSessions` |
 | `STATE_DOMAIN_PEOPLE` | 20 | somebody the server knows this account holds changed their public row | `GetUsers` for the people held |
@@ -2510,7 +2540,9 @@ above that number:
 - **Senders are not told.** `retired_device_ids` is always empty, in
   `SendSealed` and `SubmitCommit` answers alike, and a retired device never
   comes back in `stale_device_ids`: it is the person's live device, and its
-  leaf stays. A client that still acts on the list removes such a leaf only
+  leaf stays, except where a bot's add removes it beside another of the
+  person's leaves ([Bots](bots.md#the-chats-bot-keys)); it drains that
+  removal like any commit and asks back in. A client that still acts on the list removes such a leaf only
   through the core's `remove_stale_leaf`, and forgets each id ten minutes
   after it was last told.
 - **Nobody seats it in a new group.** Its key packages are not handed out,
@@ -2544,6 +2576,16 @@ These are the ones most often missed:
 - **Take only the padded Welcome frame, and only from the delivery
   service.** A refused frame still spends its key package, so keep the pool
   full ([The padded Welcome frame](#the-padded-welcome-frame)).
+- **Replenish and rotate (MUST).** Check the pool status on launch and on
+  every `STATE_DOMAIN_MLS` poke, top up the ordinary pool, and replace the
+  last-resort package every 2 days
+  ([Replenish](#replenish)). Publishing once at sign-in works for weeks,
+  then the pool is taken or ages out and nobody can add the device to a new
+  chat. Nothing tells the people adding it; their devices go on without it.
+- **Republish when your capabilities change (MUST).** After a new core or a
+  newly declared capability, publish a full pool with `replace_pool` and a
+  new last-resort package, or the pool keeps advertising the set it was
+  minted under ([Replacing the pool](#publish)).
 - **Remove a stale or retired leaf only through `remove_stale_leaf`**, never
   this device's own ([Retired devices](#retired-devices)); while signed
   revocations are not enforced, it takes one on the server's word that the

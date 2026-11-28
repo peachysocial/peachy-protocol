@@ -79,7 +79,7 @@
 //! # External auditors
 //!
 //! A long-lived auditor of someone other than Peachy
-//! (the key transparency design) uses the same checks, plus three:
+//! (docs/transparency.md §Outside auditors) uses the same checks, plus three:
 //!
 //! - **The log's signature.** [`Auditor::apply_signed`] takes the log's
 //!   signature over each entry's tree head under this auditor's
@@ -560,7 +560,7 @@ fn with_instance(config: &Configuration, key: &[u8; PUBLIC_KEY_LEN], start: u64)
     c
 }
 
-/// Signs the rotation statement (the key transparency design): the
+/// Signs the rotation statement (docs/transparency.md §The core's doors): the
 /// key made from `seed` names `new_key` as its successor in the slot `id`,
 /// over `"peachy keytrans auditor rotation v1" || 0x00 || id || 0x00 ||
 /// new_key`. [`crate::verify::verify_rotation`] checks it.

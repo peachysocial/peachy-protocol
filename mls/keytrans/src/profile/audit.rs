@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! The external auditor API's two binary bodies
-//! (the key transparency design): the feed of log entries an auditor
+//! (docs/transparency.md §Outside auditors): the feed of log entries an auditor
 //! reads, and the signed head it submits. Both open with the profile's
 //! `config_version`, and vector lengths count elements, as everywhere in the
 //! crate.

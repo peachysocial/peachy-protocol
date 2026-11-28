@@ -79,7 +79,7 @@ pub const PEACHY_LARGE_TREES: u16 = 0xF1B0;
 /// `peachy_kt_proofs`: this device reads key transparency proofs in band, a
 /// version 3 or 4 Welcome frame's proofs block ([`crate::welcome_frame`])
 /// and a proof set in a transcript frame's `kt` key
-/// (the key transparency design). A writer writes either only when
+/// (docs/transparency.md §Proofs in frames). A writer writes either only when
 /// every reader lists it ([`key_packages_support`],
 /// [`crate::Client::group_supports`]) and `kt.proofs_in_band` is on; its
 /// floor flag is `kt.proofs_in_band.floor`.

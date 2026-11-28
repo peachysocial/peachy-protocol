@@ -1,8 +1,8 @@
 {
   "about": [
-    "The key transparency log a build verifies against, built into every client through the core (src/keytrans/config.rs): one set per server, chosen by the client from the host it is built for, never from anything a server says. production is for the production API, development for every other server, and a null set runs every key transparency door as Off.",
+    "The key transparency log a build verifies against (docs/transparency.md), built into every client through the core (src/keytrans/config.rs): one set per server, chosen by the client from the host it is built for, never from anything a server says. production is for the production API, development for every other server, and a null set runs every key transparency door as Off.",
     "development pins the golden fixture's public keys (mls/fixtures/keytrans.json, keys), whose seeds are public; only a build with the development-keys feature carries it.",
-    "production pins the public halves of the production log's keys and the profile's parameters as every build carries them. Its attested auditor's host and configRepos are placeholders here: the client reads its key from that host after verifying its attestation and hands it to kt_accept_auditor_key, and the core reads neither value."
+    "production pins the public halves of the production log's keys and the profile's parameters as every build carries them, and its auditor set: one attested slot, Peachy's own auditor, not independent, quorum 1. That auditor's host and configRepos are placeholders here: the client reads the auditor's key from that host after verifying its attestation and hands it to kt_accept_auditor_key, and the core reads neither value."
   ],
   "servers": {
     "production": {
@@ -22,10 +22,10 @@
           "id": "enclave",
           "kind": "attested",
           "independent": false,
-          "host": "attested-auditor-host.withheld.example.invalid",
+          "host": "peachy-auditor-1.attested-host.example.invalid",
           "configRepos": [
-            "withheld/auditor-config-001",
-            "withheld/auditor-cfg-02"
+            "peachy/attested-auditor-cfg",
+            "peachy/auditor-config-2"
           ],
           "maxAuditorLagMs": 604800000
         }

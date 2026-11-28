@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The quorum rule (the key transparency design): a set of `n` slots,
+//! The quorum rule (docs/transparency.md §Tree heads): a set of `n` slots,
 //! `o` of them not independent, may require `quorum` fresh slots only when
 //! `quorum == n` or any two quorums share an independent slot. Checked
 //! against every subset pair for every set of up to six slots, and through

@@ -284,6 +284,11 @@ pub struct RemovedLeaf {
     pub device_key: Option<[u8; 32]>,
     /// The leaf is a bot's (its credential is a `pdc3`).
     pub bot: bool,
+    /// The leaf is a person's and does not advertise `peachy_bot_aware`
+    /// (0xF1AB): a device whose build predates bots, which a raised minimum
+    /// expired ([`AWAITED_KEY`]). False when not known, which never lets
+    /// anything through.
+    pub lagging: bool,
 }
 
 impl RemovedLeaf {
@@ -434,6 +439,129 @@ fn banned_of(map: &Map<String, Value>) -> Option<Vec<String>> {
     }
 }
 
+/// THE PEOPLE A GROUP AWAITS (`aw`, docs/bots.md §An expired
+/// device): each a person whose every leaf this group took out because it
+/// lagged (did not advertise `peachy_bot_aware`, a build below the served
+/// minimum), who is still a member and comes back by their own seat ask once
+/// they run a current build. The key of the group's state is the marker that
+/// tells such a removal from a decision about the person, so a person
+/// removed on purpose is never let back by it.
+pub const AWAITED_KEY: &str = "aw";
+
+/// The most people `aw` names: the roster cap a member's write may not pass.
+pub const MAX_AWAITED: usize = 64;
+
+/// `aw`: `None` for a malformed value, a duplicate, an entry that is not an
+/// actor id, or a list past [`MAX_AWAITED`]. Absent reads as nobody.
+fn awaited_of(map: &Map<String, Value>) -> Option<Vec<String>> {
+    match map.get(AWAITED_KEY) {
+        None => Some(Vec::new()),
+        Some(Value::Array(items)) if items.len() <= MAX_AWAITED => {
+            let mut out: Vec<String> = Vec::with_capacity(items.len());
+            for v in items {
+                let s = v.as_str().filter(|s| is_actor(s))?;
+                if out.iter().any(|o| o == s) {
+                    return None;
+                }
+                out.push(s.to_owned());
+            }
+            Some(out)
+        }
+        Some(_) => None,
+    }
+}
+
+/// Whether the group state `meta` awaits `actor` (`aw` names them) and does
+/// not ban them: the one membership a seat ask is admitted on with no leaf
+/// of theirs in the tree (`Client::verify_join_request`). An `aw` or a `ban`
+/// that does not read admits nobody.
+pub fn awaits(meta: Option<&[u8]>, actor: &str) -> bool {
+    let Some(map) = meta.and_then(parse) else {
+        return false;
+    };
+    let Some(banned) = banned_of(&map) else {
+        return false;
+    };
+    awaited_of(&map).is_some_and(|aw| aw.iter().any(|a| a == actor))
+        && !banned.iter().any(|b| b == actor)
+}
+
+/// The value `meta` takes once `actors` are added to its `aw`, after the
+/// people it already names, each once. `None` when `meta` is not an object,
+/// its `aw` does not read, or the list would pass [`MAX_AWAITED`].
+pub fn with_awaited(meta: &[u8], actors: &[String]) -> Option<Vec<u8>> {
+    let mut map = parse(meta)?;
+    let mut aw = awaited_of(&map)?;
+    for actor in actors {
+        if !is_actor(actor) {
+            return None;
+        }
+        if !aw.contains(actor) {
+            aw.push(actor.clone());
+        }
+    }
+    if aw.len() > MAX_AWAITED {
+        return None;
+    }
+    map.insert(
+        AWAITED_KEY.to_owned(),
+        Value::Array(aw.into_iter().map(Value::String).collect()),
+    );
+    serde_json::to_vec(&Value::Object(map)).ok()
+}
+
+/// A change to `aw` ([`AWAITED_KEY`]), judged for any committer, whatever
+/// `pol.meta` says. A person is added only by the commit that takes out a
+/// lagging leaf of theirs (the marker belongs to that removal and to nothing
+/// else). A person is dropped by anyone once they hold a person leaf again
+/// (they are back), else only by whoever may remove somebody (`may_remove`:
+/// an admin, or anybody under `pol.rm: "any"`), since dropping them is
+/// deciding they are not coming back.
+fn judge_awaited_change(
+    facts: &CommitFacts<'_>,
+    prior_map: &Map<String, Value>,
+    next_map: &Map<String, Value>,
+    added: &[Seat],
+    may_remove: bool,
+) -> PolicyDecision {
+    use PolicyDecision::{Allow, Deny};
+    let Some(next) = awaited_of(next_map) else {
+        return Deny(DenyReason::MetaUnreadable);
+    };
+    let Some(prior) = awaited_of(prior_map) else {
+        return if may_remove {
+            Allow
+        } else {
+            Deny(DenyReason::MetaNeedsAdmin)
+        };
+    };
+    for actor in next.iter().filter(|a| !prior.contains(a)) {
+        let taken_out = facts
+            .removed
+            .iter()
+            .any(|leaf| !leaf.bot && leaf.lagging && leaf.actor.as_deref() == Some(actor));
+        if !taken_out {
+            return Deny(DenyReason::MetaNeedsAdmin);
+        }
+    }
+    // The people of the tree the commit leaves.
+    let mut people: Vec<String> = facts.seated_people.clone();
+    for leaf in facts.removed.iter().filter(|leaf| !leaf.bot) {
+        if let Some(actor) = &leaf.actor {
+            if let Some(i) = people.iter().position(|p| p == actor) {
+                people.remove(i);
+            }
+        }
+    }
+    people.extend(added.iter().filter(|s| !s.bot).map(|s| s.actor.clone()));
+    for actor in prior.iter().filter(|a| !next.contains(a)) {
+        if !may_remove && !people.contains(actor) {
+            return Deny(DenyReason::RemoveNeedsAdmin);
+        }
+    }
+    Allow
+}
+
 fn parse(meta: &[u8]) -> Option<Map<String, Value>> {
     match serde_json::from_slice::<Value>(meta) {
         Ok(Value::Object(map)) => Some(map),
@@ -526,8 +654,11 @@ impl<'de> Visitor<'de> for NoDuplicateKeysVisitor {
 /// With bots (docs/bots.md §The chat's bot keys): `bot`, judged as
 /// `acp` is, and `bots`, judged by its own rule. `bat`, the seating
 /// high-water mark, moves only with `bots`, by its own rule.
-const MEMBER_KEYS_UNDER_ADMIN_META: [&str; 12] = [
-    "adm", "pol", "dm", "lk", "ban", "acp", "inv", "dir", "xdir", "bot", "bots", "bat",
+///
+/// And `aw` (the people a group awaits), judged by its own rule
+/// ([`judge_awaited_change`]) whatever `pol.meta` says.
+const MEMBER_KEYS_UNDER_ADMIN_META: [&str; 13] = [
+    "adm", "pol", "dm", "lk", "ban", "acp", "inv", "dir", "xdir", "bot", "bots", "bat", "aw",
 ];
 
 /// The keys of a directory entry (`dir` or `xdir`) that the listed group's
@@ -892,7 +1023,7 @@ pub const LARGE_TREES_FLAG: &str = "groups.large_trees";
 /// as off.
 pub const BOTS_CALLS_FLAG: &str = "bots.calls";
 /// The remote flag (docs/mls-core.md §Remote flags) that turns on the
-/// in-band key transparency writer (the key transparency design): a
+/// in-band key transparency writer (docs/transparency.md §The in-band writer): a
 /// device writes proofs into a Welcome's proofs block and a transcript
 /// frame's `kt` key while it is on, or while the floor of
 /// [`crate::capabilities::PEACHY_KT_PROOFS`] is held.
@@ -1393,6 +1524,15 @@ pub fn judge_commit(facts: &CommitFacts<'_>) -> PolicyDecision {
     // compared here: a reseat under another one is refused by the adder,
     // and by the receiver outside this policy (`RemovedLeaf::is_reseated_by`).
     let mut added = facts.added.clone();
+    // `aw` of the state the commit leaves (the prior one when it sets
+    // none): who a lagging leaf's removal may take out. A new state that
+    // does not read awaits nobody here, and is refused below.
+    let next_awaited: Vec<String> = match facts.new_meta {
+        Some(new_meta) => parse_new(new_meta)
+            .and_then(|m| awaited_of(&m))
+            .unwrap_or_default(),
+        None => awaited_of(&prior_map).unwrap_or_default(),
+    };
     let mut removed: Vec<&RemovedLeaf> = Vec::new();
     for leaf in &facts.removed {
         if let Some(i) = added.iter().position(|seat| leaf.is_reseated_by(seat)) {
@@ -1438,6 +1578,12 @@ pub fn judge_commit(facts: &CommitFacts<'_>) -> PolicyDecision {
             Some(actor) if prior_governed && policy.admins.iter().any(|a| a == actor) => {
                 return Deny(DenyReason::RemoveNeedsAdmin)
             }
+            // AN EXPIRED LEAF (docs/bots.md §An expired device): a
+            // person's leaf that lacks `peachy_bot_aware` is any member's to
+            // take out, where the state the commit leaves awaits its person
+            // (`aw`), so the person stays a member and asks back in.
+            Some(actor)
+                if identified && leaf.lagging && next_awaited.iter().any(|a| a == actor) => {}
             Some(_) if policy.rm_any => {}
             Some(_) => return Deny(DenyReason::RemoveNeedsAdmin),
         }
@@ -1453,6 +1599,14 @@ pub fn judge_commit(facts: &CommitFacts<'_>) -> PolicyDecision {
         match judge_state_change(&policy, &prior_map, &next_map, admin, sender) {
             Ok(admins) => next_admins = Some(admins),
             Err(reason) => return Deny(reason),
+        }
+        if key_changed(&prior_map, &next_map, AWAITED_KEY) {
+            let may_remove = admin || policy.rm_any;
+            if let Deny(reason) =
+                judge_awaited_change(facts, &prior_map, &next_map, &added, may_remove)
+            {
+                return Deny(reason);
+            }
         }
         next_state = Some(next_map);
     }
@@ -2211,6 +2365,7 @@ mod tests {
             account_key: seat.account_key,
             device_key: seat.device_key,
             bot: seat.bot,
+            lagging: false,
         }
     }
 
@@ -2568,6 +2723,7 @@ mod tests {
             account_key: Some([key; 32]),
             device_key: None,
             bot: false,
+            lagging: false,
         }
     }
 

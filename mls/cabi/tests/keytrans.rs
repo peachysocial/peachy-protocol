@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! The key transparency doors through the C entry points
-//! (the key transparency design). What they verify is the core's,
+//! (docs/transparency.md §The core's doors). What they verify is the core's,
 //! tested in `mls/core/tests/keytrans_*.rs`; this holds the boundary: every
 //! door is reachable, the mode crosses as its code and back, a code that
 //! names no mode is refused with nothing changed, the read doors answer while

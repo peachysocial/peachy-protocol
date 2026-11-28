@@ -4046,7 +4046,7 @@ impl Client {
         // block that does not open, or a set that does not decode, is a
         // malformed frame. A set under a version or format this build does
         // not carry is no set at all. What decodes is evidence only, kept
-        // while key transparency runs (the key transparency design).
+        // while key transparency runs (docs/transparency.md §Proofs in frames).
         if let Some(block) = &proofs_block {
             let key = Zeroizing::new(
                 staged
@@ -4083,7 +4083,7 @@ impl Client {
                 }
             }
         }
-        // KEY TRANSPARENCY (the key transparency design), after the
+        // KEY TRANSPARENCY (docs/transparency.md §Require), after the
         // proofs block above was read: the joiner judges the committer's leaf
         // only, the device that signed the Welcome. Every other leaf was
         // seated by a member's own commit and is judged as a received commit
@@ -5225,7 +5225,7 @@ impl Client {
             self.refused_commits.remove(&group_id);
         }
         // What this device sent the replaced copy, and owed it, is the old
-        // copy's (the key transparency design).
+        // copy's (docs/transparency.md §The in-band writer).
         self.kt_forget_group(&group_id)?;
         let storage = self.provider.peachy_storage();
         storage.forget_copy_records(&group_id)?;
@@ -5395,6 +5395,29 @@ impl Client {
         Ok(basic.identity().to_vec())
     }
 
+    /// Whether the group state of `group_id` as this device holds it awaits
+    /// `actor_id` (`aw`, [`crate::policy::awaits`]): a person whose every
+    /// leaf the group took out because it lagged, who is still a member and
+    /// whose seat ask is admitted with no leaf of theirs in the tree, even
+    /// where this device saw their last leaf go.
+    fn group_awaits(&self, group_id: &[u8], actor_id: &str) -> bool {
+        self.groups.get(group_id).is_some_and(|group| {
+            crate::policy::awaits(
+                group_meta_from_context(group.extensions()).as_deref(),
+                actor_id,
+            )
+        })
+    }
+
+    /// Whether the leaf at `index` of `group` lacks `peachy_bot_aware`
+    /// (0xF1AB). False for an index the tree does not hold.
+    fn leaf_lags(group: &MlsGroup, index: LeafNodeIndex) -> bool {
+        group
+            .public_group()
+            .leaf(index)
+            .is_some_and(|leaf| !leaf.capabilities().extensions().contains(&bot_aware_type()))
+    }
+
     /// Whether the leaf at `leaf_index` advertises `peachy_bot_aware`
     /// (0xF1AB), which a group seating a bot requires of every leaf: false
     /// for a device whose build predates bots, which must update before a
@@ -5547,7 +5570,7 @@ impl Client {
         let mut changed = Vec::new();
         for (actor_id, leaves) in people {
             // Pins are the same in every key transparency mode
-            // (the key transparency design): a pinned person's new
+            // (docs/transparency.md §Require): a pinned person's new
             // key draws "security code changed" whether or not the log
             // verified either key.
             // A stored record with no reported list holds reported leaves
@@ -6077,7 +6100,11 @@ impl Client {
     /// - is in `pending_actors`: the people this device is itself trying to
     ///   seat and has not yet, such as a person picked when the group was made
     ///   who had no device then. The caller names them from its own list of
-    ///   invitations, never from the ask; the core never infers them.
+    ///   invitations, never from the ask; the core never infers them; or
+    /// - is a person the group's state awaits (`aw`, and not `ban`): one
+    ///   whose expired leaves the group took out
+    ///   ([`Self::remove_lagging_leaves`]), who is still a member, whether or
+    ///   not this device saw their last leaf go.
     ///
     /// **`pending_actors` never re-seats somebody who left.** A person whose
     /// last leaf this device saw leave the group (a commit it applied removed
@@ -6144,6 +6171,7 @@ impl Client {
         if actor_id == self.identity.actor_id
             || self.holds_leaf_of_actor(group_id, actor_id)
             || (pending_actors.contains(&actor_id) && !self.saw_depart(group_id, actor_id))
+            || self.group_awaits(group_id, actor_id)
         {
             JoinRequestVerdict::Accepted
         } else {
@@ -8258,7 +8286,7 @@ impl Client {
         .to_string())
     }
 
-    /// AUTHORITY NEEDS PROOF (the key transparency design): whether
+    /// AUTHORITY NEEDS PROOF (docs/transparency.md §Require): whether
     /// `ik`, a current pin for `actor`, proves that person's order. In `Off`
     /// and `Compare`, always. Under `Require`, only when the pin is itself
     /// proven, by one of: it predates this store's first `Require`
@@ -8348,6 +8376,49 @@ impl Client {
         let epoch = group.epoch().as_u64();
         let message = crate::stamps::stamp_message(&handle, epoch, &statement, None);
         Ok(Some(crate::stamps::sign(&key, &message)))
+    }
+
+    /// THE LINK'S REFUSAL LIST, after a ban (docs/sealed-messages.md §The
+    /// refusal list; [`crate::link_ban::link_bans_after_ban`]): the next `lb`
+    /// of `group_id`'s state `meta` (as it will be committed, `actor` already
+    /// in its `ban`), with `actor`'s entry. Their account identity key is the
+    /// one on their newest identified leaf in this group's tree (a removal's
+    /// ban lands while they still hold one), else the one `key_package`
+    /// carries when it is `actor`'s and its credential checks out (a denied
+    /// seat ask's), else this device's one pin for them. `None` when none
+    /// reads, or the entry would not fit: the ban then goes without one.
+    /// Writes nothing; the caller commits what it returns, and only while
+    /// `groups.link_ban_refusal` is on.
+    pub fn link_bans_after_ban(
+        &self,
+        group_id: &[u8],
+        meta: &[u8],
+        actor: &str,
+        key_package: &[u8],
+    ) -> Result<Option<String>> {
+        let group = self.groups.get(group_id).ok_or(Error::NoSuchGroup)?;
+        let (people, _) = self.shown_people(group);
+        let mut key = people
+            .get(actor)
+            .and_then(|leaves| leaves.iter().max_by_key(|l| l.issued_at))
+            .map(|l| l.account_key);
+        if key.is_none() && !key_package.is_empty() {
+            if let Ok(Ok(identity)) = self.key_package_identity(key_package) {
+                if identity.actor_id == actor {
+                    key = identity.account_key;
+                }
+            }
+        }
+        if key.is_none() {
+            let pins = self.provider.peachy_storage().account_pins(actor)?;
+            if let [one] = pins.as_slice() {
+                key = Some(*one);
+            }
+        }
+        let Some(key) = key else {
+            return Ok(None);
+        };
+        crate::link_ban::link_bans_after_ban(meta, actor, &key, group_id)
     }
 
     /// LEAVE: a standalone proposal to remove `leaf_index`, one of this
@@ -10311,6 +10382,7 @@ impl Client {
             account_key: seat.account_key,
             device_key: seat.device_key,
             bot: seat.bot,
+            lagging: false,
         }
     }
 
@@ -11206,7 +11278,7 @@ impl Client {
     /// (crate::welcome_frame §The gap block). While the in-band gates hold
     /// for the leaves it seats, it carries a proofs block too, in a version
     /// 3 or 4 frame (crate::welcome_frame §The proofs block,
-    /// the key transparency design); otherwise it is the version 1 or
+    /// docs/transparency.md §The in-band writer); otherwise it is the version 1 or
     /// 2 frame it always was.
     fn welcome_out(
         &mut self,
@@ -11276,7 +11348,7 @@ impl Client {
     }
 
     /// The proofs block for the Welcome of `group_id`'s staged commit
-    /// (the key transparency design), its length prefix included, or
+    /// (docs/transparency.md §The in-band writer), its length prefix included, or
     /// `None` when a gate does not hold: key transparency off, neither the
     /// flag nor the floor on, or a leaf the commit seats (and the founder's
     /// own seat) that does not list `peachy_kt_proofs` while the floor is not
@@ -13007,6 +13079,144 @@ impl Client {
         })
     }
 
+    /// TAKE OUT EXPIRED LEAVES (docs/bots.md §An expired device):
+    /// ONE commit carrying the Removes of `leaves`, each a leaf index and the
+    /// leaf key the caller read beside it (as [`Self::remove_member`] takes
+    /// one), and a `GroupContextExtensions` proposal that adds each removed
+    /// leaf's person to the state's `aw`, the people the group awaits. Every
+    /// leaf must be a person's, not this device's own, and lack
+    /// `peachy_bot_aware` (0xF1AB): a device on a build below the served
+    /// minimum, which cannot fetch and so never brings its leaf up. Any
+    /// member may commit it (`crate::policy` §An expired leaf); the person
+    /// stays a member, and their seat ask is admitted once they run a
+    /// current build ([`Self::verify_join_request`]), with no leaf of theirs
+    /// left. What a device does before seating a bot, so an expired device
+    /// never holds a group's bots up.
+    ///
+    /// A core before this one refuses the commit from anybody but an admin
+    /// (and the owner), so a client sends it only where every leaf it keeps
+    /// runs this core or later. **Staged, not merged.**
+    pub fn remove_lagging_leaves(
+        &mut self,
+        group_id: &[u8],
+        leaves: &[(u32, Vec<u8>)],
+    ) -> Result<CommitBundle> {
+        self.synced(|client| {
+            let outcome = client.stage_remove_lagging_leaves(group_id, leaves);
+            client.stage_committed(group_id, outcome)
+        })
+    }
+
+    fn stage_remove_lagging_leaves(
+        &mut self,
+        group_id: &[u8],
+        leaves: &[(u32, Vec<u8>)],
+    ) -> Result<CommitBundle> {
+        if leaves.is_empty() {
+            return Err(Error::invalid(
+                "remove_lagging_leaves needs at least one leaf",
+            ));
+        }
+        for kind in [ProposalKind::GroupContextExtensions, ProposalKind::Remove] {
+            self.rules
+                .evaluate(&ProposalContext {
+                    sets_group_meta: kind == ProposalKind::GroupContextExtensions,
+                    ..self.own_context(kind)
+                })
+                .into_result()?;
+        }
+        let extensions = {
+            let group = self.groups.get(group_id).ok_or(Error::NoSuchGroup)?;
+            if !group.is_active() {
+                return Err(Error::NotAMember);
+            }
+            let own = group.own_leaf_index().u32();
+            let mut indices: Vec<u32> = Vec::with_capacity(leaves.len());
+            let mut actors: Vec<String> = Vec::new();
+            for (leaf_index, expected_leaf_key) in leaves {
+                if indices.contains(leaf_index) {
+                    return Err(Error::invalid("a leaf is named twice"));
+                }
+                if *leaf_index == own {
+                    return Err(Error::invalid("a device does not take out its own leaf"));
+                }
+                indices.push(*leaf_index);
+                let index = LeafNodeIndex::new(*leaf_index);
+                let member = group
+                    .members()
+                    .find(|member| member.index == index)
+                    .ok_or(Error::NoSuchMember)?;
+                // The leaf moved since the caller read it: re-read the roster.
+                if member.signature_key.as_slice() != expected_leaf_key.as_slice() {
+                    return Err(Error::NoSuchMember);
+                }
+                if PeachyIdentityProvider::claimed_bot(&member.credential).is_some() {
+                    return Err(Error::invalid(
+                        "that leaf is a bot's; a bot is removed with remove_with_meta",
+                    ));
+                }
+                if !Self::leaf_lags(group, index) {
+                    return Err(Error::invalid(
+                        "that leaf advertises peachy_bot_aware; only a lagging leaf is taken out",
+                    ));
+                }
+                let identity = self
+                    .identity_provider
+                    .validate_seated_credential(&member.credential, &member.signature_key, i64::MAX)
+                    .map_err(|_| Error::invalid("that leaf's credential names nobody"))?
+                    .0;
+                if !actors.contains(&identity.actor_id) {
+                    actors.push(identity.actor_id);
+                }
+            }
+            let prior = group_meta_from_context(group.extensions())
+                .ok_or_else(|| Error::invalid("a group with no state awaits nobody"))?;
+            let new_meta = crate::policy::with_awaited(&prior, &actors).ok_or_else(|| {
+                Error::invalid("the group's aw does not read, or would pass its cap")
+            })?;
+            let new_meta = self.with_key_link(
+                group_id,
+                crate::stamps::stk_from_leaves(&new_meta, &Self::tree_leaf_keys(group)),
+            )?;
+            group_context_extensions_with_meta(group.extensions(), &new_meta)?
+        };
+        self.refuse_if_own_leaf_lapsed(group_id)?;
+        self.refuse_if_commit_staged(group_id)?;
+        let removes: Vec<u32> = leaves.iter().map(|(index, _)| *index).collect();
+        let plan = CommitPlan {
+            removes: removes.clone(),
+            proposals_len: removes.len() * CommitPlan::inline_proposal(4)
+                + CommitPlan::inline_proposal(extensions.tls_serialized_len()),
+            ..CommitPlan::default()
+        };
+        let bundle = self.padded_commit(group_id, &plan, |this| {
+            let provider = &this.provider;
+            let signer = &this.signer;
+            let group = this.groups.get_mut(group_id).ok_or(Error::NoSuchGroup)?;
+            group
+                .commit_builder()
+                .consume_proposal_store(false)
+                .propose_removals(removes.iter().map(|index| LeafNodeIndex::new(*index)))
+                .propose_group_context_extensions(extensions)
+                .map_err(mls_err)?
+                .load_psks(provider.storage())
+                .map_err(mls_err)?
+                .build(provider.rand(), provider.crypto(), signer, |_| true)
+                .map_err(group_context_build_error)?
+                .stage_commit(provider)
+                .map_err(mls_err)
+        })?;
+        self.refuse_own_commit_receivers_would_refuse(group_id)?;
+        let commit = bundle.commit().to_bytes().map_err(mls_err)?;
+        let group = self.groups.get(group_id).ok_or(Error::NoSuchGroup)?;
+        // STAGED, NOT MERGED. See §The commit lifecycle.
+        Ok(CommitBundle {
+            commit,
+            welcome: None,
+            epoch: group.epoch().as_u64() + 1,
+        })
+    }
+
     /// The kind of the leaf at `leaf_index`: `Some` for a bot leaf whose
     /// `pdc3` verifies (with the grace, as [`Self::roster`] reads
     /// it), `None` for a person's leaf and for anything that does not verify.
@@ -13342,7 +13552,7 @@ impl Client {
         // Whoever the commit seats has not left (`NS_DEPARTED`).
         let returned: Vec<String> = seated.iter().map(|id| id.actor_id.clone()).collect();
         // The leaves this device's own commit seats are owed a bundle in the
-        // group's next frame (the key transparency design).
+        // group's next frame (docs/transparency.md §The in-band writer).
         let owed: Vec<(String, [u8; 32])> = seated
             .iter()
             .filter(|identity| {
@@ -16226,6 +16436,10 @@ impl Client {
                         match (identity_at(remove.removed()), bot_at(remove.removed())) {
                             (Some(identity), _) => crate::policy::RemovedLeaf {
                                 bot: identity.is_bot(),
+                                // A person's leaf that lacks 0xF1AB: an
+                                // expired device (policy `AWAITED_KEY`).
+                                lagging: !identity.is_bot()
+                                    && Self::leaf_lags(group, remove.removed()),
                                 actor: Some(identity.actor_id),
                                 device: Some(identity.device_id),
                                 account_key: identity.account_key,
@@ -16984,8 +17198,8 @@ impl Client {
                         }
                         // KEY TRANSPARENCY: a transcript frame heard from a
                         // seat unverified under `Require` (the stale
-                        // notice's input, the key transparency design).
-                        // Logged, not returned: a mark that cannot be
+                        // notice's input, docs/transparency.md
+                        // §Require). Logged, not returned: a mark that cannot be
                         // written fails the store's transaction, as any step
                         // does.
                         if checked.is_ok() {

@@ -53,7 +53,8 @@
 //! or `"seal_gate"`, which replays `mls/fixtures/formats/seal-gate.json`
 //! against [`crate::seal_gate`], or `"stuck_behind"`, which replays two
 //! tables of `mls/fixtures/formats/commit-refusal.json` against
-//! [`crate::recovery`]. A
+//! [`crate::recovery`], or `"link_ban"`, which replays
+//! `mls/fixtures/link-ban.json` against [`crate::link_ban`]. A
 //! **kind** and not a
 //! second C function, deliberately: `peachy_mls_fixture_evaluate_case` is
 //! already declared in the committed header, already wrapped by Swift, Kotlin
@@ -129,6 +130,9 @@ mod seal_gate_cases;
 /// Two tables of `mls/fixtures/formats/commit-refusal.json`, the
 /// `"stuck_behind"` kind.
 mod stuck_behind_cases;
+
+/// `mls/fixtures/link-ban.json`, the `"link_ban"` kind.
+mod link_ban_cases;
 
 /// The fixture format this build understands.
 ///
@@ -318,11 +322,12 @@ pub fn evaluate_case_json(case_json: &str) -> Result<String> {
         Some("redelivery") => redelivery_cases::evaluate_redelivery_case(case_json),
         Some("seal_gate") => seal_gate_cases::evaluate_seal_gate_case(case_json),
         Some("stuck_behind") => stuck_behind_cases::evaluate_stuck_behind_case(case_json),
+        Some("link_ban") => link_ban_cases::evaluate_link_ban_case(case_json),
         Some(other) => Err(Error::invalid(format!(
             "unknown case kind {other:?}; known: rules, credential, device_link, account_store, \
              roster, join_request, call, welcome_frame, carried_commit, device_seal, \
              typing, resend_commitment, client_refusals, remote_flags, capabilities, stamp, \
-             keytrans, redelivery, seal_gate, stuck_behind"
+             keytrans, redelivery, seal_gate, stuck_behind, link_ban"
         ))),
     }
 }
@@ -2960,6 +2965,7 @@ fn evaluate_roster_case(case_json: &str) -> Result<String> {
                             account_key: seat.account_key,
                             device_key: seat.device_key,
                             bot: seat.bot,
+                            lagging: false,
                         }
                     }
                 });
@@ -3086,6 +3092,7 @@ fn evaluate_roster_case(case_json: &str) -> Result<String> {
                             account_key: seat.account_key,
                             device_key: seat.device_key,
                             bot: seat.bot,
+                            lagging: false,
                         }
                     }
                 });

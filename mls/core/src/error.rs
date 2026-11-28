@@ -87,8 +87,8 @@ pub enum CredentialRejection {
     /// credential with no certificate at all is still this device's own while
     /// it waits (docs/identity.md §The account identity key).
     NotOwnAccountKey = 13,
-    /// Key transparency: the proven mismatch (the key transparency design).
-    /// Proofs this device verified show the account closed, or show
+    /// Key transparency: the proven mismatch (docs/transparency.md
+    /// §Require). Proofs this device verified show the account closed, or show
     /// the claimed account key replaced after this device verified it as the
     /// account's, and this device's view of the log is not at fault. Refused
     /// at the adder, the founder and the joiner (the Welcome's committer
@@ -99,7 +99,7 @@ pub enum CredentialRejection {
     NotInLog = 14,
     /// Reserved: no door produces it. It once refused every seat while this
     /// device's view of the log was faulted; a faulted view now seats keys
-    /// unverified (the key transparency design). The code stays
+    /// unverified (docs/transparency.md §Failures, §Require). The code stays
     /// so a binding that reads it still decodes it, and is never reused.
     LogFault = 15,
 }

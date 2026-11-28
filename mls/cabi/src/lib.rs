@@ -3936,6 +3936,35 @@ pub unsafe extern "C" fn peachy_mls_group_remove_with_meta(
     })
 }
 
+/// Take out expired leaves (docs/bots.md §An expired device): ONE
+/// commit carrying the Removes of `leaves` and the group's state with each
+/// one's person added to `aw`. `leaves` is encoded as for
+/// [`peachy_mls_group_remove_with_meta`]. Every leaf must be a person's, not
+/// this device's own, and lack 0xF1AB; any member may commit it. Stages the
+/// commit; a key that no longer matches is `PEACHY_MLS_ERR_NO_SUCH_MEMBER`
+/// with nothing staged.
+///
+/// # Safety
+/// See the module header.
+#[no_mangle]
+pub unsafe extern "C" fn peachy_mls_group_remove_lagging_leaves(
+    client: *mut PeachyMlsClient,
+    group_id: *const u8,
+    group_id_len: usize,
+    leaves: *const u8,
+    leaves_len: usize,
+    out_commit: *mut PeachyMlsBuffer,
+) -> i32 {
+    guard(|| {
+        require_out(out_commit, "out_commit")?;
+        let client = client_mut(client)?;
+        let group_id = slice_from(group_id, group_id_len, "group_id")?;
+        let leaves = decode_leaf_list(slice_from(leaves, leaves_len, "leaves")?)?;
+        let bundle = client.remove_lagging_leaves(group_id, &leaves)?;
+        write_buffer(out_commit, "out_commit", bundle.commit)
+    })
+}
+
 /// The kind of the roster entry at `position` (as [`peachy_mls_group_member`]
 /// takes it): `out_kind` [`PEACHY_MLS_MEMBER_PERSON`] or
 /// [`PEACHY_MLS_MEMBER_BOT`] (its verified credential a `pdc3`).
@@ -5145,6 +5174,110 @@ pub unsafe extern "C" fn peachy_mls_open_envelope_for(
         };
         *out_kind = kind;
         write_buffer(out_inner, "out_inner", inner)
+    })
+}
+
+/// A group link's finished preview (its inner bytes, docs/sealed-messages.md
+/// §The preview) with the group's refusal block written in, from the group's
+/// state `meta` (docs/sealed-messages.md §The refusal list). `out_inner` receives
+/// the bytes to seal: the same bytes when the state carries no readable `lb`
+/// (every group until a device writes one), else the preview with `"b"` as
+/// its last key, padded to exactly 1,792 bytes. Every preview writer passes
+/// its preview through here before sealing it.
+///
+/// # Safety
+/// See the module header.
+#[no_mangle]
+pub unsafe extern "C" fn peachy_mls_link_preview_with_block(
+    inner: *const u8,
+    inner_len: usize,
+    meta: *const u8,
+    meta_len: usize,
+    out_inner: *mut PeachyMlsBuffer,
+) -> i32 {
+    guard(|| {
+        require_out(out_inner, "out_inner")?;
+        let inner = slice_from(inner, inner_len, "inner")?;
+        let meta = slice_from(meta, meta_len, "meta")?;
+        let out = peachy_mls_core::link_ban::link_preview_with_block(inner, meta)?;
+        write_buffer(out_inner, "out_inner", out)
+    })
+}
+
+/// Whether a group link's opened preview (`preview_inner`, its inner bytes)
+/// refuses this account: its refusal block holds the tag this account's own
+/// identity key finds (docs/sealed-messages.md §The refusal list).
+/// `account_key` is the HELD account key, 32 or 64 bytes. `*out_banned` is
+/// false for anything that does not read (no block, a malformed one, a key
+/// of another length), so the preview then opens as it always did.
+///
+/// # Safety
+/// See the module header. `out_banned` must point to one writable `bool`.
+#[no_mangle]
+pub unsafe extern "C" fn peachy_mls_link_ban_test(
+    account_key: *const u8,
+    account_key_len: usize,
+    group_id: *const u8,
+    group_id_len: usize,
+    preview_inner: *const u8,
+    preview_inner_len: usize,
+    out_banned: *mut bool,
+) -> i32 {
+    guard(|| {
+        if out_banned.is_null() {
+            return Err(null_argument("out_banned"));
+        }
+        *out_banned = false;
+        let account_key = slice_from(account_key, account_key_len, "account_key")?;
+        let group_id = slice_from(group_id, group_id_len, "group_id")?;
+        let inner = slice_from(preview_inner, preview_inner_len, "preview_inner")?;
+        *out_banned = peachy_mls_core::link_ban::link_ban_test(account_key, group_id, inner);
+        Ok(())
+    })
+}
+
+/// The group's next refusal list (the state's `lb`, as JSON text) after this
+/// admin's device bans `actor_id` (`Client::link_bans_after_ban`): written
+/// only while `groups.link_ban_refusal` is on. `meta` is the state as it will
+/// be committed, `actor_id` already in its `ban`. The banned person's account
+/// identity key is read off their leaf in the group's tree, else off
+/// `key_package` (their seat ask's; NULL with 0 for none), else off this device's one pin
+/// for them. `out_lb` is EMPTY when there is none to read, or the state would
+/// pass its cap: the device then bans without an entry, as every build
+/// before this one does.
+///
+/// # Safety
+/// See the module header. `actor_id` must be a valid NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn peachy_mls_group_link_bans_after_ban(
+    client: *mut PeachyMlsClient,
+    group_id: *const u8,
+    group_id_len: usize,
+    meta: *const u8,
+    meta_len: usize,
+    actor_id: *const c_char,
+    key_package: *const u8,
+    key_package_len: usize,
+    out_lb: *mut PeachyMlsBuffer,
+) -> i32 {
+    guard(|| {
+        require_out(out_lb, "out_lb")?;
+        let client = client_mut(client)?;
+        let group_id = slice_from(group_id, group_id_len, "group_id")?;
+        let meta = slice_from(meta, meta_len, "meta")?;
+        let actor_id = cstr_arg(actor_id, "actor_id")?;
+        // Optional: NULL with 0 is "none".
+        let key_package: &[u8] = if key_package_len == 0 {
+            &[]
+        } else {
+            slice_from(key_package, key_package_len, "key_package")?
+        };
+        let lb = client.link_bans_after_ban(group_id, meta, actor_id, key_package)?;
+        write_buffer(
+            out_lb,
+            "out_lb",
+            lb.map(String::into_bytes).unwrap_or_default(),
+        )
     })
 }
 
@@ -6920,7 +7053,7 @@ fn code_list_json(codes: &[u16]) -> String {
     format!("[{}]", items.join(","))
 }
 
-// ---- Key transparency (the key transparency design) ------------------
+// ---- Key transparency (docs/transparency.md §The core's doors) ------------------
 //
 // `peachy_mls_core::keytrans`. The core verifies and never fetches: each
 // request door returns the bytes the client's networking carries to the
@@ -7007,7 +7140,7 @@ pub unsafe extern "C" fn peachy_mls_kt_wipe(client: *mut PeachyMlsClient) -> i32
 }
 
 /// The request that refreshes this client's view of the log
-/// (`Client::kt_head_request`, the key transparency design).
+/// (`Client::kt_head_request`, docs/transparency.md §Tree heads).
 /// `out_request` receives the bytes the client sends, freed with
 /// [`peachy_mls_buffer_free`]; keep them for [`peachy_mls_kt_apply_head`].
 ///
@@ -7035,7 +7168,7 @@ pub unsafe extern "C" fn peachy_mls_kt_head_request(
 /// ended not ready or waiting for the auditor's key answers
 /// `not_ready_too_long` (no verified head or ready self-check needed), with
 /// its finding (`{"kind": "not_ready_too_long"}`) once: show that once with
-/// `log_fault`'s copy (the key transparency design). It stands in
+/// `log_fault`'s copy (docs/transparency.md §Require). It stands in
 /// for `need_auditor_key` too, so a client writes its finding first, then
 /// reads the auditor's key once and, when the core took it, asks again.
 ///
@@ -7062,7 +7195,7 @@ pub unsafe extern "C" fn peachy_mls_kt_apply_head(
 }
 
 /// Hold the attested auditor's key (`Client::kt_accept_auditor_key`,
-/// the key transparency design): the 32 bytes the client read from the
+/// docs/transparency.md §The auditor): the 32 bytes the client read from the
 /// attested auditor's `/healthz/config` after verifying its attestation, and
 /// from nowhere else. The key is PENDING: no head is verified with it until
 /// [`peachy_mls_kt_apply_auditor_check`] answers `ok`.
@@ -7085,7 +7218,7 @@ pub unsafe extern "C" fn peachy_mls_kt_accept_auditor_key(
 
 /// The request that checks the pending auditor key is logged under the `k`
 /// label (`Client::kt_auditor_check_request`,
-/// the key transparency design): `KtRequest` bytes for the `KtSearch`
+/// docs/transparency.md §The auditor): `KtRequest` bytes for the `KtSearch`
 /// rpc, in `out_request`, freed with [`peachy_mls_buffer_free`]. Empty when no
 /// key is pending.
 ///
@@ -7134,7 +7267,7 @@ pub unsafe extern "C" fn peachy_mls_kt_apply_auditor_check(
 }
 
 /// The next requests of this account's self-check
-/// (`Client::kt_self_check_request`, the key transparency design) for
+/// (`Client::kt_self_check_request`, docs/transparency.md §Your own account) for
 /// the facts in `input_json`, as UTF-8 JSON in `out_json`, freed with
 /// [`peachy_mls_buffer_free`]. An empty list: nothing to ask.
 ///
@@ -7159,7 +7292,7 @@ pub unsafe extern "C" fn peachy_mls_kt_self_check_request(
 /// Verify the log's answers to [`peachy_mls_kt_self_check_request`]'s
 /// requests (`exchange_json`) for the same `input_json`, and return the
 /// self-check's outcome as UTF-8 JSON in `out_json`
-/// (`Client::kt_apply_self_check`, the key transparency design's table),
+/// (`Client::kt_apply_self_check`, docs/transparency.md §Your own account, its table),
 /// freed with [`peachy_mls_buffer_free`].
 ///
 /// # Safety
@@ -7182,7 +7315,7 @@ pub unsafe extern "C" fn peachy_mls_kt_apply_self_check(
 }
 
 /// The request for this device's own transparency proof
-/// (`Client::kt_proof_request`, the key transparency design), in
+/// (`Client::kt_proof_request`, docs/transparency.md §Your own proof), in
 /// `out_request`, freed with [`peachy_mls_buffer_free`]; keep it for
 /// [`peachy_mls_kt_apply_proof`].
 ///
@@ -7278,7 +7411,7 @@ pub unsafe extern "C" fn peachy_mls_kt_receive_proof(
 /// An account label may carry `"version": n`, a fixed-version search under
 /// the same gate: the asked-for check sends one for the version before, when
 /// the account search answered another key or a closed account
-/// (the key transparency design).
+/// (docs/transparency.md §Require).
 ///
 /// # Safety
 /// See the module header. `label_json` must be a valid NUL-terminated
@@ -7326,16 +7459,16 @@ pub unsafe extern "C" fn peachy_mls_kt_apply_search(
 
 /// What the log is known to say about `device_id` under `device_key`, of
 /// `actor_id` under `account_key` (`Client::kt_status`,
-/// the key transparency design). `out_json` receives UTF-8 JSON, freed
+/// docs/transparency.md §A contact's keys). `out_json` receives UTF-8 JSON, freed
 /// with [`peachy_mls_buffer_free`]: `{"state": "verified" | "unverified" |
 /// "not_in_log" | "not_ready", "checkedAtMs"?: n, "asOfMs"?: n,
 /// "unpublished"?: true}`; `not_ready` while key
 /// transparency is off. `checkedAtMs` is when this device verified, `asOfMs`
 /// the time the proof speaks for; a `verified` result reads `unverified` from
-/// 7 days after its `asOfMs` (the key transparency design).
+/// 7 days after its `asOfMs` (docs/transparency.md §The in-band writer).
 /// `not_in_log` is the proven mismatch only (the account closed, or this key
-/// replaced after this device verified it; the key transparency design).
-/// `unpublished` rides on `unverified`: the log left this device out
+/// replaced after this device verified it; docs/transparency.md
+/// §Require). `unpublished` rides on `unverified`: the log left this device out
 /// of the account's set, or its logged certificate does not verify. The core
 /// never refuses it; only a bad argument fails. Reads only.
 ///
@@ -7376,7 +7509,7 @@ pub unsafe extern "C" fn peachy_mls_kt_status(
 
 /// Verify every bundle of a proof set, a transcript frame's `kt` key
 /// base64-decoded by the client (`Client::kt_receive_proof_set`,
-/// the key transparency design), as [`peachy_mls_kt_receive_proof`]
+/// docs/transparency.md §Proofs in frames), as [`peachy_mls_kt_receive_proof`]
 /// verifies one. `out_json` receives a UTF-8 JSON array of the bundles' results
 /// in the set's order, freed with [`peachy_mls_buffer_free`]: empty for bytes
 /// that are no set this build reads. A set never decides whether a message is
@@ -7434,7 +7567,7 @@ pub unsafe extern "C" fn peachy_mls_kt_pending_checks(
 }
 
 /// Take the door tallies (`Client::kt_counts_take`,
-/// the key transparency design "What is measured") and zero them in
+/// docs/transparency.md §Require, "What is measured") and zero them in
 /// the same write, as UTF-8 JSON in `out_json`, freed with
 /// [`peachy_mls_buffer_free`]: `{"counts": [{"name", "props", "n"}]}`, one
 /// entry per tally that is not zero, each an event name, its fixed words and
@@ -7482,8 +7615,8 @@ pub unsafe extern "C" fn peachy_mls_kt_evidence(
 }
 
 /// The `kt` value for the transcript frame the client is about to seal into
-/// `group_id` (`Client::kt_frame_proofs`, the key transparency design),
-/// as UTF-8 JSON in `out_json`, freed with [`peachy_mls_buffer_free`]:
+/// `group_id` (`Client::kt_frame_proofs`, docs/transparency.md
+/// §The in-band writer), as UTF-8 JSON in `out_json`, freed with [`peachy_mls_buffer_free`]:
 /// `{"kt": "<standard base64 of a proof set>"}`, or `{}` to write no `kt`
 /// key. Write the string unchanged as the frame's `kt`, and once the server
 /// has taken the send hand the same string to
@@ -7520,7 +7653,7 @@ pub unsafe extern "C" fn peachy_mls_kt_frame_proofs(
 /// the group, or a JSON array of the device ids the send named and the
 /// server took (as a send lists its recipients); what the set carried stays
 /// owed to the leaves it did not reach, at most four taken sends
-/// (the key transparency design); an empty array marks nothing and is
+/// (docs/transparency.md §The in-band writer); an empty array marks nothing and is
 /// not a taken send. A `kt` that does not decode, or a
 /// group this client does not hold, changes nothing and is not an error; a
 /// `recipients_json` that is not an array of strings is

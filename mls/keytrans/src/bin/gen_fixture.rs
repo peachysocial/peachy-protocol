@@ -3122,7 +3122,7 @@ fn response_cases(cases: &mut Cases, d: &Deployment, history: &mut History) -> G
 }
 
 // ---------------------------------------------------------------------------
-// Auditor sets (the key transparency design): which
+// Auditor sets (docs/transparency.md §Tree heads, §The core's doors, §Outside auditors): which
 // heads a build carrying a set accepts, which sets a build may carry, and a
 // client state kept before slots had ids
 // ---------------------------------------------------------------------------
@@ -4054,7 +4054,7 @@ fn format_1_cases(
 }
 
 // ---------------------------------------------------------------------------
-// The external auditor API (the key transparency design): the feed
+// The external auditor API (docs/transparency.md §Outside auditors): the feed
 // and head bodies, and an auditor's checks. Not a client's: written to
 // `auditorCases`, which the bindings do not replay
 // ---------------------------------------------------------------------------
@@ -4611,7 +4611,7 @@ fn config_hex_clone(config: &Configuration) -> Gen<J> {
 
 // ---------------------------------------------------------------------------
 // The wire: the rpc envelope and its gates, proof bundles and proof sets
-// (the key transparency design)
+// (docs/transparency.md §The rpcs, §The proof bundle, §Proofs in frames)
 // ---------------------------------------------------------------------------
 
 /// What the wire cases take from the response timeline.
@@ -5892,7 +5892,7 @@ fn wire_cases(cases: &mut Cases, d: &Deployment, history: &mut History, later: L
         request_refusal(cases, id, why, bytes, want)?;
     }
 
-    // ---- The gates (the key transparency design), judged against facts
+    // ---- The gates (docs/transparency.md §The rpcs), judged against facts
     // the log loaded.
     let ada_now = account(&ada_key, ada_set.entries().to_vec())?;
     let ada_before = account(&ada_key, vec![laptop.clone()])?;
@@ -6047,7 +6047,7 @@ fn wire_cases(cases: &mut Cases, d: &Deployment, history: &mut History, later: L
         gate_case(cases, id, why, request, facts, *want)?;
     }
 
-    // ---- Proof bundles (the key transparency design), checked by a
+    // ---- Proof bundles (docs/transparency.md §The proof bundle), checked by a
     // receiver.
     let standard = ProofBundle::new(ada_credential.clone(), laptop_proof.clone());
     let standard_tablet = ProofBundle::new(ada_credential.clone(), tablet_proof.clone());
@@ -6159,7 +6159,7 @@ fn wire_cases(cases: &mut Cases, d: &Deployment, history: &mut History, later: L
         bundle_bytes_case(cases, id, why, bytes, *want)?;
     }
 
-    // ---- Proof sets (the key transparency design).
+    // ---- Proof sets (docs/transparency.md §Proofs in frames).
     let set = set_from_bundles_case(
         cases,
         "proof-set/grouped",
@@ -6262,7 +6262,7 @@ fn wire_cases(cases: &mut Cases, d: &Deployment, history: &mut History, later: L
     Ok(())
 }
 
-/// The door's verdict (the key transparency design), one case per
+/// The door's verdict (docs/transparency.md §Require), one case per
 /// row of its table: the MLS core's rule, written here as data so every
 /// binding replays it through the core's fixture door. This crate holds no
 /// door and computes none of it; its replay skips them.
@@ -6371,7 +6371,7 @@ fn about() -> J {
             "failure kind (log_fault, bad_proof, not_found, expired, need_auditor_key,",
             "need_distinguished, usage), and a refused response changes no state.",
             "",
-            "The wire (the key transparency design): kt_request (a",
+            "The wire (docs/transparency.md §The rpcs, §The proof bundle, §Proofs in frames): kt_request (a",
             "KtRequest's op, label, gate, gate_version per `greatest`, and a device",
             "signature's message and validity),",
             "kt_response (a KtResponse read as the answer to `request`: status, and an ok",
@@ -6395,7 +6395,7 @@ fn about() -> J {
             "Eve's account (one device her key never certified) and an account label",
             "holding no account value are logged for the wire cases.",
             "",
-            "Auditor sets (the key transparency design): `verifier` is one",
+            "Auditor sets (docs/transparency.md §Tree heads, §The core's doors, §Outside auditors): `verifier` is one",
             "set (slots by id: a `live` key read at run time, or `pinned` keys, at most two,",
             "the second with the first's rotation statement; `independent`; `quorum`). A",
             "case whose input holds its own `deployment` is run by a client built from it",
@@ -6410,7 +6410,7 @@ fn about() -> J {
             "auditor_restore, auditor_confirm_own_head, auditor_check_peer and",
             "auditor_sign_rotation. Their refusals are {error, position}.",
             "",
-            "door_verdict (the key transparency design) is the MLS core's rule,",
+            "door_verdict (docs/transparency.md §Require) is the MLS core's rule,",
             "not this crate's, so the crate's own replay skips it: a contact's record",
             "built from `history` (take: a verified value; device, absent, badCert: what",
             "a proof showed of one device; earlier: a fixed-version search's key below",

@@ -7,8 +7,9 @@
 //! ARM runs that one (the PMULL backend is opt-in), and on x86, where polyval
 //! picks a backend at run time and that dispatch never drops it,
 //! mls/.cargo/config.toml forces the portable one. CI runs this test on
-//! both: ARM in its Swift job, on a Mac, and x86_64 in its Rust job, so
-//! dropping the config, or turning the PMULL backend on, turns it red there.
+//! both: ARM in its `rust` and `swift` jobs, on a Mac, and x86_64 in its
+//! `x86-wipes` job, so dropping the config, or turning the PMULL backend on,
+//! turns it red there.
 //!
 //! An allocator stands in front of the system's and counts freed blocks that
 //! still hold the key. One test in this file, so no other test's frees run

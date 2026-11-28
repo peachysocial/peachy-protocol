@@ -108,8 +108,8 @@ curve25519-dalek = { workspace = true }
 # Constant-time comparison of the envelope route tag and the device link
 # commitment (src/envelope.rs, src/device_link.rs).
 subtle = { workspace = true }
-# Key transparency's verifier (src/keytrans/, the key transparency design):
-# the client half only. Neither `prover` nor `auditor` is on in any
+# Key transparency's verifier (src/keytrans/, docs/transparency.md
+# §What a client checks): the client half only. Neither `prover` nor `auditor` is on in any
 # build that ships; the dev-dependency below turns `prover` on for tests, to
 # stand up a log.
 peachy-keytrans = { path = "../keytrans" }

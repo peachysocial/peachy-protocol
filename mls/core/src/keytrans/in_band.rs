@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The in-band writer (the key transparency design): what this device
+//! The in-band writer (docs/transparency.md §The in-band writer): what this device
 //! puts in a transcript frame's `kt` key for a group, the mark that the
 //! server took the send that carried it, why it writes or does not, and the
 //! proof set a Welcome's proofs block seals.
@@ -150,7 +150,7 @@ fn current(record: Option<&PeerRecord>, kept: &KeptBundle) -> bool {
 
 impl crate::Client {
     /// The `kt` value for the transcript frame this device is about to seal
-    /// into `group_id` (the key transparency design), as JSON:
+    /// into `group_id` (docs/transparency.md §The in-band writer), as JSON:
     ///
     /// ```json
     /// {"kt": "<standard base64, with padding, of a ProofSet>"}
@@ -364,7 +364,7 @@ impl crate::Client {
         .to_string())
     }
 
-    /// THE GATES (the key transparency design), for both writers:
+    /// THE GATES (docs/transparency.md §The in-band writer), for both writers:
     /// `readers` answers whether every reader lists
     /// [`PEACHY_KT_PROOFS`], and is asked only when the floor is not held.
     pub(crate) fn kt_in_band(&self, readers: impl FnOnce() -> bool) -> InBand {
@@ -448,8 +448,8 @@ impl crate::Client {
     }
 
     /// This device's own bundle while it is one a contact can take: standard
-    /// (a contact's provisional bundle proves nothing, the key transparency design),
-    /// anchored at an entry this device holds, and within the age
+    /// (a contact's provisional bundle proves nothing, docs/transparency.md
+    /// §The in-band writer), anchored at an entry this device holds, and within the age
     /// bound at `now`. With the time it speaks for.
     fn kt_own_current(&self, store: &KtStore<'_>, now: u64) -> Result<Option<(ProofBundle, u64)>> {
         let Some(own) = store.own_proof()?.filter(|own| !own.is_empty()) else {
@@ -569,7 +569,7 @@ impl crate::Client {
     }
 
     /// The proof set a Welcome's proofs block seals
-    /// (the key transparency design), at most `budget` bytes: for the
+    /// (docs/transparency.md §The in-band writer), at most `budget` bytes: for the
     /// leaves of the tree the Welcome opens (`leaves`, each leaf's actor and
     /// device key, in leaf order), this device's account first, then the
     /// accounts of `joiners`, then every other account by its first leaf, at

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! `mls/fixtures/keytrans.json`, the `"keytrans"` kind: the key transparency
-//! crate's client side (`peachy-keytrans`, the key transparency design),
-//! replayed through the one fixture door so every binding checks the
+//! crate's client side (`peachy-keytrans`, docs/transparency.md
+//! §The log), replayed through the one fixture door so every binding checks the
 //! verifier it ships. A port of `mls/keytrans/tests/fixture_replay.rs`.
 //!
 //! The case is passed whole, with one field added by the binding: `verifier`,
@@ -23,7 +23,7 @@
 //!
 //! `door_verdict` is the core's own rule, not the crate's: the verdict a
 //! door gives a claim from the record proofs built
-//! (the key transparency design), and whether a door in that mode
+//! (docs/transparency.md §Require), and whether a door in that mode
 //! seats or refuses it. It needs no `verifier`.
 //!
 //! An `Err` is a malformed case, or a broken invariant the replay checks
@@ -604,9 +604,10 @@ fn deployment(v: &Value) -> Result<Deployment> {
     })
 }
 
-/// The auditor set's own questions (the key transparency design and
-/// §7.6): whether a deployment loads, and how a kept client state opens
-/// under one. Each case carries its deployment in `input.deployment`.
+/// The auditor set's own questions
+/// (docs/transparency.md §Tree heads, §The core's doors): whether a deployment loads,
+/// and how a kept client state opens under one. Each case carries its
+/// deployment in `input.deployment`.
 fn set_calls(call: &str, input: &Value) -> Result<Option<Outcome>> {
     let outcome = match call {
         "deployment_validate" => match deployment(&input["deployment"])?.validate() {
@@ -1208,7 +1209,7 @@ pub(super) fn evaluate_keytrans_case(case_json: &str) -> Result<String> {
         .map_err(|err| Error::invalid(format!("could not read the keytrans case: {err}")))?;
     let call = text(&case["call"])?;
     let input = &case["input"];
-    // The door's verdict (the key transparency design): the core's
+    // The door's verdict (docs/transparency.md §Require): the core's
     // own rule, which the crate does not hold.
     if call == "door_verdict" {
         let expect = crate::keytrans::door_verdict_case(input)?;

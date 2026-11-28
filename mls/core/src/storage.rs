@@ -208,7 +208,7 @@ const NS_ACCOUNT_PINS_DATED: &[u8] = b"account_pins_dated";
 /// this store's key transparency mode was set to `Require`
 /// ([`PeachyStorage::mark_account_pins_require`]); cleared by nothing,
 /// `kt_wipe` and sign-out included. A pin made after it does not predate
-/// `Require` (the key transparency design, "Authority needs proof").
+/// `Require` (docs/transparency.md §Require, "Authority needs proof").
 const NS_ACCOUNT_PINS_REQUIRE_SINCE: &[u8] = b"account_pins_require_since";
 /// Peachy's own: the pinned keys of each actor that predate the
 /// [`NS_ACCOUNT_PINS_REQUIRE_SINCE`] mark, keyed by `actor_id`, 32 bytes

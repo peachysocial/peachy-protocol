@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The three verdicts a door reads (the key transparency design):
+//! The three verdicts a door reads (docs/transparency.md §Require):
 //! `verified`, the proven mismatch, and `unverified`, from what this device
 //! holds and nothing else. A door sends nothing and waits for nothing.
 //!
@@ -24,7 +24,7 @@ use super::{hex, KtMode, KtStatus};
 use peachy_keytrans::profile::params::PROOF_MAX_AGE_MS;
 
 /// What a leaf or a key package claims: its account identity key, device id
-/// and device key (the key transparency design).
+/// and device key (docs/transparency.md §The proof bundle).
 pub(crate) struct Claim<'a> {
     pub(crate) account_key: &'a [u8],
     pub(crate) device_id: &'a str,

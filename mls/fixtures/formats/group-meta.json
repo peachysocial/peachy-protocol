@@ -10,17 +10,20 @@
     "Parsing is strict JSON: an unquoted key, a trailing comma or a duplicate key (at any depth, compared after unescaping) makes the value unreadable. An unknown extra key never makes the value unreadable: inside `a` it is ignored, and at the top it is kept and written back by every rewrite (`unknown`). An unreadable value is not a rename: the reader keeps what it showed before.",
     "`encode` gives a `meta`, the exact top-level keys the wire carries (`keys`, and `avatarKeys` inside `a`), and what parsing it back gives. `parse` gives a wire string and what a reader reads out of it, or null. `name` and `topic` give a string and whether the rule allows it. `topicWrite` gives a topic, `long` and whether a writer may set it as a new topic: the reader's rule when `long`, else `shippingTopicScalars` and `shippingTopicBytes`, what every reader before long topics takes. `inviteTag` gives a group id and an invitee and the tag `t`.",
     "In a case, `meta` and `expect` use long names: `name` (`n`), `topic` (`t`), `avatar` (`a`), `admins` (`adm`), `policy` (`pol`), `dm`, `timer` (`dis`), `invite` (`inv`, with `count` (`c`), `listed` (`p`) and `shareDone` (`dn`, version 13; on an ordinary invite too since version 14) inside; no build writes or reads `m` since version 12), `pending` (`pnd`) and `unknown` (every top-level key the table does not name, and a `pnd` that does not read, to its JSON value). An absent key means its empty value.",
-    "`maxNameScalars`, `maxTopicScalars`, `maxTopicBytes`, `shippingTopicScalars`, `shippingTopicBytes`, `maxAvatarBytes`, `maxTimerSeconds` and `deleteTokenPattern` are the limits the cases use.",
+    "`maxNameScalars`, `maxTopicScalars`, `maxTopicBytes`, `shippingTopicScalars`, `shippingTopicBytes`, `maxDescriptionScalars`, `maxDescriptionBytes`, `maxAvatarBytes`, `maxTimerSeconds` and `deleteTokenPattern` are the limits the cases use.",
+    "The description `d` (docs/sealed-messages.md §The group description) rides under `unknown`: `descriptions` gives a string and whether its rule allows it, and `descriptionReads` gives a wire value and the description a reader draws from it (\"\" for none); every wire value there parses.",
     "`version` counts generations of this table, not of the wire; the wire's `v` stays 1.",
     "Cases whose value carries `acp` or the community and event keys (`cg`, `cm`, `dir`, `jk`, `ev`) are left out: those features are not specified here. A writer still MUST carry those keys through unchanged.",
     "To replay: run each case through your own implementation of the format and compare the result with the case's expectation, field by field."
   ],
-  "version": 16,
+  "version": 17,
   "maxNameScalars": 100,
   "maxTopicScalars": 1000,
   "maxTopicBytes": 4000,
   "shippingTopicScalars": 500,
   "shippingTopicBytes": 1000,
+  "maxDescriptionScalars": 480,
+  "maxDescriptionBytes": 1920,
   "maxAvatarBytes": 5000000,
   "maxTimerSeconds": 2419200,
   "deleteTokenPattern": "^[A-Za-z0-9_-]{43}$",
@@ -2802,6 +2805,163 @@
           "bbbbbbbb-0000-4000-8000-000000000001": "aaaaaaaa-0000-4000-8000-000000000000"
         }
       }
+    },
+    {
+      "id": "parse/description-rides-through",
+      "why": "A description (`d`, version 17) is not a key this codec names: it is kept under `unknown`, so a build that predates it carries it through every rewrite.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Mission Cycling\",\"d\":\"Saturday rides, 8am at the park.\\nRoutes: https://example.com/routes\"}",
+      "expect": {
+        "name": "Mission Cycling",
+        "topic": "",
+        "avatar": null,
+        "unknown": {
+          "d": "Saturday rides, 8am at the park.\nRoutes: https://example.com/routes"
+        }
+      }
+    },
+    {
+      "id": "encode/description-carried",
+      "why": "A description under `unknown` is written back as it was read (version 17).",
+      "call": "encode",
+      "meta": {
+        "name": "Mission Cycling",
+        "topic": "Weekend rides",
+        "avatar": null,
+        "admins": [
+          "aaaaaaaa-0000-4000-8000-000000000000"
+        ],
+        "unknown": {
+          "d": "Rides every Saturday.\n\nBe kind."
+        }
+      },
+      "keys": [
+        "adm",
+        "d",
+        "n",
+        "t",
+        "v"
+      ],
+      "expect": {
+        "name": "Mission Cycling",
+        "topic": "Weekend rides",
+        "avatar": null,
+        "admins": [
+          "aaaaaaaa-0000-4000-8000-000000000000"
+        ],
+        "unknown": {
+          "d": "Rides every Saturday.\n\nBe kind."
+        }
+      }
+    }
+  ],
+  "descriptions": [
+    {
+      "name": "plain words",
+      "text": "Saturday rides, 8am at the park.",
+      "ok": true
+    },
+    {
+      "name": "line breaks and a link",
+      "text": "Rides every Saturday.\nRoutes: https://example.com/routes\n\nBe kind.",
+      "ok": true
+    },
+    {
+      "name": "empty is no description",
+      "text": "",
+      "ok": true
+    },
+    {
+      "name": "a carriage return",
+      "text": "Rides\r\nevery Saturday",
+      "ok": false
+    },
+    {
+      "name": "a tab",
+      "text": "Rides\tevery Saturday",
+      "ok": false
+    },
+    {
+      "name": "a bidi override",
+      "text": "Rides ‮every Saturday",
+      "ok": false
+    },
+    {
+      "name": "a zero-width space",
+      "text": "Rides​every Saturday",
+      "ok": false
+    },
+    {
+      "name": "an emoji held by zero-width joiners",
+      "text": "Family rides 👩‍👩‍👧",
+      "ok": true
+    },
+    {
+      "name": "480 scalars",
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "ok": true
+    },
+    {
+      "name": "481 scalars",
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "ok": false
+    },
+    {
+      "name": "480 four-byte scalars",
+      "text": "🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴",
+      "ok": true
+    },
+    {
+      "name": "481 four-byte scalars",
+      "text": "🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴🚴",
+      "ok": false
+    },
+    {
+      "name": "480 scalars counting line breaks",
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+      "ok": true
+    }
+  ],
+  "descriptionReads": [
+    {
+      "name": "absent",
+      "wire": "{\"v\":1,\"n\":\"Mission Cycling\"}",
+      "read": ""
+    },
+    {
+      "name": "plain",
+      "wire": "{\"v\":1,\"n\":\"Mission Cycling\",\"d\":\"Saturday rides.\"}",
+      "read": "Saturday rides."
+    },
+    {
+      "name": "line breaks kept",
+      "wire": "{\"v\":1,\"n\":\"Mission Cycling\",\"d\":\"Rides every Saturday.\\n\\nBe kind.\"}",
+      "read": "Rides every Saturday.\n\nBe kind."
+    },
+    {
+      "name": "not a string",
+      "wire": "{\"v\":1,\"n\":\"Mission Cycling\",\"d\":5}",
+      "read": ""
+    },
+    {
+      "name": "null",
+      "wire": "{\"v\":1,\"n\":\"Mission Cycling\",\"d\":null}",
+      "read": ""
+    },
+    {
+      "name": "breaks the rule: a carriage return",
+      "wire": "{\"v\":1,\"n\":\"Mission Cycling\",\"d\":\"Rides\\r\\nevery Saturday\"}",
+      "read": ""
+    },
+    {
+      "name": "breaks the rule: too long",
+      "wire": "{\"v\":1,\"n\":\"Mission Cycling\",\"d\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "read": ""
+    },
+    {
+      "name": "beside a topic",
+      "wire": "{\"v\":1,\"n\":\"Mission Cycling\",\"t\":\"Weekend rides\",\"d\":\"Saturday rides.\"}",
+      "read": "Saturday rides."
     }
   ]
 }

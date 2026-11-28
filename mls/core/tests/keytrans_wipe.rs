@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! FORGETTING KEY TRANSPARENCY (the key transparency design).
+//! FORGETTING KEY TRANSPARENCY (docs/transparency.md §The core's doors).
 //!
 //! At sign-out and on a removed device the client drops everything key
 //! transparency kept with `kt_wipe`: every record under the store's `kt`

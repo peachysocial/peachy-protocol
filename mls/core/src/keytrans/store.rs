@@ -26,7 +26,7 @@ pub(crate) struct AuditorSlots {
 /// At most this many fault records are kept for a support export.
 const MAX_EVIDENCE: usize = 8;
 /// At most this many contacts' verified bundles are kept to hand on
-/// (the key transparency design); past it the least recently verified
+/// (docs/transparency.md §The in-band writer); past it the least recently verified
 /// goes first.
 pub(crate) const MAX_KEPT_BUNDLES: usize = 4096;
 /// At most this many bundles wait for a head or an auditor key; past it the
@@ -73,14 +73,14 @@ pub(crate) struct SelfRecord {
     pub(crate) self_missing: u32,
     /// The phone label under the index this device holds answered
     /// `not_found` at init once its account label was verified: which label,
-    /// and since when (the key transparency design, "A label that is not
+    /// and since when (docs/transparency.md §Your own account, "A label that is not
     /// there").
     pub(crate) phone_absent: Option<PhoneAbsent>,
     /// The siblings of the latest set this device recognizes as its own
     /// account's: the ones it joined (every certified device of the first
     /// verified set that held this device's own entry, less the ones its own
     /// records spoke against), and each one judged recognized since
-    /// (the key transparency design, "The devices a device joins").
+    /// (docs/transparency.md §Your own account, "The devices a device joins").
     /// `None` until that first set is judged. A device that leaves the set
     /// leaves this record, and so does one this account removed, at the
     /// latest set.
@@ -96,12 +96,12 @@ pub(crate) struct SelfRecord {
     pub(crate) handle_absent: Vec<PhoneAbsent>,
     /// Devices this account removed, found still in the latest set, and
     /// since when: named `unrecognized_device` at a check a day later
-    /// (the key transparency design, "What comes after").
+    /// (docs/transparency.md §Your own account, "What comes after").
     pub(crate) removed_listed: Vec<RemovedListed>,
     /// Devices this account removed, as the log showed them: the first
     /// version that listed each, and the first after it that did not. One
     /// listed again past its departure is not the device this account had
-    /// (the key transparency design, "A removed device").
+    /// (docs/transparency.md §Your own account, "A removed device").
     pub(crate) removed_seen: Vec<RemovedSeen>,
     /// When a self-check pass last verified every label.
     pub(crate) checked_at_ms: Option<u64>,
@@ -164,7 +164,7 @@ pub(crate) struct PeerDevice {
 /// An account identity key this device verified as a contact's account
 /// label's value at an earlier version than the one it holds now: the proof
 /// a later door needs that the key was replaced
-/// (the key transparency design, "A proven mismatch").
+/// (docs/transparency.md §Require, "A proven mismatch").
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct EarlierKey {
@@ -192,7 +192,7 @@ pub(crate) struct PeerRecord {
     pub(crate) absent: Vec<String>,
     /// Device keys (hex) whose logged entry in that set carries an account
     /// certificate that does not verify (check 8 of
-    /// the key transparency design). Like `absent`, not published;
+    /// docs/transparency.md §The proof bundle). Like `absent`, not published;
     /// neither is a mismatch.
     pub(crate) bad_cert: Vec<String>,
     /// Account keys this device verified at an earlier version than
@@ -205,7 +205,7 @@ pub(crate) struct PeerRecord {
     /// head the log alone signed). Such a record is read as none
     /// ([`KtStore::peer`]), and this core never sets it.
     pub(crate) provisional: bool,
-    /// The time the value is known as of (the key transparency design):
+    /// The time the value is known as of (docs/transparency.md §The in-band writer):
     /// the latest the log stamped on a proof of this version (a bundle's
     /// anchor, a search's head), never
     /// later than this device's clock when it was taken. A record that lacks
@@ -288,7 +288,7 @@ impl PeerRecord {
     /// same value (the same `closed`, account key and, once both are known,
     /// device set root) or it writes nothing ([`Took::Conflict`]), so neither
     /// moves the record's time nor lends it a search's source
-    /// (the key transparency design).
+    /// (docs/transparency.md §The in-band writer).
     pub(crate) fn fold(
         &mut self,
         version: u32,
@@ -657,7 +657,7 @@ impl<'a> KtStore<'a> {
 
     /// The record kept for `actor_id`. One taken from a provisional bundle
     /// is no record: a provisional proof's head is signed
-    /// by the log alone (the key transparency design), so what it
+    /// by the log alone (docs/transparency.md §The in-band writer), so what it
     /// showed proves nothing, and must not make a later standard proof
     /// stale.
     pub(crate) fn peer(&self, actor_id: &str) -> Result<Option<PeerRecord>> {
@@ -714,8 +714,8 @@ impl<'a> KtStore<'a> {
     }
 
     /// Since when (Unix ms) every head ask under `Require` has ended not
-    /// ready or waiting for the auditor's key (the key transparency design,
-    /// "A device that cannot get ready"); `None` when there is no
+    /// ready or waiting for the auditor's key (docs/transparency.md
+    /// §Require, "A device that cannot get ready"); `None` when there is no
     /// mark.
     pub(crate) fn waiting_since(&self) -> Result<Option<u64>> {
         Ok(self
@@ -801,7 +801,7 @@ impl<'a> KtStore<'a> {
         Ok(self.get_json("evidence")?.unwrap_or_default())
     }
 
-    // ---- Kept bundles (the key transparency design) ----------------
+    // ---- Kept bundles (docs/transparency.md §The in-band writer) ----------------
 
     /// Every kept bundle's index entry, whatever its age.
     pub(crate) fn kept_index(&self) -> Result<Vec<KeptBundle>> {

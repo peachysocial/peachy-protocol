@@ -90,6 +90,7 @@ pub mod identity;
 pub mod join_request;
 pub mod key_package_lifetime;
 pub mod keytrans;
+pub mod link_ban;
 pub mod listing_inbox;
 pub mod orders;
 pub mod own_devices;

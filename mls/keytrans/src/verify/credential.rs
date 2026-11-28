@@ -35,7 +35,7 @@ pub struct CredentialResult {
     /// ([`Verifier::verify_credential_update`]); `None` for a standard one.
     /// A provisional result rests on the log's signature alone: nothing ties
     /// its head to the auditors' view, so it proves nothing about another
-    /// device (the key transparency design).
+    /// device (docs/transparency.md §Tree heads, §The in-band writer).
     pub pending: Option<PendingCredential>,
 }
 

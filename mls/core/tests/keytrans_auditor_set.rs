@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! A SET OF AUDITORS AT THE HEAD DOOR (the key transparency design).
+//! A SET OF AUDITORS AT THE HEAD DOOR (docs/transparency.md §Tree heads).
 //!
 //! The core judges a head under the build's auditor set: it is accepted when
 //! `quorum` slots are fresh, and the door's answer names the set and each

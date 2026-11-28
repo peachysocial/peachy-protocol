@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! A seat that stays unverified, and what the doors did
-//! (the key transparency design, "A seat that stays unverified" and
+//! (docs/transparency.md §Require, "A seat that stays unverified" and
 //! "What is measured").
 //!
 //! Two kinds of record, both in the store's `kt` namespace under the pinned
@@ -125,8 +125,8 @@ pub(crate) struct Judged<'a> {
     pub(crate) lists_proofs: bool,
 }
 
-/// Whether `leaf` lists `peachy_kt_proofs` (the key transparency design):
-/// the peer's build reads proofs in band, and writes its own.
+/// Whether `leaf` lists `peachy_kt_proofs` (docs/transparency.md
+/// §Proofs in frames): the peer's build reads proofs in band, and writes its own.
 pub(crate) fn lists_kt_proofs(leaf: &LeafNode) -> bool {
     leaf.capabilities()
         .extensions()
@@ -286,7 +286,7 @@ pub(crate) struct SeatPass {
 
 impl crate::Client {
     /// The cause of an unverified seat, the first that applies
-    /// (the key transparency design, "What is measured"): `fault`,
+    /// (docs/transparency.md §Require, "What is measured"): `fault`,
     /// `not_ready`, `old_build` (the leaf lists no `peachy_kt_proofs`), what
     /// a bundle for the claim says ([`Self::kt_bundle_cause`]),
     /// `unpublished` (the log left the device out of the set, or holds it
@@ -329,7 +329,7 @@ impl crate::Client {
     /// the record says: `head_miss`, a bundle for it waits for a head or the
     /// auditor's key, and `bad_proof`, one handed over since the last head
     /// left nothing. Read from the bundles this device holds waiting
-    /// (the key transparency design); with none held for the claim,
+    /// (docs/transparency.md §The in-band writer); with none held for the claim,
     /// neither applies.
     fn kt_bundle_cause(&self, store: &KtStore<'_>, judged: &Judged<'_>) -> Option<&'static str> {
         let _ = (self, store, judged);
@@ -488,7 +488,7 @@ impl crate::Client {
     /// under `Require`: its row kept ([`Self::kt_seat_track`], door
     /// `commit` for a leaf no door of this device judged), its 7- and
     /// 30-day marks counted once each (`kt_seat_stale`), and the stale
-    /// notice pushed when it holds (the key transparency design, "A
+    /// notice pushed when it holds (docs/transparency.md §Require, "A
     /// seat that stays unverified"):
     ///
     /// ```json
@@ -708,7 +708,7 @@ impl crate::Client {
         Ok(())
     }
 
-    /// Take the door tallies (the key transparency design, "What is
+    /// Take the door tallies (docs/transparency.md §Require, "What is
     /// measured"), and zero them in the same write. JSON:
     ///
     /// ```json

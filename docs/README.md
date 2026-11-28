@@ -6,7 +6,7 @@ conversations, and of the MLS core that implements it.
 
 ## [Device identity](identity.md)
 
-Revision 3, 2026-11-26.
+Revision 4, 2026-11-26.
 
 This document describes how a Peachy device is identified: signing in, the
 device key, the server-signed credential an MLS leaf carries (`pdc1`, or a
@@ -40,7 +40,7 @@ on real bytes.
 
 ## [Account store](account-store.md)
 
-Revision 2, 2026-11-22.
+Revision 3, 2026-11-26.
 
 This document describes how a person's settings and lists are sealed under
 an account key the server never holds (Peachy's own store-review accounts
@@ -72,10 +72,27 @@ workspace that implements it.
 
 ## [Metadata](metadata.md)
 
-Revision 3, 2026-11-26.
+Revision 4, 2026-11-26.
 
 This document describes what the Peachy server holds about private
 conversations, for how long, and what it never holds.
+
+## [Key transparency](transparency.md)
+
+Revision 1, 2026-11-26.
+
+This document describes the public log of every account's keys and
+certified devices, and of who holds each handle and phone number: what is
+logged, the rpcs and their gates, the proofs a client checks and where they
+travel, the auditor, and what a door refuses under `Require`.
+
+## [Transparency auditing](transparency-auditing.md)
+
+Revision 1, 2026-11-20.
+
+This document describes the key transparency log's auditor interface: what
+an auditor is given, what it checks, and how its signature comes to be
+required.
 
 ## [Bots](bots.md)
 

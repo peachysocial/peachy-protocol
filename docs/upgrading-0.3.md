@@ -2,7 +2,7 @@
 # Upgrading from 0.2.0 to 0.3.0
 
 **Status:** a guide for a client of your own built against the
-`peachy-protocol` 0.2.0 release. **Revision:** 1, 2026-11-24. **Editor:**
+`peachy-protocol` 0.2.0 release. **Revision:** 2, 2026-11-26. **Editor:**
 Peachy Social, Inc.
 
 This guide walks a client of your own from 0.2.0 to 0.3.0 in the order the
@@ -20,7 +20,8 @@ Five things change for a client of your own:
 3. [The account key has a two-key form](#3-read-the-two-key-account-key)
    that 0.2.0 can't read.
 4. [New proto fields and rpcs](#4-take-the-new-proto-fields-and-rpcs).
-5. [A leaf update in each group announces bot support](#5-announce-bot-support-with-a-leaf-update).
+5. [A leaf update in each group announces bot support](#5-announce-bot-support-with-a-leaf-update),
+   and your key packages are published again under the new build.
 
 Start by rebuilding against C ABI version 3 and regenerating your bindings
 ([The C ABI contract](mls-core.md#the-c-abi-contract)). Compare
@@ -180,6 +181,14 @@ what it said until it is replaced. So:
 - **Re-check deferred writes.** A write of `bot` that waited for every leaf
   to advertise `0xF1AB` is re-checked when the roster or a member's leaf
   changes (`peachy_mls_group_member_supports_bot` for each position).
+- **Republish your key packages under the 0.3.0 build.** A KeyPackage keeps
+  the capabilities of the core that minted it, so the packages your 0.2.0
+  build published list no `0xF1AB`, and the server hands them out until they
+  are taken or age out. An adder's core refuses each of them into a chat
+  that seats a bot, and your device is left out of it. On the first launch
+  of the new build, publish a full ordinary pool with `replace_pool` set and
+  a new last-resort package ([Publish](delivery.md#publish)), and keep
+  replenishing from then on ([Replenish](delivery.md#replenish)).
 
 The timings and the hash are pinned by the `leafUpdate` and `tagWrite` cases
 of `mls/fixtures/formats/bot-addressing.json`. No new wire format is

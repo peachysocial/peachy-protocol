@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Your own account: self-monitoring (the key transparency design).
+//! Your own account: self-monitoring (docs/transparency.md §Your own account).
 //!
 //! Every device of an account is the owner of its account label, its handle
 //! labels and its phone label, and runs the draft's owner algorithm (draft
@@ -29,7 +29,7 @@
 //! An answer that says nothing (`not_found`, or a search that holds back the
 //! device list it was asked for) is a `log_fault`, unless this device's own
 //! records show the gate it sent is honestly shut there
-//! (the key transparency design, "An answer that says nothing"): a
+//! (docs/transparency.md §Your own account, "An answer that says nothing"): a
 //! version from before this device's own entry, a released handle someone
 //! else took, a value this device already judged as not opening that gate.
 
@@ -61,7 +61,7 @@ struct SelfInput {
     released_handles: Vec<Released>,
     /// The phone label's 32-byte blind index, hex or base64, when the
     /// account has a number: the `ownLookup` contact discovery sealed to this
-    /// device (the key transparency design), never one the API named.
+    /// device (docs/transparency.md §The phone label), never one the API named.
     phone_lookup: Option<String>,
     /// The server's device list for this account: the approval evidence and
     /// the platform of each device. Revoked rows too, with their approval:
@@ -130,7 +130,7 @@ enum Phase {
 
 /// How long the owner's check may go without a pass that verified, while
 /// heads verify, before that is a `log_fault` of its own
-/// (the key transparency design, "A check that cannot finish").
+/// (docs/transparency.md §Your own account, "A check that cannot finish").
 pub(crate) const OWNER_CHECK_STALE_MS: u64 = 2 * DAY_MS;
 
 /// What the owner judged at one version of one of its labels: whether the
@@ -279,7 +279,7 @@ fn settle(progress: &mut Progress, owner: Option<&OwnerState>) {
 
 impl crate::Client {
     /// The next request of this account's self-check
-    /// (the key transparency design), as JSON, for the facts in
+    /// (docs/transparency.md §Your own account), as JSON, for the facts in
     /// `input_json`:
     ///
     /// ```json
@@ -321,7 +321,7 @@ impl crate::Client {
     /// Verify the answers to [`Self::kt_self_check_request`]
     /// (`exchange_json`: `[{"request": "<b64>", "response": "<b64>"}]`) and
     /// return the outcome, with only its new findings
-    /// (the key transparency design's table):
+    /// (docs/transparency.md §Your own account, its table):
     ///
     /// ```json
     /// {"outcome": "ok" | "not_ready" | "log_fault" | "need_auditor_key" |
@@ -351,7 +351,7 @@ impl crate::Client {
     /// (`log_fault` each time it happens); none before `ready`. A
     /// `not_found`, or a search that holds back the device list it was
     /// asked for, is a `log_fault` unless this device's own records show the
-    /// gate honestly shut (the key transparency design, "An answer
+    /// gate honestly shut (docs/transparency.md §Your own account, "An answer
     /// that says nothing"). `done`: stop asking for now (the pass ended, or
     /// the log is not ready).
     pub fn kt_apply_self_check(&mut self, input_json: &str, exchange_json: &str) -> Result<String> {
@@ -373,7 +373,7 @@ impl crate::Client {
         if !passes.iter().any(|p| matches!(p.label.what, Owned::Phone)) {
             // No index held (none yet, or the number is changing): no phone
             // label is watched, and nothing about one is kept
-            // (the key transparency design, "No index yet is not
+            // (docs/transparency.md §Your own account, "No index yet is not
             // ready").
             forget_phone_absent(&mut record);
         }
@@ -523,7 +523,7 @@ impl crate::Client {
     /// search of the account label signs, so the full device list comes
     /// back; so does a search of the phone label, which a signature by one of
     /// the account's own devices opens whether or not the account lets
-    /// itself be found by number (the key transparency design).
+    /// itself be found by number (docs/transparency.md §The search gates).
     fn kt_owner_gate(&self, label: &OwnedLabel, query: &KtQuery) -> Result<KtGate> {
         let search = matches!(query, KtQuery::Search { .. });
         match label.what {
@@ -685,7 +685,7 @@ impl crate::Client {
                     if account && entries.is_none() {
                         // The gate this search carried grants the list, and
                         // an honest log holds one for every live value
-                        // (the key transparency design, "An answer
+                        // (docs/transparency.md §Your own account, "An answer
                         // that says nothing"): the key is judged, the
                         // devices wait for an answer that shows them.
                         let shown = Shown {
@@ -760,7 +760,7 @@ impl crate::Client {
                     {
                         // Nothing new: the greatest version is judged again,
                         // once per pass, so this device missing from it
-                        // counts each pass (the key transparency design:
+                        // counts each pass (docs/transparency.md §Your own account:
                         // twice in a row is a log fault), and a released handle
                         // still naming this account is caught once its day is
                         // up.
@@ -837,7 +837,7 @@ impl crate::Client {
     }
 
     /// The log answered `not_found` to one of the self-check's requests
-    /// (the key transparency design, "An answer that says nothing").
+    /// (docs/transparency.md §Your own account, "An answer that says nothing").
     /// The gates answer a refused request and an absent label alike, and
     /// after `OwnerInit` every gate the owner sends is judged at versions it
     /// verified itself, so an honest log refuses one only where this
@@ -1001,7 +1001,7 @@ impl crate::Client {
 
     /// This device absent from its own account's latest set, while the
     /// server lists it live: counted, and a log fault the second time in a
-    /// row (the key transparency design).
+    /// row (docs/transparency.md §Your own account).
     fn kt_self_missing(
         &self,
         version: u32,
@@ -1025,7 +1025,7 @@ impl crate::Client {
         "ok"
     }
 
-    /// A check that cannot finish (the key transparency design): once
+    /// A check that cannot finish (docs/transparency.md §Your own account): once
     /// this device holds evidence its account is in the log (it verified
     /// its own account label, or its own proof), a verified head while no
     /// self-check pass has verified for [`OWNER_CHECK_STALE_MS`] is a
@@ -1063,7 +1063,7 @@ impl crate::Client {
     }
 
     /// Judges one verified version of one of this account's labels against
-    /// what the device knows (the key transparency design's table).
+    /// what the device knows (docs/transparency.md §Your own account, its table).
     /// Returns whether the gate this device's own requests carry for the
     /// label opens at that version, when it can tell: the account key it
     /// holds is the value's (with none held, its own entry is in the set
@@ -1172,8 +1172,8 @@ impl crate::Client {
                 let waiting = record.joined.is_none() && step.input.server_lists_self_live;
                 let joined = record.joined.clone().unwrap_or_default();
                 // A device this account removed: never an approver, and
-                // never recognized in the latest set (the key transparency design,
-                // "What comes after").
+                // never recognized in the latest set (docs/transparency.md
+                // §Your own account, "What comes after").
                 let forgotten: Vec<(String, [u8; 32])> = siblings
                     .iter()
                     .filter(|(id, key)| self.is_forgotten_own_device(id, key))
@@ -1332,7 +1332,7 @@ impl crate::Client {
     }
 
     /// The phone label under its blind index answered `not_found` at init
-    /// (the key transparency design, "A label that is not there"). The
+    /// (docs/transparency.md §Your own account, "A label that is not there"). The
     /// gate answers so both for a label the log lacks and for one mapping to
     /// someone else, so one answer proves nothing: once this device has
     /// verified its own account label, the first is recorded, and the same
@@ -1404,7 +1404,7 @@ impl crate::Client {
     }
 
     /// The siblings of one logged set this device recognizes
-    /// (the key transparency design, "The devices a device joins", and
+    /// (docs/transparency.md §Your own account, "The devices a device joins", and
     /// row 2). It starts from:
     ///
     /// - its approval chain (`own_device_anchors`: itself, the device that
@@ -1506,7 +1506,7 @@ impl crate::Client {
         }
     }
 
-    /// The devices this one joined (the key transparency design, "The
+    /// The devices this one joined (docs/transparency.md §Your own account, "The
     /// devices a device joins"): the certified siblings of the first verified
     /// set that holds this device's own entry. They were in the account before
     /// this device could witness anything, so this device has nothing to judge

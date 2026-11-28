@@ -9,8 +9,8 @@
 //! [`Deployment::configuration`] builds the exact `Configuration` a signature
 //! was computed under.
 //!
-//! A build counts its auditors by a quorum (the key transparency design):
-//! a head is accepted when at least [`Deployment::quorum`] slots are
+//! A build counts its auditors by a quorum (docs/transparency.md
+//! §Tree heads): a head is accepted when at least [`Deployment::quorum`] slots are
 //! fresh in it, and signatures or auditor heads under keys in no slot are
 //! ignored.
 
@@ -39,7 +39,7 @@ pub const MAX_SLOT_ID_LEN: usize = 32;
 const ROTATION_CONTEXT: &[u8] = b"peachy keytrans auditor rotation v1";
 
 /// The bytes an auditor's rotation statement signs
-/// (the key transparency design): `"peachy keytrans auditor rotation
+/// (docs/transparency.md §The core's doors): `"peachy keytrans auditor rotation
 /// v1" || 0x00 || id || 0x00 || new_key`.
 pub fn rotation_message(id: &str, new_key: &[u8; PUBLIC_KEY_LEN]) -> Vec<u8> {
     let mut out = Vec::with_capacity(ROTATION_CONTEXT.len() + 2 + id.len() + PUBLIC_KEY_LEN);
@@ -132,7 +132,7 @@ pub struct Deployment {
     /// most 255.
     pub auditors: Vec<AuditorSlot>,
     /// How many slots must be fresh for a head to be accepted
-    /// (the key transparency design).
+    /// (docs/transparency.md §Tree heads).
     pub quorum: u8,
 }
 

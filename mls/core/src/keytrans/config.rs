@@ -297,11 +297,11 @@ mod tests {
         assert_eq!(auditor["kind"], "attested");
         assert_eq!(
             auditor["host"],
-            "attested-auditor-host.withheld.example.invalid"
+            "peachy-auditor-1.attested-host.example.invalid"
         );
         assert_eq!(
             auditor["configRepos"],
-            serde_json::json!(["withheld/auditor-config-001", "withheld/auditor-cfg-02"])
+            serde_json::json!(["peachy/attested-auditor-cfg", "peachy/auditor-config-2"])
         );
     }
 

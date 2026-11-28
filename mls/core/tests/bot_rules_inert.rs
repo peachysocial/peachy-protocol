@@ -83,6 +83,9 @@ impl Leaf {
             account_key: self.account_key,
             device_key: self.device_key,
             bot: false,
+            // Every leaf of the 0.2.0 corpus lacks 0xF1AB: an expired leaf
+            // changes no verdict where no state names `aw`.
+            lagging: true,
         }
     }
     fn old_removed(&self) -> policy_0_2_0::RemovedLeaf {

@@ -1849,7 +1849,7 @@ impl MlsClient {
             .code()
     }
 
-    // ---- Key transparency (the key transparency design) -------------
+    // ---- Key transparency (docs/transparency.md §The core's doors) -------------
     //
     // The core verifies and never fetches: each request door returns the
     // bytes the client posts to the log's sessionless rpcs, and each apply
@@ -1896,7 +1896,7 @@ impl MlsClient {
     }
 
     /// The request that refreshes this client's view of the log
-    /// (the key transparency design): the bytes to post. Keep them for
+    /// (docs/transparency.md §Tree heads): the bytes to post. Keep them for
     /// `ktApplyHead`.
     #[wasm_bindgen(js_name = ktHeadRequest)]
     pub fn kt_head_request(&self) -> Result<Vec<u8>, JsError> {
@@ -1911,7 +1911,7 @@ impl MlsClient {
     /// auditor's key answers `not_ready_too_long` (no verified head or ready
     /// self-check needed), with its finding (`{"kind":
     /// "not_ready_too_long"}`) once: show that once with `log_fault`'s copy
-    /// (the key transparency design). It stands in for
+    /// (docs/transparency.md §Require). It stands in for
     /// `need_auditor_key` too, so a client writes its finding first, then
     /// reads the auditor's key once and, when the core took it, asks again.
     #[wasm_bindgen(js_name = ktApplyHead)]
@@ -1920,7 +1920,7 @@ impl MlsClient {
         self.inner.kt_apply_head(request, response).map_err(throw)
     }
 
-    /// Hold the attested auditor's key (the key transparency design):
+    /// Hold the attested auditor's key (docs/transparency.md §The auditor):
     /// the 32 bytes the client read from the attested host's `/healthz/config`
     /// after verifying its attestation, and from nowhere else. It is PENDING:
     /// no head is verified with it until `ktApplyAuditorCheck` answers `ok`.
@@ -1931,7 +1931,7 @@ impl MlsClient {
     }
 
     /// The request that checks the pending auditor key is logged under the
-    /// `k` label (the key transparency design): bytes to post to the
+    /// `k` label (docs/transparency.md §The auditor): bytes to post to the
     /// `KtSearch` rpc. Empty when no key is pending. Keep them for
     /// `ktApplyAuditorCheck`.
     #[wasm_bindgen(js_name = ktAuditorCheckRequest)]
@@ -1956,7 +1956,7 @@ impl MlsClient {
     }
 
     /// The next requests of this account's self-check
-    /// (the key transparency design) for the facts in `inputJson`, as
+    /// (docs/transparency.md §Your own account) for the facts in `inputJson`, as
     /// JSON. An empty list: nothing to ask.
     #[wasm_bindgen(js_name = ktSelfCheckRequest)]
     pub fn kt_self_check_request(&self, input_json: &str) -> Result<String, JsError> {
@@ -1966,7 +1966,7 @@ impl MlsClient {
 
     /// Verify the log's answers to `ktSelfCheckRequest`'s requests
     /// (`exchangeJson`) for the same `inputJson`; the self-check's outcome as
-    /// JSON (the key transparency design's table).
+    /// JSON (docs/transparency.md §Your own account, its table).
     #[wasm_bindgen(js_name = ktApplySelfCheck)]
     pub fn kt_apply_self_check(
         &mut self,
@@ -1980,7 +1980,7 @@ impl MlsClient {
     }
 
     /// The request for this device's own transparency proof
-    /// (the key transparency design). Keep it for `ktApplyProof`.
+    /// (docs/transparency.md §Your own proof). Keep it for `ktApplyProof`.
     #[wasm_bindgen(js_name = ktProofRequest)]
     pub fn kt_proof_request(&self) -> Result<Vec<u8>, JsError> {
         live()?;
@@ -2014,7 +2014,7 @@ impl MlsClient {
     }
 
     /// Verify every bundle of a proof set (a transcript frame's `kt` key,
-    /// base64-decoded; the key transparency design) as `ktReceiveProof`
+    /// base64-decoded; docs/transparency.md §Proofs in frames) as `ktReceiveProof`
     /// verifies one. A JSON array of the results in the set's order: empty for
     /// bytes that are no set this build reads. A set never decides whether a
     /// message is shown.
@@ -2029,7 +2029,7 @@ impl MlsClient {
     /// `ktApplySearch`. An account label may carry `"version": n`, a
     /// fixed-version search under the same gate: the asked-for check sends
     /// one for the version before, when the account search answered another
-    /// key or a closed account (the key transparency design).
+    /// key or a closed account (docs/transparency.md §Require).
     #[wasm_bindgen(js_name = ktSearchRequest)]
     pub fn kt_search_request(&self, label_json: &str) -> Result<Vec<u8>, JsError> {
         live()?;
@@ -2045,7 +2045,7 @@ impl MlsClient {
     }
 
     /// What the log is known to say about `deviceId` under `deviceKey`, of
-    /// `actorId` under `accountKey` (the key transparency design), as
+    /// `actorId` under `accountKey` (docs/transparency.md §A contact's keys), as
     /// JSON: `{"state": "verified" | "unverified" | "not_in_log" | "not_ready",
     /// "checkedAtMs"?: n, "asOfMs"?: n, "unpublished"?:
     /// true}`. `not_ready` while key transparency is off.
@@ -2053,7 +2053,7 @@ impl MlsClient {
     /// speaks for; a `verified` result reads `unverified` from 7 days after
     /// its `asOfMs`. `not_in_log` is the proven mismatch only (the account
     /// closed, or this key replaced after this device verified it;
-    /// the key transparency design). `unpublished` rides on
+    /// docs/transparency.md §Require). `unpublished` rides on
     /// `unverified`: the log left this device out of the account's set, or
     /// its logged certificate does not verify. Never throws.
     #[wasm_bindgen(js_name = ktStatus)]
@@ -2084,7 +2084,7 @@ impl MlsClient {
         self.inner.kt_pending_checks().map_err(throw)
     }
 
-    /// Take the door tallies (the key transparency design, "What is
+    /// Take the door tallies (docs/transparency.md §Require, "What is
     /// measured") and zero them in the same write, as JSON: `{"counts":
     /// [{"name", "props", "n"}]}`, one entry per tally that is not zero, each
     /// an event name, its fixed words and its count. No actor, group, device,
@@ -2108,7 +2108,7 @@ impl MlsClient {
     }
 
     /// The `kt` value for the transcript frame about to be sealed into the
-    /// group (the key transparency design), as JSON: `{"kt": "<standard
+    /// group (docs/transparency.md §The in-band writer), as JSON: `{"kt": "<standard
     /// base64 of a proof set>"}`, or `{}` to write no `kt` key. Write the
     /// string unchanged as the frame's `kt`, and once the server has taken the
     /// send hand the same string to `ktFrameProofsSent`. Reads only, and never
@@ -2126,7 +2126,7 @@ impl MlsClient {
     /// send named and the server took (as a send lists its recipients), or
     /// omitted or null for every leaf of the group; what the set carried
     /// stays owed to the leaves it did not reach, at most four taken sends
-    /// (the key transparency design); an empty list marks nothing and
+    /// (docs/transparency.md §The in-band writer); an empty list marks nothing and
     /// is not a taken send. A string that does not
     /// decode, or a group this client does not hold, changes nothing and does
     /// not throw.
@@ -3021,6 +3021,27 @@ impl MlsClient {
         let bundle = self
             .inner
             .remove_with_meta(group_id, &leaves, new_meta)
+            .map_err(throw)?;
+        to_js(&CommitBundleDto::from(bundle))
+    }
+
+    /// Take out expired leaves (docs/bots.md §An expired device):
+    /// ONE commit carrying the Removes of `leaves`, each `{leafIndex,
+    /// expectedLeafKey}` as `removeMember` takes them, and the group's state
+    /// with each one's person added to `aw`. Every leaf must be a person's,
+    /// not this device's own, and lack 0xF1AB; any member may commit it. A
+    /// key that no longer matches is `no such member` with nothing staged.
+    #[wasm_bindgen(js_name = groupRemoveLaggingLeaves)]
+    pub fn group_remove_lagging_leaves(
+        &mut self,
+        group_id: &[u8],
+        leaves: MlsLeavesToRemoveJs,
+    ) -> Result<MlsCommitBundleJs, JsError> {
+        live()?;
+        let leaves = leaves_to_remove(&leaves)?;
+        let bundle = self
+            .inner
+            .remove_lagging_leaves(group_id, &leaves)
             .map_err(throw)?;
         to_js(&CommitBundleDto::from(bundle))
     }
@@ -3979,6 +4000,27 @@ impl MlsClient {
             .unwrap_or_default())
     }
 
+    /// The group's next refusal list (its state's `lb`, as JSON text) after
+    /// this admin's device bans `actorId` (docs/sealed-messages.md §The refusal
+    /// list). `meta` is the state as it will be committed, the actor already
+    /// in its `ban`; `keyPackage` is the banned person's seat ask's key
+    /// package, or empty. `undefined` when no account key reads or the entry
+    /// would not fit: the ban then goes without one. Written only while
+    /// `groups.link_ban_refusal` is on.
+    #[wasm_bindgen(js_name = linkBansAfterBan)]
+    pub fn link_bans_after_ban(
+        &self,
+        group_id: &[u8],
+        meta: &[u8],
+        actor_id: &str,
+        key_package: &[u8],
+    ) -> Result<Option<String>, JsError> {
+        live()?;
+        self.inner
+            .link_bans_after_ban(group_id, meta, actor_id, key_package)
+            .map_err(throw)
+    }
+
     /// A GUEST COMMUNITY'S ORDER OR LINK, signed by this device's account
     /// (docs/sealed-messages.md §Guest orders): `request` is
     /// `{"call":"order","guestGroup","body","links"?}` (answers the
@@ -4929,6 +4971,34 @@ pub fn open_envelope_for(group_id: &[u8], envelope: &[u8]) -> Result<MlsOpenedEn
         }),
         Err(_) => Ok(JsValue::UNDEFINED.unchecked_into()),
     }
+}
+
+/// A group link's finished preview (its inner bytes) with the group's
+/// refusal block written in, from the group's state `meta`
+/// (docs/sealed-messages.md §The refusal list): the same bytes when the state
+/// carries no `lb`. Every preview writer passes its preview through here.
+#[wasm_bindgen(js_name = linkPreviewWithBlock)]
+pub fn link_preview_with_block(inner: &[u8], meta: &[u8]) -> Result<Vec<u8>, JsError> {
+    live()?;
+    peachy_mls_core::link_ban::link_preview_with_block(inner, meta).map_err(throw)
+}
+
+/// Whether a group link's opened preview refuses the account whose HELD
+/// account key is `accountKey` (32 or 64 bytes): its refusal block holds
+/// this account's tag (docs/sealed-messages.md §The refusal list).
+/// False for anything that does not read.
+#[wasm_bindgen(js_name = linkBanTest)]
+pub fn link_ban_test(
+    account_key: &[u8],
+    group_id: &[u8],
+    preview_inner: &[u8],
+) -> Result<bool, JsError> {
+    live()?;
+    Ok(peachy_mls_core::link_ban::link_ban_test(
+        account_key,
+        group_id,
+        preview_inner,
+    ))
 }
 
 // ---- Enrollment helpers ------------------------------------------------------

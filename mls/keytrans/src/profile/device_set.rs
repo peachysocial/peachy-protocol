@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The device set (the key transparency design): an account's certified
+//! The device set (docs/transparency.md §The device set): an account's certified
 //! devices, committed to by one Merkle root in its account value.
 //!
 //! Entries are sorted by `device_key` and hashed as an RFC 6962-shaped tree:
@@ -25,7 +25,7 @@ pub const DOMAIN: &[u8] = b"peachy-kt-device-v1";
 /// The longest `device_id`.
 pub const MAX_DEVICE_ID_LEN: usize = 64;
 
-/// One certified device (the key transparency design).
+/// One certified device (docs/transparency.md §The device set).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceEntry {
     /// `opaque device_id<1..64>`: the MLS row's id, ASCII.

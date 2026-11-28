@@ -222,6 +222,10 @@ fn the_header_declares_every_entry_point() {
         "peachy_mls_group_typing_open",
         "peachy_mls_peek_commitment",
         "peachy_mls_resend_author_commitment",
+        // The link's refusal list (docs/sealed-messages.md §The refusal list).
+        "peachy_mls_link_preview_with_block",
+        "peachy_mls_link_ban_test",
+        "peachy_mls_group_link_bans_after_ban",
     ] {
         assert!(
             committed.contains(symbol),

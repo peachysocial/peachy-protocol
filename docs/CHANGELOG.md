@@ -14,6 +14,111 @@ with the platform `protocol`
 ([The protocol floor](delivery.md#the-protocol-floor)). Ask it at start-up:
 that answer, not this file, is the live source.
 
+## 2026-11-28: a group may carry a description
+
+A key added to the group's state, nothing refused that was accepted before.
+`d` is the group's description: the topic's character rules with line
+breaks allowed, at most 480 Unicode scalars, changed under `pol.meta` as the
+name is ([The group description](sealed-messages.md#the-group-description)).
+**Do:** carry `d` through every state you write; to draw it, read one that
+breaks the rule as no description.
+
+## 2026-11-27: a locked account's own device may approve a new one
+
+Three fields added, nothing refused that was accepted before.
+`VerifyPhoneRequest.wait_for_approval` asks, on an account with the
+registration lock on, for a waiting login beside the challenge:
+`RegistrationLockChallenge.approval_session_token` and `user`. The waiting
+login may call only the rpcs a new device needs to be approved by another
+of the person's devices
+([Waiting for approval under the lock](identity.md#waiting-for-approval-under-the-lock)).
+**Do:** nothing, unless you want your client to wait: then send the flag,
+register, and pair as any new device does.
+
+## 2026-11-26: a group link may refuse its banned people
+
+A key added to the group's state and a block to the link's preview, doors
+added, nothing refused that was accepted before. `lb` lets a banned
+person's own client refuse the link's preview without the server learning
+who is banned; a preview from a group with `lb` carries `b` and is padded
+to 1,792 bytes ([The refusal list](sealed-messages.md#the-refusal-list)).
+The core's `link_preview_with_block`, `link_ban_test` and
+`group_link_bans_after_ban` write and test it. **Do:** carry `lb` through
+every state you write and ignore `b` if you do not test it; to honor it,
+pass every preview you write through `link_preview_with_block`.
+
+## 2026-11-26: a publish may replace the pool, and replenishing is a MUST
+
+Two fields added, nothing refused that was accepted before.
+`PublishKeyPackagesRequest.replace_pool` deletes the device's unconsumed
+ordinary packages that the call does not carry, and
+`PublishKeyPackagesResponse.replaced` says the server honored it
+([Publish](delivery.md#publish)). A KeyPackage advertises the capabilities
+of the core that minted it, and an Add of one that lacks a capability the
+group requires is refused, so a pool minted under a different set keeps the
+device out of such groups until it is replaced. The server now also pokes
+`STATE_DOMAIN_MLS` when a device's packages age out below `low_water` or
+leave it no live last-resort package, as it does after a handout. A client
+that ignores the poke is unaffected. **Do:** check the pool status on
+launch and on every `STATE_DOMAIN_MLS` poke and replenish, including the
+last-resort rotation ([Replenish](delivery.md#replenish)), which is now a
+MUST; and when your advertised capabilities change, publish a full pool with
+`replace_pool` and a new last-resort package.
+
+## 2026-11-27: an unlisted bot answers a search for its whole handle
+
+Nothing refused that was accepted before. Signed in, `SearchBots` and
+`SearchPeople`'s `bots` now also answer an unlisted bot when the query is
+exactly its handle (`@` optional, any case) and its reach admits the
+caller; a prefix, a signed-out search and Featured still answer only listed
+bots ([Bot accounts](bots.md#bot-accounts)). **Do:** nothing, unless your
+picker keeps only `listed` bots from a search: keep any bot a search
+answers.
+
+## 2026-11-26: a published bot may be unlisted
+
+A request field added, nothing refused that was accepted before. A bot
+with `development` and `BotListing.listed` both false is UNLISTED
+("Anyone with the handle"): published, reached by anyone its reach admits,
+answered by handle (`GetBot` with or without a session, `GetUserByHandle`),
+and never in `SearchBots`, the directory, Featured or its organization's
+page ([Bot accounts](bots.md#bot-accounts)). Any person may make one with
+its privacy label; `UpdateBotListingRequest.leave_development` releases a
+development bot as one. Listing stays with admins of verified
+organizations. **Do:** draw a bot out of development with no development
+mark whatever `listed` says, and never read "not listed" as "in
+development".
+
+## 2026-11-26: an expired device's leaf is any member's to take out
+
+A rule added to the core's group policy, a door added, nothing refused that
+was accepted before. A person's leaf that lacks `peachy_bot_aware` (`0xF1AB`)
+belongs to a build below the served minimum. The core's
+`remove_lagging_leaves` takes such leaves out in one commit that names each
+one's person in the state's new key `aw`; any member may commit it, the
+person stays a member, and their seat ask is admitted while `aw` names them
+([An expired device](bots.md#an-expired-device)). **Do:** read `aw` as
+membership when you judge a seat ask, carry it through every state you
+write, and send the commit only once every leaf you keep runs a core with
+this rule.
+
+## 2026-11-26: key transparency is described
+
+Nothing in the core or on the wire changes, and nothing new is refused. The
+key transparency log the core already verifies is now specified:
+[Key transparency](transparency.md) for the protocol and
+[Transparency auditing](transparency-auditing.md) for auditors. The public
+proto gains what the log already used: the five sessionless rpcs
+`KtDistinguished`, `KtSearch`, `KtMonitor`, `KtProof` and `KtProofUpdate`,
+`RegisterDeviceRequest.want_kt_position`,
+`RegisterDeviceResponse.kt_position`,
+`PublishKeyPackagesRequest.transparency_proof` and `kt_proof_retry`, and
+`FetchedKeyPackage.transparency_proof`. The account store's `account`
+record lists `autoKeyVerification`
+([account](account-store.md#account)). **Do:** nothing. A client that
+wants key transparency sets the core's mode from its build and runs the
+checks of [What a client checks](transparency.md#what-a-client-checks).
+
 ## 2026-11-25: the seal gate, and a stuck rule on evidence alone
 
 Doors added to the core, none changed. Nothing on the wire changes and

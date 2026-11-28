@@ -6,7 +6,7 @@ import XCTest
 @testable import PeachyMLS
 
 /// The key transparency doors across the C door
-/// (the key transparency design). What they verify is the core's
+/// (docs/transparency.md §The core's doors). What they verify is the core's
 /// (`mls/core/tests/keytrans_*.rs`); this holds that each door is reachable
 /// from Swift, the mode crosses and comes back, the read doors answer while
 /// key transparency is off, and the request and apply doors throw then with

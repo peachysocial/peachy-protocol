@@ -47,7 +47,7 @@ shown here.
 - **`GetBot`** answers, by bot id, a bot's owner, listing, status
   (`BotStatus`) and `revoked_devices`, each with the time it was revoked.
 - **Who sees bots.** Apart from a `GetBot` without a session, which answers
-  for a listed bot, the server serves bot facts only to bots, browsers and
+  for a published bot (listed or unlisted), the server serves bot facts only to bots, browsers and
   Peachy's own apps at or above the bots build floor, and member-device
   duties beyond the core's own fall only on those. Another client still
   reads a `pdc3` leaf as a bot (`member_kind`), but its signed-in `GetBot` is
@@ -131,6 +131,23 @@ under are one value.
   by its owner and at most 10 testers. To anyone else `GetBot` answers only
   its id, name, handle and `development`, which a device reads as no owner
   change and an active bot.
+- **Published bots, listed or not.** A bot out of development is published
+  and reached as its reach says, whatever `BotListing.listed` says; a client
+  draws it with no development mark either way. `listed` decides only
+  whether it is in a prefix search, the directory, Featured and its
+  organization's page. An **unlisted** bot (`development` and `listed` both
+  false; "Anyone with the handle") is found by its handle and nowhere
+  else: `GetBot`, `GetUserByHandle`, without a session `GetBot` by handle,
+  and, signed in, a `SearchBots` or `SearchPeople` query that is its whole
+  handle (`@` optional, any case) when its reach admits the caller, so Add a
+  bot finds it as New message does. The caller's hidden accounts, the
+  organizations they blocked and the review fence leave it out as they do a
+  listed bot. A prefix of its handle or name, a signed-out search and
+  Featured never answer it. Its owner finds it the same way; a development
+  bot is never in a search, its owner's included. Its privacy label is required, as a listed bot's is. Any person may
+  make one or release a development bot as one (`UpdateBotListingRequest.leave_development`);
+  listing a bot that is not listed, from development or unlisted, is open to
+  admins of verified organizations, and unlisting a listed one to its owner.
 
 ## Lifecycle
 
@@ -253,6 +270,71 @@ first sweep of the groups by a hash of the device and the group
 re-check. Fixture: `mls/fixtures/formats/bot-addressing.json` (`tagWrite`,
 `leafUpdate`).
 
+**An old device doesn't hold up an add.** A device on a build below the
+served minimum can't fetch, so it never sends that self-update. Before a
+bot's add, the adder's device removes, each in an ordinary Remove commit of
+its own, every leaf without `0xF1AB` whose person keeps another leaf in the
+group that has it, where it may remove that leaf (its own person's, or
+anybody's when it is in `adm`). The person stays a member. The removal is
+placed for the removed device like any commit, so once it runs a current
+build it drains it and asks back in with a seat ask
+([Rejoin with a sealed seat ask](delivery.md#rejoin-with-a-sealed-seat-ask)). Only a person none of whose leaves
+has `0xF1AB` holds the add up.
+
+### An expired device
+
+A person's leaf without `0xF1AB` is a device on a build below the served
+minimum: an expired device. It cannot fetch until it updates, so it judges
+no commit before then, and once updated it reads every form current builds
+write. **Any member may take an expired leaf out** with the core's
+`remove_lagging_leaves`: ONE commit carrying the Removes of those leaves and
+a `GroupContextExtensions` proposal that adds each one's person to the
+state's `aw`, the people the group awaits (an array of actor ids, at most
+64). The person stays a member: every member's core admits their seat ask
+while `aw` names them and `ban` does not, though no leaf of theirs is left
+and the member saw the last one go
+([The member's answer](sealed-messages.md#rejoining)), and any member who
+may add seats them off it. The removal is placed for the removed device, so
+once it runs a current build it drains it and asks back in
+([Rejoin with a sealed seat ask](delivery.md#rejoin-with-a-sealed-seat-ask)).
+No row is drawn for it on any device.
+
+The core judges it for the committer and every receiver:
+
+- a Remove of a person's leaf that lacks `0xF1AB` is any identified
+  member's where the state the commit leaves names its person in `aw`
+  (in a governed group an admin's leaf stays an admin's to remove);
+- a person is added to `aw` only by a commit that removes a leaf of theirs
+  that lacks `0xF1AB`, whoever commits it, an admin included, so a person
+  removed on purpose is never awaited;
+- a person is dropped from `aw` by anybody once they hold a leaf again,
+  else only by whoever may remove somebody (an admin, or anybody under
+  `pol.rm: "any"`): dropping them decides they are not coming back. An
+  `aw` that does not read admits nobody and is any change's to an admin
+  only.
+
+A core before this rule refuses the commit from anybody but an admin or the
+leaf's own person, so a client sends it only once every device it keeps in
+the group runs this core or later (the minimum is raised past it), and until
+then removes only what plain policy lets it, as in the paragraph above.
+
+Peachy's clients send it behind the `bots.expired_leaves` remote flag,
+whose floors are the first builds that carry this rule. With it on, the
+adder's device takes out every person leaf without `0xF1AB` but its own in
+that one commit before the add, and right after drops from `aw` anybody
+who kept another leaf. Whatever the flag says, a client that reads `aw`
+counts the people it names who hold no leaf as members, shown as needing to
+update Peachy; never fetches a package for them, since one would be the
+expired device's; admits their seat ask; and, after each roster pass,
+drops from `aw` anybody seated again. An admin's removal of somebody `aw`
+names drops them from it, and so does their leaving the community, or
+being removed from it, in each of its rooms. Whatever door an add comes
+through (a community's admission, an invite's seat, the add sheet), it
+seats an awaited person only from a key package that advertises `0xF1AB`:
+their updated device, never the expired one. In a governed group each of
+these commits is an admin's device's, as the add is
+([Own-scope commits](delivery.md#own-scope-commits)).
+
 A chat whose state seats a bot leaf requires the capability `0xF1AB`
 (`peachy_bot_aware`, [Extensions and capabilities](mls-core.md#extensions-and-capabilities))
 on every leaf, so a device that does not read these keys can never be in a
@@ -293,8 +375,9 @@ requires that the chat's `bot` reads `"member"`, `pol.bot` lets
 this person add, Advanced Chat Privacy is off, bots are not paused
 ([Gates](#gates)), the bot is approved where the chat's community approves
 bots ([Asking for a bot](#asking-for-a-bot)), the person holds
-`bots.reading`, every leaf advertises `0xF1AB`, and the chat is not a direct
-chat between people. The adder picks the grants among those the listing asks
+`bots.reading`, every leaf advertises `0xF1AB` once the adder has removed
+its old devices' leaves (above), and the chat is not a direct chat between
+people. The adder picks the grants among those the listing asks
 for; one it requires is always written. Where `pol.post` is `"adm"`, `post`
 is written only when the bot requires it.
 
@@ -1035,7 +1118,10 @@ A bot's key packages are served only to a caller holding `bots.mentions` or
 signed-in session holding `bots.reading`, or `bots.mentions` for a chat of one
 person and the bot; a sessionless commit that seats a bot is refused. A
 development bot is seated only where every person the commit names runs or
-tests it, and then needs no gate. **A re-seat is gated too:** to the server a
+tests it, and then needs no gate; a commit seating it beside anyone else is
+refused `failed_precondition`, `peachy-refusal: bot-development-only`, as the
+bot's own add is, and a client says who may be in a chat with it rather than
+offering to try again. **A re-seat is gated too:** to the server a
 Welcome under rule 4 of [The core's bot rules](#the-cores-bot-rules) looks
 like an add. The gates cannot recall sealed writes: a seated bot stays until
 a member removes it.
@@ -1060,7 +1146,11 @@ changes, checked by every core) and its owner (`own`, one of `adm`; any
 admin may move it). The server's owner and admin list is its own, set by
 rpc; it makes nobody an admin of a sealed group.
 An organization's admins are admins of each of its communities' own groups,
-copied there by an admin's device.
+copied there by an admin's device. A community started by a person joins an
+organization later the same way: its owner, an admin of the organization,
+asks the server (`MoveCommunityToOrganization`, which records the owner and
+nothing sealed), then commits `og` into the community's own group from their
+own device.
 
 ### Accounts
 
@@ -1081,6 +1171,14 @@ An account wears the organization's seal (`User.organization.sealed`, and
 `verified` for a bot) only while the organization is verified and active and
 Peachy has approved the account's current handle and name. The badge says
 who runs the account, not that Peachy checked it.
+
+The server refuses a look-alike name: a name an organization, one of its
+accounts, a bot or a community shows that reads as another verified
+organization's name, a held brand handle or a brand word, unless that brand
+is held for the very organization that owns it. A community's name is also
+held to the product's own name, which is held for Peachy's own organization
+(`@peachy`). A community a person owns may use the names held for any active
+organization that person owns or administers.
 
 ### Posting and hosting as an account
 
@@ -1103,7 +1201,8 @@ serves that person; the person's devices treat each of its bots as blocked.
 ### Limits
 
 An organization holds at most 3 public accounts unless Peachy raises it. A
-person holds at most 3 bots in development and 3 published ones.
+person holds at most 3 bots in development and 3 published ones, listed and
+unlisted together.
 
 ### Where messages go
 

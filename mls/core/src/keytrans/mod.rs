@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Key transparency on the client: the core's doors over `peachy-keytrans`
-//! (the key transparency design).
+//! (docs/transparency.md §What a client checks).
 //!
 //! The core verifies; it never fetches. Each door takes and returns bytes or
 //! JSON, and the client's networking carries the requests to the log's
@@ -25,13 +25,13 @@
 //!   Welcome's committer only) refuse a proven mismatch
 //!   ([`crate::CredentialRejection::NotInLog`]): a key the log shows was
 //!   replaced after this device verified it, or a closed account, while this
-//!   device's view is not at fault (the key transparency design).
+//!   device's view is not at fault (docs/transparency.md §Require).
 //!   Everything else is seated unverified, and pins are as in `Compare`.
 //!   Development builds run it; production stays `Compare` until KT-R4
-//!   (the key transparency design).
+//!   (docs/transparency.md §Modes).
 //!
 //! A received commit never refuses, in any mode
-//! (the key transparency design).
+//! (docs/transparency.md §A contact's keys).
 //!
 //! A build whose pinned configuration has no set for the server it talks to
 //! (the development set, in a build without the `development-keys` feature)
@@ -44,8 +44,8 @@
 //! `no_log` (it holds no entry yet) keeps the client there, and only there:
 //! a log never empties, so once this client has verified a head, `no_log`
 //! in answer to a head request is a fault like any other head that fails
-//! (the key transparency design), not a wait a server can claim forever.
-//! Findings of the self-check (the key transparency design) wait one
+//! (docs/transparency.md §Tree heads), not a wait a server can claim forever.
+//! Findings of the self-check (docs/transparency.md §Your own account) wait one
 //! step longer, for this device to have verified its own account label once
 //! (`ready` in the JSON the doors return); before that, a failure is not a
 //! finding, `log_fault` included.
@@ -100,7 +100,7 @@ pub use seats::{KT_HEALTHY_HEAD_MS, KT_SEAT_D30_MS, KT_STALE_UNVERIFIED_MS};
 /// How long a search this device made proves an order's signer, from the
 /// log time it answered under: one reasonable monitoring window, the cadence
 /// owners check their own accounts at. Authority needs proof
-/// (the key transparency design); after it the pair is
+/// (docs/transparency.md §A contact's keys and §Require); after it the pair is
 /// searched again.
 pub(crate) const SIGNER_PROOF_MAX_AGE_MS: u64 =
     peachy_keytrans::profile::params::REASONABLE_MONITORING_WINDOW_MS;
@@ -167,7 +167,7 @@ pub enum KtStatus {
     /// log left out, or a record read while the view is at fault. Seated in
     /// every mode.
     Unverified = 1,
-    /// The proven mismatch (the key transparency design): proofs this
+    /// The proven mismatch (docs/transparency.md §Require): proofs this
     /// device verified show the account closed, or this account key
     /// replaced after this device verified it, and its view is not at fault.
     /// The one status a `Require` door refuses.
@@ -234,7 +234,7 @@ impl crate::Client {
     ///
     /// The first time the mode in force is `Require`, the store records it
     /// once, with every key it pins then as predating `Require`
-    /// (the key transparency design, "Authority needs proof"); a
+    /// (docs/transparency.md §Require, "Authority needs proof"); a
     /// mode set later, a wipe or a sign-out does not clear that mark.
     /// A mark that cannot be written leaves the mode as it was, and fails.
     pub fn set_kt_mode(&mut self, mode: KtMode, server: &str) -> Result<()> {
@@ -301,7 +301,7 @@ impl crate::Client {
     }
 
     /// The request that refreshes this client's view of the log: a
-    /// `KtDistinguished` request (the key transparency design), as
+    /// `KtDistinguished` request (docs/transparency.md §Tree heads), as
     /// `KtRequest` bytes.
     pub fn kt_head_request(&self) -> Result<Vec<u8>> {
         let (config, store) = self.kt_on()?;
@@ -316,7 +316,7 @@ impl crate::Client {
     }
 
     /// Verify the answer to [`Self::kt_head_request`] and keep it
-    /// (the key transparency design). Returns JSON:
+    /// (docs/transparency.md §Tree heads). Returns JSON:
     ///
     /// ```json
     /// {"outcome": "ok" | "not_ready" | "log_fault" | "need_auditor_key" |
@@ -347,8 +347,8 @@ impl crate::Client {
     ///
     /// `not_ready_too_long`, under `Require` only: this device has asked for
     /// a head for 7 days (`max_auditor_lag`) and every answer ended not
-    /// ready or waiting for the auditor's key (the key transparency design,
-    /// "A device that cannot get ready"). It needs no verified head
+    /// ready or waiting for the auditor's key (docs/transparency.md
+    /// §Require, "A device that cannot get ready"). It needs no verified head
     /// and no ready self-check. The outcome repeats while the device stays
     /// there; its finding, `{"kind": "not_ready_too_long", "atMs", "sinceMs"}`,
     /// comes once, and is shown once with `log_fault`'s copy. Doors never
@@ -362,14 +362,15 @@ impl crate::Client {
     /// "reason": "owner_check_stale"}`, in every mode, while it lasts: this
     /// device holds evidence its account is in the log (it verified its own
     /// account label, or its own proof), and no self-check pass has verified
-    /// for two days while heads verify (the key transparency design,
+    /// for two days while heads verify (docs/transparency.md §Your own account,
     /// "A check that cannot finish"). Like `not_ready_too_long` it does not
     /// wait for `ready`; the clients show it at once, once per run. The
     /// next pass that verifies ends it.
     ///
     /// `rechecked`, on `ok`: how many bundles that waited for a head
     /// (`need_head`, `need_auditor_key`) verified against this one; when it
-    /// is not zero, read the statuses again (the key transparency design).
+    /// is not zero, read the statuses again (docs/transparency.md
+    /// §The in-band writer).
     ///
     /// `need_auditor_key`: the head is signed for the attested auditor under
     /// a key this client has not accepted; read it from its host, hand it
@@ -411,7 +412,7 @@ impl crate::Client {
         with_auditors(&answer, &config, &store.client_state()?)
     }
 
-    /// THE 7-DAY MARK (the key transparency design, "A device that
+    /// THE 7-DAY MARK (docs/transparency.md §Require, "A device that
     /// cannot get ready"), under `Require` only: an ask that ended not ready
     /// or waiting for the auditor's key sets the mark if none is set, and
     /// once it is `max_auditor_lag` old this returns since when. `Compare`
@@ -500,7 +501,7 @@ impl crate::Client {
                 // Accepted with the live slot not fresh, and signed for a key
                 // no slot carries: read the live auditor's key, in the
                 // background, through the same doors `need_auditor_key`
-                // sends a client to (the key transparency design).
+                // sends a client to (docs/transparency.md §Tree heads).
                 // An accepted live key the log signed under is only behind,
                 // not unknown: nothing to read.
                 let live_stale = config.live_slot().is_some_and(|i| {
@@ -540,7 +541,7 @@ impl crate::Client {
 
     /// Hold the attested auditor's key, read by the client from the attested
     /// host's `/healthz/config` after verifying its attestation
-    /// (the key transparency design), as PENDING: no head is verified
+    /// (docs/transparency.md §The auditor), as PENDING: no head is verified
     /// with it until [`Self::kt_apply_auditor_check`] has shown it logged under
     /// the `k` label (the second condition the design sets on an auditor's key).
     /// One key is pending at a time; a new one replaces it, and a key already
@@ -616,7 +617,7 @@ impl crate::Client {
     /// the verified value is an auditor instance with that start position.
     ///
     /// Under `Require`, an answer that ends anything but `ok` sets the 7-day
-    /// mark if none is set (the key transparency design); the next
+    /// mark if none is set (docs/transparency.md §Require); the next
     /// head ask reports it once it is due.
     pub fn kt_apply_auditor_check(&mut self, request: &[u8], response: &[u8]) -> Result<String> {
         self.synced(|client| {
@@ -758,7 +759,7 @@ impl crate::Client {
     /// The gate that opens an owner's request about its own account label:
     /// the account identity key while the device holds it, else (and with
     /// `sign`, always) a signature by this device's key over the request
-    /// (the key transparency design). A signature also opens the
+    /// (docs/transparency.md §The search gates). A signature also opens the
     /// owner's search of its own phone label.
     fn kt_account_gate(&self, query: &KtQuery, sign: bool) -> Result<KtGate> {
         if !sign {
@@ -856,7 +857,7 @@ impl crate::Client {
 }
 
 /// One finding of the self-check or of a head
-/// (the key transparency design), as the doors return it.
+/// (docs/transparency.md §Your own account), as the doors return it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Finding {
@@ -999,7 +1000,7 @@ impl Report {
 }
 
 /// A head door's answer with the auditor set it was judged under
-/// (the key transparency design): `"auditorSet": n` and, per
+/// (docs/transparency.md §Tree heads): `"auditorSet": n` and, per
 /// slot of the set, `{"id", "fresh"}`, with the `treeSize` and `timestampMs`
 /// of the auditor head it was fresh with in the view this device keeps.
 /// Additive keys: a reader that knows none of them reads the answer as
@@ -1030,7 +1031,7 @@ fn with_auditors(answer: &str, config: &KtConfig, state: &ClientState) -> Result
     Ok(out.to_string())
 }
 
-/// THE DEVICE'S OWN LOG (the key transparency design), at an accepted
+/// THE DEVICE'S OWN LOG (docs/transparency.md §Tree heads), at an accepted
 /// head: `auditor_behind` (the set, the slot's id, since when) the first
 /// time a slot that was fresh is not, and `auditor_back` when it is fresh
 /// again. Not a finding and never shown: the head met its quorum. A slot

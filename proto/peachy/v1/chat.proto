@@ -105,7 +105,7 @@ message StartPhoneVerificationResponse {
 }
 
 message VerifyPhoneRequest {
-  reserved 4;
+  reserved 4, 6 to 8;
   string phone = 1;
   string code = 2;
 
@@ -116,6 +116,12 @@ message VerifyPhoneRequest {
   // disclosure: a confirmed code then records consent to event text messages. A
   // messaging client leaves it false.
   bool event_rsvp = 5;
+
+  // This client can wait for another of the person's devices to approve it while
+  // the registration lock is on. On a locked account the challenge then may carry
+  // a waiting login (RegistrationLockChallenge.approval_session_token). Ignored
+  // for an account without a standing lock. See docs/identity.md.
+  bool wait_for_approval = 9;
 }
 
 message VerifyPhoneResponse {
@@ -128,8 +134,10 @@ message VerifyPhoneResponse {
   bool needs_display_name = 3;
 
   // The code was valid, the account has the registration lock (a PIN) on, and no
-  // session was minted. Unlocking is not in the published proto; the person
-  // signs in on an official app, or waits for the lock to lapse.
+  // session was minted. Unlocking is not in the published proto; a client that
+  // sent wait_for_approval may be approved by another of the person's devices,
+  // and otherwise the person signs in on an official app, or waits for the lock
+  // to lapse.
   RegistrationLockChallenge registration_lock = 5;
 }
 
@@ -309,7 +317,7 @@ message StepDeviceLinkRequest {
 message StepDeviceLinkResponse {}
 
 message RegisterDeviceRequest {
-  reserved 4, 12;
+  reserved 4;
   string install_id = 1;
   string platform = 2;
 
@@ -353,10 +361,14 @@ message RegisterDeviceRequest {
   // Send it on every registration. See docs/identity.md, "Taking over a row".
   bytes key_proof = 10;
   bytes restore_lock_token = 11;
+
+  // True when the caller reads kt_position: a registration that changes what the
+  // key transparency log holds for the account then waits up to 5 seconds for its
+  // entry. See docs/transparency.md, The server's side.
+  bool want_kt_position = 12;
 }
 
 message RegisterDeviceResponse {
-  reserved 8;
   Device device = 1;
 
   // The Peachy device credential binding this key to the account, a compact
@@ -376,6 +388,10 @@ message RegisterDeviceResponse {
   bool pin_restored = 5;
   repeated bytes pin_restore_signed_out_keys = 6;
   repeated bytes pin_restore_signed_out_certificates = 7;
+
+  // The key transparency log entry that holds this device's account value, when
+  // the caller asked and the entry was appended in time. Unset is normal.
+  optional uint64 kt_position = 8;
 }
 
 message ListDevicesRequest {}
@@ -481,6 +497,18 @@ message RegistrationLockChallenge {
 
   // How long until the lock lapses on its own (seven days after the account was last active).
   int64 time_remaining_ms = 2;
+
+  // A waiting login, set only for a VerifyPhoneRequest with wait_for_approval and
+  // only when a live, certified device of the account could approve this one;
+  // empty otherwise. A bearer token that may call only RegisterDevice,
+  // ListDevices, KeyPackagePoolStatus, StepDeviceLink, FetchAccountKey and
+  // SignOut; anything else is permission_denied. An approval of the device it
+  // registers makes it an ordinary session. It lapses after 7 days unapproved.
+  // See docs/identity.md.
+  string approval_session_token = 6;
+
+  // With approval_session_token: the account's own user.
+  User user = 7;
 }
 
 // One KeyPackage as its device publishes it: TLS-serialized bytes the server stores without reading.
@@ -498,11 +526,28 @@ message MlsKeyPackage {
 }
 
 message PublishKeyPackagesRequest {
-  reserved 3 to 4;
-
   // The caller's own unrevoked device, registered under the calling session and approved for the account.
   string device_id = 1;
   repeated MlsKeyPackage key_packages = 2;
+
+  // This device's current proof bundle (docs/transparency.md, The proof bundle), at
+  // most 65,535 bytes, for its own account and device key. The server keeps the
+  // last one per device and hands it out with each of the device's packages. With
+  // no packages it only replaces the kept proof; empty leaves it.
+  bytes transparency_proof = 3;
+
+  // True when the caller answers failed_precondition with peachy-refusal:
+  // kt-proof-required by fetching its proof (KtProof) and publishing again. See
+  // docs/transparency.md, Publishing a proof.
+  bool kt_proof_retry = 4;
+
+  // Delete every unconsumed ordinary package of this device that this call does
+  // not carry, in the same write. Set it once your client advertises a different
+  // set of capabilities, so packages minted under the set it advertised before are
+  // no longer handed out. Needs at least one ordinary package in the call
+  // (invalid_argument otherwise); taken packages and the last-resort rule are
+  // unchanged. See docs/delivery.md, Publish.
+  bool replace_pool = 5;
 }
 
 message PublishKeyPackagesResponse {
@@ -512,6 +557,10 @@ message PublishKeyPackagesResponse {
   // The device's unconsumed ordinary pool after this call.
   uint32 available = 2;
   bool has_last_resort = 3;
+
+  // True when the call set replace_pool and the server honored it. A server that
+  // predates the field answers false: publish with it again later.
+  bool replaced = 4;
 }
 
 message FetchKeyPackagesRequest {
@@ -532,7 +581,7 @@ message FetchKeyPackagesRequest {
 }
 
 message FetchedKeyPackage {
-  reserved 7 to 8;
+  reserved 7;
   string user_id = 1;
   string device_id = 2;
   uint32 ciphersuite = 3;
@@ -542,6 +591,11 @@ message FetchedKeyPackage {
   // The device's pool was empty and this is its last-resort package. The add still
   // works; the owner's devices should replenish.
   bool used_last_resort = 6;
+
+  // The publishing device's current proof bundle, as it last sent it; empty when it
+  // sent none. Unaltered by the server: verify it (docs/transparency.md, The proof
+  // bundle).
+  bytes transparency_proof = 8;
 }
 
 message FetchKeyPackagesResponse {
@@ -569,6 +623,56 @@ message FetchKeyPackagesAnonymousRequest {
 message FetchKeyPackagesAnonymousResponse {
   repeated FetchedKeyPackage key_packages = 1;
   repeated string devices_without_packages = 2;
+}
+
+message KtDistinguishedRequest {
+  // A KtRequest, at most 8,192 bytes (docs/transparency.md, The rpcs).
+  bytes request = 1;
+}
+
+message KtDistinguishedResponse {
+  // A KtResponse, at most 1 MiB (docs/transparency.md, The rpcs).
+  bytes response = 1;
+}
+
+message KtSearchRequest {
+  // A KtRequest, at most 8,192 bytes.
+  bytes request = 1;
+}
+
+message KtSearchResponse {
+  // A KtResponse, at most 1 MiB.
+  bytes response = 1;
+}
+
+message KtMonitorRequest {
+  // A KtRequest, at most 8,192 bytes.
+  bytes request = 1;
+}
+
+message KtMonitorResponse {
+  // A KtResponse, at most 1 MiB.
+  bytes response = 1;
+}
+
+message KtProofRequest {
+  // A KtRequest, at most 8,192 bytes.
+  bytes request = 1;
+}
+
+message KtProofResponse {
+  // A KtResponse, at most 1 MiB.
+  bytes response = 1;
+}
+
+message KtProofUpdateRequest {
+  // A KtRequest, at most 8,192 bytes.
+  bytes request = 1;
+}
+
+message KtProofUpdateResponse {
+  // A KtResponse, at most 1 MiB.
+  bytes response = 1;
 }
 
 message ListPeopleDevicesRequest {
@@ -1848,6 +1952,29 @@ service ChatService {
   // account all answer permission_denied. A deleted account passes with any key
   // and gets an empty handout.
   rpc FetchKeyPackagesAnonymous(FetchKeyPackagesAnonymousRequest) returns (FetchKeyPackagesAnonymousResponse);
+
+  // SESSIONLESS. Key transparency: the log's distinguished entries and a full tree
+  // head (op distinguished). Names no account. See docs/transparency.md, The rpcs.
+  rpc KtDistinguished(KtDistinguishedRequest) returns (KtDistinguishedResponse);
+
+  // SESSIONLESS. Key transparency: a search for one label (op search), answered
+  // only past its gate, else the constant not_found. See docs/transparency.md, The
+  // rpcs and The search gates.
+  rpc KtSearch(KtSearchRequest) returns (KtSearchResponse);
+
+  // SESSIONLESS. Key transparency: monitoring and an owner's own label (ops
+  // contact_monitor, owner_init, owner_monitor and update). See
+  // docs/transparency.md, The rpcs.
+  rpc KtMonitor(KtMonitorRequest) returns (KtMonitorResponse);
+
+  // SESSIONLESS. Key transparency: this device's own transparency proof (op proof),
+  // the credential and device proof a proof bundle is built from. See
+  // docs/transparency.md, The proof bundle.
+  rpc KtProof(KtProofRequest) returns (KtProofResponse);
+
+  // SESSIONLESS. Key transparency: the update that completes a provisional proof
+  // (op proof_update). See docs/transparency.md, The rpcs.
+  rpc KtProofUpdate(KtProofUpdateRequest) returns (KtProofUpdateResponse);
 
   // The device ids a sealed send to each named account reaches, without spending
   // a KeyPackage: the same devices FetchKeyPackages would hand a package each.

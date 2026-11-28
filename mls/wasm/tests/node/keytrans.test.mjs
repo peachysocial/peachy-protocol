@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The key transparency doors through the BUILT package
-// (the key transparency design). What they verify is the core's
+// (docs/transparency.md §The core's doors). What they verify is the core's
 // (mls/core/tests/keytrans_*.rs); this holds that each door reaches
 // JavaScript as the web client calls it: the mode is a number that comes
 // back, a code that names no mode throws with nothing changed, the read

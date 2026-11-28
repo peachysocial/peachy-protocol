@@ -2,7 +2,7 @@
 # Device identity
 
 **Status:** describes the protocol as implemented by the `peachy-protocol`
-0.3.0 release. **Revision:** 3, 2026-11-26. **Editor:** Peachy Social, Inc.
+0.3.0 release. **Revision:** 4, 2026-11-26. **Editor:** Peachy Social, Inc.
 
 This document specifies who a Peachy client is: how a person signs in, how
 each install registers a device key, the server-signed `pdc1` credential an
@@ -28,7 +28,7 @@ Peachy keeps three things apart. A client MUST NOT use one in place of another.
 | Thing | What it is | Created by | Ended by |
 |---|---|---|---|
 | Account | One person. Its key is the **actor id**, a UUID (`User.id`). The actor id is never shown to people. | `VerifyPhone` on a new phone number | Not in the published rpc set |
-| Session | One login: an opaque bearer token. | `VerifyPhone` | `SignOut`, `RevokeSession`, `RevokeDevice`, `ClaimSoleDevice`, a PIN restore, [Idle linked devices](#idle-linked-devices) |
+| Session | One login: an opaque bearer token. | `VerifyPhone`, `UnlockRegistration` | `SignOut`, `RevokeSession`, `RevokeDevice`, `ClaimSoleDevice`, a PIN restore, [Idle linked devices](#idle-linked-devices) |
 | Device | One install's Ed25519 key pair. The private half never leaves the install. | `RegisterDevice` | `RevokeDevice`, `ClaimSoleDevice`, a PIN restore, [Idle linked devices](#idle-linked-devices) |
 
 Four keys are involved:
@@ -58,7 +58,10 @@ Sign-in is by phone number and a one-time code.
      are `resource_exhausted`.
    - `registration_lock` is set when the account's registration lock is on
      and has not lapsed. No session is minted, and the code is spent; the
-     sign-in finishes with [UnlockRegistration](#unlockregistration).
+     sign-in finishes with [UnlockRegistration](#unlockregistration), or, for
+     a client that sent `wait_for_approval = true`, with an approval from
+     another of the person's devices
+     ([Waiting for approval under the lock](#waiting-for-approval-under-the-lock)).
 
 Every other rpc carries the token as an HTTP header:
 
@@ -86,6 +89,8 @@ proto, and `RegistrationLockChallenge` carries only:
 |---|---|
 | `ticket` | Stands in for the spent code for 30 minutes. A new challenge for the account deletes every older ticket. |
 | `time_remaining_ms` | How long until the lock lapses on its own (below). |
+| `approval_session_token` | A waiting login, or empty ([Waiting for approval under the lock](#waiting-for-approval-under-the-lock)). |
+| `user` | With `approval_session_token`: the account's own `User`. |
 
 A person whose lock stands signs in on an official app, or waits for the
 lock to lapse. A login that unlocks the lock is marked as a PIN restore, so
@@ -100,6 +105,51 @@ signing out or removing devices. The count runs from the start of that UTC
 day, so the lock can lapse a little over six days after the last call. Once
 lapsed, the next `VerifyPhone` switches the lock off and mints a session; the
 PIN and its vault backup stay, and only the PIN opens them.
+
+### Waiting for approval under the lock
+
+The lock stops a sign-in code alone from becoming a device. It does not stop
+the person adding a device of their own: as on an unlocked account, another
+of their devices may approve the new one
+([Letting a new device in](#letting-a-new-device-in)).
+
+A client that can wait sends `VerifyPhone { ..., wait_for_approval: true }`.
+On a locked account with at least one live, certified device, the challenge
+then also carries `approval_session_token`, a **waiting login**, and `user`.
+The ticket is still there, so the client can offer the PIN as well. A client
+that does not send the flag gets the challenge alone, and an account with no
+device that could approve gets no waiting login.
+
+A waiting login is a bearer token like any session, with these limits:
+
+| May call | For |
+|---|---|
+| `RegisterDevice` | Its own new install, which goes `pending` and is announced to the account's devices as any new device is. |
+| `ListDevices` | The approver's name and key, and the two-digit exchange. |
+| `KeyPackagePoolStatus` | Which of the account's devices published key packages: the approver predicate. |
+| `StepDeviceLink` | Its own nonce and link key, as the waiting device only. |
+| `FetchAccountKey` | The box sealed to its own row, once approved. |
+| `SignOut` | Giving up. |
+
+Every other rpc is `permission_denied`, the event stream included, and a
+call that only varies by caller reads it as anonymous. It cannot read or send
+a conversation, read or write the account store, call `PinVault`,
+`GetRegistrationLock` or `ClaimSoleDevice`, register a push token, or take a
+row another login registered.
+
+`RegisterDevice` takes its account certificate **only on an approval** for
+its own row and key by a live, certified device
+([Who may certify](#who-may-certify)). It never pins an identity key, is never
+the account's only device, never counts as a PIN restore and never takes the
+browser-only hatch. That certified registration ends the wait: from then on the
+token is an ordinary session, nothing was restored from the PIN, and no
+device or session is signed out.
+
+A waiting login is not account activity: it never moves the lock's day, so it
+neither keeps the lock standing nor makes it lapse. It lapses after 7 days
+unapproved (then `unauthenticated`), and it ends when the account gets a newer
+waiting login, when `UnlockRegistration` succeeds for the account, or when
+the pending install is revoked.
 
 ## Registering a device
 
@@ -1827,9 +1877,11 @@ a non-extractable key. Any script that runs in its page can use them
 What this document trusts:
 
 - **The server vouches for devices.** It issues every credential and
-  vouches for the first sight of an account's identity key. Comparing
-  security codes ([The security code](#the-security-code)) is the check that
-  does not rest on it.
+  vouches for the first sight of an account's identity key. It publishes
+  what it vouches for in the key transparency log, which the account's own
+  devices watch ([Key transparency](transparency.md)). Comparing security
+  codes ([The security code](#the-security-code)) is the check that does
+  not rest on it.
 - **The account certificate does not name its account or its kind.** Which
   account a certified device belongs to, and whether it is a bot's, is the
   server's word ([The account identity key](#the-account-identity-key)).

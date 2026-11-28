@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! The profile's four label kinds
-//! (the key transparency design). Each label starts
+//! (docs/transparency.md §The account label, §The handle label, §The phone label, §The auditor). Each label starts
 //! with a one-byte kind, so the spaces cannot collide.
 
 use crate::error::{Error, Result};
@@ -22,25 +22,25 @@ pub const MAX_HANDLE_BYTES: usize = 254;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Label {
     /// `0x61 || actor_id`: the account's keys
-    /// (the key transparency design).
+    /// (docs/transparency.md §The account label).
     Account {
         /// `users.actor_id`, the UUID's 16 raw bytes.
         actor_id: [u8; 16],
     },
     /// `0x68 || handle`: who holds a handle
-    /// (the key transparency design).
+    /// (docs/transparency.md §The handle label).
     Handle {
         /// The handle as the server stores it: lowercase UTF-8, no `@`.
         handle: String,
     },
     /// `0x70 || phone_lookup`: who holds a phone number, under its blind
-    /// index (the key transparency design).
+    /// index (docs/transparency.md §The phone label).
     Phone {
         /// The 32-byte keyed blind index of the E.164 number.
         lookup: [u8; 32],
     },
     /// `0x6B || instance_key`: one of the auditor's instances
-    /// (the key transparency design).
+    /// (docs/transparency.md §The auditor).
     AuditorInstance {
         /// The instance's Ed25519 public key.
         instance_key: [u8; 32],

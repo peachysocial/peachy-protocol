@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! THE IN-BAND WRITER (the key transparency design).
+//! THE IN-BAND WRITER (docs/transparency.md §The in-band writer).
 //!
 //! The gates first: a build that does not list `peachy_kt_proofs`, the flag
 //! off, or key transparency off, gets today's Welcome and no `kt` key. Then

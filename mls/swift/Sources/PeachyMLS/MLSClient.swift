@@ -1507,6 +1507,42 @@ public final class MLSClient: @unchecked Sendable {
         return OpenedEnvelope(groupId: groupId, kind: kind, inner: innerBytes)
     }
 
+    /// A group link's finished preview (its inner bytes) with the group's
+    /// refusal block written in, from the group's state `meta`
+    /// (docs/sealed-messages.md §The refusal list): the same bytes when the state
+    /// carries no `lb`. Every preview writer passes its preview through here
+    /// before sealing it.
+    public static func linkPreviewWithBlock(_ inner: Data, meta: Data) throws -> Data {
+        var buffer = PeachyMlsBuffer()
+        try withBytes(inner) { bytes, length in
+            try withBytes(meta) { metaBytes, metaLength in
+                try checkStatus(
+                    peachy_mls_link_preview_with_block(bytes, length, metaBytes, metaLength, &buffer)
+                )
+            }
+        }
+        return takeData(&buffer)
+    }
+
+    /// Whether a group link's opened preview refuses the account whose HELD
+    /// account key is `accountKey` (32 or 64 bytes): its refusal block holds
+    /// this account's tag (docs/sealed-messages.md §The refusal list).
+    /// False for anything that does not read.
+    public static func linkBanTest(accountKey: Data, groupID: Data, previewInner: Data) throws -> Bool {
+        var banned = false
+        try withBytes(accountKey) { key, keyLength in
+            try withBytes(groupID) { group, groupLength in
+                try withBytes(previewInner) { inner, innerLength in
+                    try checkStatus(
+                        peachy_mls_link_ban_test(
+                            key, keyLength, group, groupLength, inner, innerLength, &banned)
+                    )
+                }
+            }
+        }
+        return banned
+    }
+
     /// Open an envelope against every group this device holds.
     ///
     /// `nil` when none opens it — a conversation this device left, a tampered
@@ -2685,6 +2721,42 @@ public final class MLSClient: @unchecked Sendable {
                                 meta, metaLength, &commit)
                         )
                     }
+                }
+            }
+            return CommitBundle(
+                commit: takeData(&commit),
+                welcome: nil,
+                epoch: try stagedEpoch(handle, groupID)
+            )
+        }
+    }
+
+    /// Take out expired leaves (docs/bots.md §An expired device):
+    /// ONE commit carrying the Removes of `leaves` and the group's state with
+    /// each one's person added to `aw`. Every leaf must be a person's, not
+    /// this device's own, and lack 0xF1AB; any member may commit it. A key
+    /// that no longer matches throws `noSuchMember` with nothing staged.
+    ///
+    /// **Staged, not adopted** — see ``mergePendingCommit(groupID:)``.
+    public func groupRemoveLaggingLeaves(groupID: Data, leaves: [LeafToRemove]) throws -> CommitBundle {
+        var list = Data()
+        func put(_ value: UInt32) {
+            withUnsafeBytes(of: value.bigEndian) { list.append(contentsOf: $0) }
+        }
+        put(UInt32(leaves.count))
+        for leaf in leaves {
+            put(leaf.leafIndex)
+            put(UInt32(leaf.expectedLeafKey.count))
+            list.append(leaf.expectedLeafKey)
+        }
+        return try locked { handle in
+            var commit = PeachyMlsBuffer()
+            try withBytes(groupID) { group, groupLength in
+                try withBytes(list) { bytes, bytesLength in
+                    try check(
+                        peachy_mls_group_remove_lagging_leaves(
+                            handle, group, groupLength, bytes, bytesLength, &commit)
+                    )
                 }
             }
             return CommitBundle(
@@ -4175,7 +4247,7 @@ public final class MLSClient: @unchecked Sendable {
         return code.flatMap(OwnDeviceStanding.init(rawValue:)) ?? .offChain
     }
 
-    // MARK: - Key transparency (the key transparency design)
+    // MARK: - Key transparency (docs/transparency.md §The core's doors)
     //
     // The core verifies and never fetches: each request door returns the
     // bytes the app posts to the log's sessionless rpcs, and each apply door
@@ -4224,7 +4296,7 @@ public final class MLSClient: @unchecked Sendable {
     }
 
     /// The request that refreshes this client's view of the log
-    /// (the key transparency design): the bytes to post. Keep them for
+    /// (docs/transparency.md §Tree heads): the bytes to post. Keep them for
     /// ``ktApplyHead(request:response:)``.
     public func ktHeadRequest() throws -> Data {
         try locked { handle in
@@ -4241,7 +4313,7 @@ public final class MLSClient: @unchecked Sendable {
     /// auditor's key answers `not_ready_too_long` (no verified head or ready
     /// self-check needed), with its finding
     /// (`{"kind": "not_ready_too_long"}`) once: show that once with
-    /// `log_fault`'s copy (the key transparency design).
+    /// `log_fault`'s copy (docs/transparency.md §Require).
     public func ktApplyHead(request: Data, response: Data) throws -> String {
         try locked { handle in
             var buffer = PeachyMlsBuffer()
@@ -4254,7 +4326,7 @@ public final class MLSClient: @unchecked Sendable {
         }
     }
 
-    /// Hold the attested auditor's key (the key transparency design):
+    /// Hold the attested auditor's key (docs/transparency.md §The auditor):
     /// the 32 bytes the app read from the attested host's `/healthz/config`
     /// after verifying its attestation, and from nowhere else. It is PENDING:
     /// no head is verified with it until
@@ -4268,7 +4340,7 @@ public final class MLSClient: @unchecked Sendable {
     }
 
     /// The request that checks the pending auditor key is logged under the
-    /// `k` label (the key transparency design): the bytes to post to the
+    /// `k` label (docs/transparency.md §The auditor): the bytes to post to the
     /// `KtSearch` rpc, empty when no key is pending. Keep them for
     /// ``ktApplyAuditorCheck(request:response:)``.
     public func ktAuditorCheckRequest() throws -> Data {
@@ -4295,7 +4367,7 @@ public final class MLSClient: @unchecked Sendable {
     }
 
     /// The next requests of this account's self-check
-    /// (the key transparency design) for the facts in `inputJSON`, as
+    /// (docs/transparency.md §Your own account) for the facts in `inputJSON`, as
     /// JSON. An empty list: nothing to ask.
     public func ktSelfCheckRequest(inputJSON: String) throws -> String {
         try locked { handle in
@@ -4309,7 +4381,7 @@ public final class MLSClient: @unchecked Sendable {
 
     /// Verify the log's answers to ``ktSelfCheckRequest(inputJSON:)``'s
     /// requests (`exchangeJSON`) for the same `inputJSON`: the self-check's
-    /// outcome as JSON (the key transparency design's table).
+    /// outcome as JSON (docs/transparency.md §Your own account, its table).
     public func ktApplySelfCheck(inputJSON: String, exchangeJSON: String) throws -> String {
         try locked { handle in
             var buffer = PeachyMlsBuffer()
@@ -4323,7 +4395,7 @@ public final class MLSClient: @unchecked Sendable {
     }
 
     /// The request for this device's own transparency proof
-    /// (the key transparency design). Keep it for
+    /// (docs/transparency.md §Your own proof). Keep it for
     /// ``ktApplyProof(request:response:)``.
     public func ktProofRequest() throws -> Data {
         try locked { handle in
@@ -4372,7 +4444,7 @@ public final class MLSClient: @unchecked Sendable {
     }
 
     /// Verify every bundle of a proof set (a transcript frame's `kt` key,
-    /// base64-decoded; the key transparency design) as
+    /// base64-decoded; docs/transparency.md §Proofs in frames) as
     /// ``ktReceiveProof(_:)`` verifies one. A JSON array of the results in the
     /// set's order: empty for bytes that are no set this build reads. A set
     /// never decides whether a message is shown.
@@ -4392,7 +4464,7 @@ public final class MLSClient: @unchecked Sendable {
     /// `"version": n`, a fixed-version search under the same gate: the
     /// asked-for check sends one for the version before, when the account
     /// search answered another key or a closed account
-    /// (the key transparency design).
+    /// (docs/transparency.md §Require).
     public func ktSearchRequest(labelJSON: String) throws -> Data {
         try locked { handle in
             var buffer = PeachyMlsBuffer()
@@ -4418,7 +4490,7 @@ public final class MLSClient: @unchecked Sendable {
     }
 
     /// What the log is known to say about `deviceId` under `deviceKey`, of
-    /// `actorId` under `accountKey` (the key transparency design), as
+    /// `actorId` under `accountKey` (docs/transparency.md §A contact's keys), as
     /// JSON: `{"state": "verified" | "unverified" | "not_in_log" | "not_ready",
     /// "checkedAtMs"?: n, "asOfMs"?: n, "unpublished"?:
     /// true}`. `not_ready` while key transparency is off.
@@ -4426,7 +4498,7 @@ public final class MLSClient: @unchecked Sendable {
     /// speaks for; a `verified` result reads `unverified` from 7 days after
     /// its `asOfMs`. `not_in_log` is the proven mismatch only (the account
     /// closed, or this key replaced after this device verified it;
-    /// the key transparency design). `unpublished` rides on
+    /// docs/transparency.md §Require). `unpublished` rides on
     /// `unverified`: the log left this device out of the account's set, or
     /// its logged certificate does not verify. Throws only for a closed
     /// client.
@@ -4464,7 +4536,7 @@ public final class MLSClient: @unchecked Sendable {
         }
     }
 
-    /// Take the door tallies (the key transparency design, "What is
+    /// Take the door tallies (docs/transparency.md §Require, "What is
     /// measured") and zero them in the same write, as JSON: `{"counts":
     /// [{"name", "props", "n"}]}`, one entry per tally that is not zero, each
     /// an event name, its fixed words and its count. No actor, group, device,
@@ -4492,7 +4564,7 @@ public final class MLSClient: @unchecked Sendable {
     }
 
     /// The `kt` value for the transcript frame about to be sealed into
-    /// `groupID` (the key transparency design), as JSON: `{"kt":
+    /// `groupID` (docs/transparency.md §The in-band writer), as JSON: `{"kt":
     /// "<standard base64 of a proof set>"}`, or `{}` to write no `kt` key.
     /// Write the string unchanged as the frame's `kt`, and once the server has
     /// taken the send hand the same string to
@@ -4514,7 +4586,7 @@ public final class MLSClient: @unchecked Sendable {
     /// device ids the send named and the server took (as a send lists its
     /// recipients), or `nil` for every leaf of the group; what the set
     /// carried stays owed to the leaves it did not reach, at most four taken
-    /// sends (the key transparency design). A string that does
+    /// sends (docs/transparency.md §The in-band writer). A string that does
     /// not decode, or a group this client does not hold, changes nothing and
     /// does not throw.
     public func ktFrameProofsSent(groupID: Data, kt: String, recipients: [String]? = nil) throws {
@@ -4912,6 +4984,35 @@ public final class MLSClient: @unchecked Sendable {
                 }
             }
             return takeData(&buffer)
+        }
+    }
+
+    /// The group's next refusal list (its state's `lb`, as JSON text) after
+    /// this admin's device bans `actorID` (docs/sealed-messages.md §The refusal
+    /// list). `meta` is the state as it will be committed, the actor already
+    /// in its `ban`; `keyPackage` is their seat ask's key package, or empty.
+    /// `nil` when no account key reads or the entry would not fit: the ban
+    /// then goes without one. Written only while `groups.link_ban_refusal` is on.
+    public func linkBansAfterBan(
+        groupID: Data, meta: Data, actorID: String, keyPackage: Data = Data()
+    ) throws -> String? {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try withBytes(groupID) { group, groupLength in
+                try withBytes(meta) { metaBytes, metaLength in
+                    try withBytes(keyPackage) { kp, kpLength in
+                        try actorID.withCString { actor in
+                            try check(
+                                peachy_mls_group_link_bans_after_ban(
+                                    handle, group, groupLength, metaBytes, metaLength, actor,
+                                    kp, kpLength, &buffer)
+                            )
+                        }
+                    }
+                }
+            }
+            let data = takeData(&buffer)
+            return data.isEmpty ? nil : String(decoding: data, as: UTF8.self)
         }
     }
 

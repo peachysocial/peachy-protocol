@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! The log's answer to one rpc: a `KtRequest`'s bytes in, a `KtResponse`'s
 //! bytes out (`mls/keytrans/src/profile/rpc.rs`,
-//! the key transparency design), the search gates judged on the way
-//! (the key transparency design).
+//! docs/transparency.md §The rpcs), the search gates judged on the way
+//! (docs/transparency.md §The search gates).
 //!
 //! In order: the bytes are read (another configuration version is answered
 //! `unsupported_config`; bytes that are not a request, or another rpc's
@@ -68,7 +68,7 @@ fn version_of(versions: &[VersionRecord], version: Option<u32>) -> Option<Versio
 
 /// What a proof bundle claims, unverified: its credential's label and its
 /// device entry's key. The host checks a published bundle is the caller's own
-/// (the key transparency design, publishing a proof) before it stores
+/// (docs/transparency.md §The server's side) before it stores
 /// it; whether it verifies is every reader's to judge. Refuses bytes that are
 /// not a bundle under the configuration version and format the log serves.
 pub fn bundle_claim(bytes: &[u8]) -> Result<(Vec<u8>, [u8; 32])> {
@@ -179,7 +179,7 @@ impl KtCore {
     /// greatest version and the one before, of the accounts the label maps
     /// to at the two versions loaded. A signature by one of those devices
     /// opens the owner's own search of its number, findable or not
-    /// (the key transparency design). Loaded for every phone request,
+    /// (docs/transparency.md §The search gates). Loaded for every phone request,
     /// so a request is decided on the same rows whatever its gate.
     fn phone_owner_devices(&self, loaded: &Loaded) -> Result<Vec<DeviceEntry>> {
         let mut out: Vec<DeviceEntry> = Vec::new();

@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 const FIXTURE: &str = include_str!("../../fixtures/keytrans.json");
 
 /// The cases a build must answer before it may hold the production set while
-/// a second auditor signs (the key transparency design): a head that
+/// a second auditor signs (docs/transparency.md §Tree heads): a head that
 /// also names an auditor this build does not carry is judged as the same head
 /// without it, under the development set and under the production shape (one
 /// live slot), and a new live auditor instance's key is still read and
@@ -92,7 +92,7 @@ fn every_keytrans_case_replays_through_the_door() {
     assert!(responses > 30, "the fixture lost its response cases");
     assert!(wire > 80, "the fixture lost its wire cases");
     assert!(skipped > 0, "no prefix_tree case was skipped");
-    // The door's verdict (the key transparency design): every row of
+    // The door's verdict (docs/transparency.md §Require): every row of
     // its table, and a Require door refuses only the proven mismatch.
     assert!(doors.len() >= 12, "the fixture lost its door cases");
     let refused = doors.iter().filter(|(_, door)| door == "refuse").count();

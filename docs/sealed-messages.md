@@ -1093,6 +1093,7 @@ Rules for the proposal:
 | `n` | string | The name ([The name is in the group](#the-name-is-in-the-group)). May be empty. |
 | `t` | string | The topic. Same character rules as `n`, at most 1,000 scalars and 4,000 bytes ([Long topics](#long-topics)). Written only when non-empty. |
 | `a` | object | The group photo ([The group photo](#the-group-photo)). |
+| `d` | string | The description ([The group description](#the-group-description)): the character rules of `t`, line breaks allowed, at most 480 scalars and 1,920 bytes. Written only when non-empty. |
 | `adm` | array | Admins: 1 to 64 distinct actor ids. A group whose `adm`, `pol`, `lk` and `ban` all read is a policy group ([The group's policy](mls-core.md#the-groups-policy)). |
 | `pol` | object | The policy ([Policy](#policy)). |
 | `stk` | array | Stamp keys: 1 to 64 entries `{a, k}`, an admin in `adm` and their account's Ed25519 stamp key for this group (base64url, 32 bytes), computed by the core from the admins' leaves ([The stamp keys are the leaves'](delivery.md#the-stamp-keys-are-the-leaves)). With `pol.meta` of `"adm"` it makes the group governed ([Commit stamps](delivery.md#commit-stamps)). |
@@ -1158,6 +1159,32 @@ A group's topic `t` is at most 1,000 Unicode scalars and 4,000 bytes of
 UTF-8; a reader before 0.3.0 refuses the whole state past 500 scalars or
 1,000 bytes. Every writer carries through a topic another device wrote. `wj`
 stays at 500 scalars and 1,000 bytes.
+
+### The group description
+
+A group's description `d` is what the group says about itself at length:
+what it is for, its rules, its links. It is drawn in the group's info, never
+in a list or a header.
+
+- **The rule.** The character rules of `t` with a line break (U+000A, only)
+  allowed, at most 480 Unicode scalars and 1,920 bytes of UTF-8. A writer
+  trims its ends and refuses, never repairs, one that breaks the rule. Empty
+  is no description, and is written as the key's absence.
+- **Lenient on read.** A `d` that is not a string, or breaks the rule, reads
+  as no description. It never makes the value unreadable, and a writer
+  carries it through like any key it does not mean to change.
+- **Who changes it** is judged like the name: under `pol.meta`, by the same
+  check every member's core runs before a merge
+  ([Only admins edit group info](#only-admins-edit-group-info)).
+- **The row.** A commit that changes it draws "<name> changed the group
+  description.", or "<name> removed the group description." when it takes it
+  away. The row is drawn from commits a device applies, and is not handed in
+  history ([System rows in history](#system-rows-in-history)).
+- **No phase.** A reader before `d` keeps it as a key it does not know, and
+  carries it through its own commits.
+
+Fixtures: `descriptions` and `descriptionReads` in
+`mls/fixtures/formats/group-meta.json`.
 
 ### The name is in the group
 
@@ -1291,6 +1318,38 @@ drops the oldest.
 An implementation that never writes `lk` MUST still carry `lk` and `ban`
 through and honor them when judging commits: an `lk` whose `a` is `any` lets
 any member add, whatever `pol.add` says.
+
+A group may also carry `lb`, its link's refusal list
+([The refusal list](#the-refusal-list)). Policy does not judge it; like any
+unknown key, an implementation MUST carry it through unchanged.
+
+### The refusal list
+
+`lb` lets a banned person's own client refuse the link's preview, while the
+delivery service learns nothing about who is banned. It is
+`{"s": <32 random bytes, 43 unpadded base64url characters>, "b": <unpadded
+base64url of 9-byte entries>}`.
+
+- **An entry** is a 6-byte beacon and a 3-byte check. The beacon is
+  `HKDF-SHA256(ikm = X25519(s, P), salt = group id, info = "peachy link ban
+  v1" || S)` cut to 6 bytes, where `P` is the banned account's identity key
+  mapped to its Montgomery form and `S = X25519(s, 9)`. The check is the
+  first 3 bytes of `SHA-256("peachy link ban entry v1" || actor id ||
+  beacon)`. An entry is live only while its check matches an actor in
+  `ban`, so lifting a ban needs no change to `lb`.
+- **The writer.** An admin's device that bans an actor whose identity key it
+  holds adds their entry, drops dead ones, keeps at most 100, and mints `s`
+  with the first. A ban without an entry is valid.
+- **The block.** A preview writer whose group carries `lb` adds `b` to the
+  preview ([The preview](#the-preview)): `{"s": S, "n": <16 random bytes>,
+  "t": <100 six-byte slots>}`, all unpadded base64url. Each live beacon
+  gives one slot, `HMAC-SHA256(beacon, "peachy link ban tag v1" || n)` cut
+  to 6 bytes; every other slot is random, and the slots are shuffled.
+- **The test.** A joiner holding its account key computes its own beacon
+  from `X25519(a, S)` and looks for its slot. On a match the client shows
+  nothing of the preview.
+
+`mls/fixtures/link-ban.json` pins every step.
 
 ### The community link's key
 
@@ -1543,8 +1602,10 @@ and [Seat asks are taken in once](delivery.md#seat-asks-are-taken-in-once).
 **The member's answer.** A member's device seats the asker only when the
 asker's person holds a leaf in its own tree, is its own person (but not a
 device the account removed), or is someone it is itself still adding
-(`pending_actors`); any other asker, and a person whose last leaf it saw
-leave, is `NotAMember` (verdict 7). Seeing a person leave also drops them
+(`pending_actors`), or is a person the group's state awaits (`aw`, a
+person whose expired leaves were taken out,
+[An expired device](bots.md#an-expired-device)); any other asker, and a
+person whose last leaf it saw leave, is `NotAMember` (verdict 7). Seeing a person leave also drops them
 from the roster a device keeps for a group it forgot
 ([A Welcome into a group this device knew](delivery.md#a-welcome-into-a-group-this-device-knew)).
 
@@ -1786,7 +1847,10 @@ a multiple of 256 bytes:
 
 A reader ignores unknown keys and refuses the preview when `v` is not 1, `n`
 is not a string, `c` is not a non-negative integer, or `ap` is not a boolean.
-A photo pointer that does not read is dropped. A client MUST drop and acknowledge a
+A photo pointer that does not read is dropped. Where the group carries `lb`,
+the preview also carries its refusal block `b`
+([The refusal list](#the-refusal-list)) and is padded to exactly 1,792 bytes;
+a reader that does not test it ignores it as any unknown key. A client MUST drop and acknowledge a
 kind 5 envelope found in a mailbox. Group links are otherwise out of scope.
 
 ## Out of scope

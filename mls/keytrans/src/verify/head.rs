@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Tree head checks (draft-ietf-keytrans-protocol-05 §11.3, §11.4) with the
 //! profile's one signature and one auditor head per auditor, counted by the
-//! build's quorum (the key transparency design).
+//! build's quorum (docs/transparency.md §Tree heads).
 
 use crate::head::{verify_auditor_tree_head, verify_tree_head};
 use crate::suite::{Hash, PUBLIC_KEY_LEN};
@@ -88,7 +88,7 @@ fn log_signed(
 }
 
 /// The quorum, given which slots are fresh (`fresh[i]`). Below it, the
-/// exception of the key transparency design: the head carries no log
+/// exception of docs/transparency.md §Tree heads: the head carries no log
 /// signature under any key accepted for the live slot, names keys in no
 /// slot, and the live slot would complete the quorum. Then the client reads
 /// the live auditor's key ([`VerifyError::UnknownAuditorKeys`]).
@@ -167,7 +167,7 @@ pub(crate) struct VerifiedHead {
 }
 
 /// §11.4 step 2 for an `updated` head, given the roots the response's
-/// inclusion proof computed (the key transparency design).
+/// inclusion proof computed (docs/transparency.md §Tree heads).
 ///
 /// For each slot, each of its keys: with no log signature under the key, or
 /// no auditor head under it, the key does not make the slot fresh. A log

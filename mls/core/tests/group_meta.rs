@@ -249,8 +249,52 @@ fn worst_state(topic: &str) -> String {
         "ban": banned,
         "dis": 2_419_200,
         "ev": {"i": uuid(9_999), "k": "ICEiIyQlJicoKSorLC0uLw"},
+        // The link's refusal list at its longest: an entry per ban
+        // (docs/sealed-messages.md §The refusal list).
+        "lb": worst_link_bans(),
     })
     .to_string()
+}
+
+/// `lb` with [`peachy_mls_core::link_ban::LINK_BAN_SLOTS`] entries.
+fn worst_link_bans() -> serde_json::Value {
+    use peachy_mls_core::link_ban::{LinkBans, LINK_BAN_ENTRY_BYTES, LINK_BAN_SLOTS};
+    LinkBans {
+        secret: [7; 32],
+        entries: vec![[0xab; LINK_BAN_ENTRY_BYTES]; LINK_BAN_SLOTS],
+    }
+    .to_json()
+}
+
+#[test]
+fn the_longest_preview_with_its_refusal_block_fits_the_servers_cap() {
+    // The link's preview (docs/sealed-messages.md §The preview) at its longest:
+    // a 100-emoji name, a large count, approval, the photo pointer without
+    // its delete token, and the refusal block. It must fit the fixed pad, so
+    // its envelope (1,856 bytes) fits the server's 2,048.
+    use peachy_mls_core::link_ban::{link_preview_with_block, LINK_PREVIEW_BLOCK_PAD};
+    let mut photo = worst_photo();
+    photo.as_object_mut().expect("an object").remove("x");
+    let inner = serde_json::json!({
+        "v": 1,
+        "n": "\u{1F351}".repeat(100),
+        "c": 99_999,
+        "ap": false,
+        "a": photo,
+    })
+    .to_string();
+    let state = serde_json::json!({"v": 1, "ban": [], "lb": worst_link_bans()}).to_string();
+    let with = link_preview_with_block(inner.as_bytes(), state.as_bytes()).expect("writes");
+    assert_eq!(
+        with.len(),
+        LINK_PREVIEW_BLOCK_PAD,
+        "the block was left out: {} bytes before",
+        inner.len()
+    );
+    assert!(
+        peachy_mls_core::envelope::padded_envelope_len(with.len()) <= 2048,
+        "the server's MAX_LINK_PREVIEW_BYTES"
+    );
 }
 
 #[test]

@@ -98,7 +98,7 @@ impl Verifier {
     /// slot carries or `state` accepted. After a head is accepted with the
     /// live slot not fresh, a non-empty answer is the client's cue to read
     /// the live auditor's key before its next refresh
-    /// (the key transparency design). Empty for a `same` head.
+    /// (docs/transparency.md §Tree heads). Empty for a `same` head.
     pub fn unknown_auditor_keys(
         &self,
         state: &ClientState,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! The auditor for Node: [`peachy_keytrans::auditor`] (feature `auditor`)
 //! with the profile's configuration built in, for the attested auditor
-//! (the auditor's host, the key transparency design).
+//! (the auditor's host, docs/transparency.md §The auditor).
 //!
 //! The host draws a seed, hands it in once and forgets it; the key never
 //! leaves the wasm instance, and only its public half comes back. The host
@@ -175,7 +175,7 @@ impl AuditorCore {
 
     /// The same instance, refusing an entry without the log's signature
     /// from `position` on (an outside auditor's `firstSignedPosition`,
-    /// the key transparency design).
+    /// docs/transparency.md §Outside auditors).
     pub fn with_first_signed(self, position: u64) -> Self {
         let AuditorCore {
             inner,
@@ -272,7 +272,7 @@ impl AuditorCore {
     }
 
     /// The instance's `AuditorInstance` value
-    /// (the key transparency design) for the log's `k` label, booted at
+    /// (docs/transparency.md §The auditor) for the log's `k` label, booted at
     /// `boot_time` (milliseconds).
     pub fn instance_value(&self, boot_time: u64) -> Result<Vec<u8>, Failure> {
         Ok(self.inner.instance(boot_time).to_bytes()?)
@@ -341,7 +341,7 @@ impl KtAuditor {
         self.core.last_entry().map_err(throw)
     }
 
-    /// An outside auditor (the key transparency design) on the empty
+    /// An outside auditor (docs/transparency.md §Outside auditors) on the empty
     /// log, as `new` makes one, that refuses an entry without the log's
     /// signature from `firstSigned` on.
     #[wasm_bindgen(js_name = withFirstSigned)]

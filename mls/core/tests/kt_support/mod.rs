@@ -260,7 +260,7 @@ impl KtLog {
     }
 
     /// Logs the auditor as an instance (the `k` label,
-    /// the key transparency design) with `start_position`.
+    /// docs/transparency.md §The auditor) with `start_position`.
     pub fn put_auditor_instance(&mut self, start_position: u64) {
         let label = Label::auditor_instance(self.auditor_public())
             .to_bytes()

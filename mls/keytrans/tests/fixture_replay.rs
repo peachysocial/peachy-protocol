@@ -1179,7 +1179,7 @@ fn every_case_replays() {
         assert_eq!(case["kind"], "keytrans", "{id}");
         let call = case["call"].as_str().expect("a call");
         let input = &case["input"];
-        // The MLS core's door rule (the key transparency design),
+        // The MLS core's door rule (docs/transparency.md §Require),
         // which this crate does not hold: the core and the bindings replay it.
         if call == "door_verdict" {
             continue;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The profile's values (the key transparency design): what
+//! The profile's values (docs/transparency.md §The account label, §The handle label, §The auditor): what
 //! an `UpdateValue`'s bytes hold for each label kind.
 //!
 //! Each type encodes in the TLS presentation language and decodes exactly:
@@ -10,7 +10,7 @@ use crate::codec::{Reader, Writer};
 use crate::error::{Error, Result};
 use crate::suite::{Hash, PUBLIC_KEY_LEN, SIGNATURE_LEN};
 
-/// The account label's value (the key transparency design).
+/// The account label's value (docs/transparency.md §The account label).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccountValue {
     /// `kind = 1`: a live account.
@@ -59,7 +59,7 @@ impl AccountValue {
 }
 
 /// The handle and phone labels' value
-/// (the key transparency design): `struct { opaque
+/// (docs/transparency.md §The handle label, §The phone label): `struct { opaque
 /// actor_id<0..16>; }`, empty when the address was released.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MappingValue {
@@ -98,7 +98,7 @@ impl MappingValue {
     }
 }
 
-/// The auditor instance label's value (the key transparency design).
+/// The auditor instance label's value (docs/transparency.md §The auditor).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AuditorInstance {
     /// `uint64 boot_time`, milliseconds since the Unix epoch.

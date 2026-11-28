@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! YOUR OWN ACCOUNT: SELF-MONITORING (the key transparency design).
+//! YOUR OWN ACCOUNT: SELF-MONITORING (docs/transparency.md §Your own account).
 //!
 //! Alice's device runs the owner algorithm over her account label, her
 //! handles and her phone label against a prover log, and the self-check
@@ -296,7 +296,7 @@ fn a_device_certificate_the_account_key_did_not_sign_is_a_log_fault() {
     assert_eq!(kinds(&findings), ["log_fault"], "{last}");
 }
 
-// ---- the phone label that is not there (the key transparency design,
+// ---- the phone label that is not there (docs/transparency.md §Your own account,
 // "A label that is not there")
 //
 // The gate answers `not_found` both for a label the log lacks and for one
@@ -717,7 +717,7 @@ fn a_foreign_key_under_a_seen_id_is_unrecognized_once() {
     assert!(again.is_empty(), "{again:?}");
 }
 
-// The devices a device joins (the key transparency design): what was in
+// The devices a device joins (docs/transparency.md §Your own account): what was in
 // the account when this device's own entry reached the log is recognized with
 // no conversation between them, and every device added after that is judged by
 // its approval.
@@ -1009,7 +1009,7 @@ fn the_device_that_was_there_names_what_a_later_device_joined() {
 }
 
 // ---------------------------------------------------------------------------
-// A device that cannot get ready (the key transparency design)
+// A device that cannot get ready (docs/transparency.md §Require)
 // ---------------------------------------------------------------------------
 
 const SEVEN_DAYS_MS: u64 = 7 * DAY_MS;
@@ -1128,7 +1128,7 @@ fn waiting_for_the_auditors_key_for_seven_days_is_reported() {
     assert_eq!(out["findings"][0]["kind"], "not_ready_too_long");
 }
 
-// ---- An answer that says nothing (the key transparency design)
+// ---- An answer that says nothing (docs/transparency.md §Your own account)
 //
 // The gates answer a refused request and an absent label alike. After
 // `OwnerInit`, every gate the owner sends is judged at versions it verified
@@ -1513,7 +1513,7 @@ fn a_head_between_a_fetch_and_its_answer_drops_nothing() {
     assert_eq!(named(&findings), [ALICE_TABLET, ALICE_OTHER], "{last}");
 }
 
-// ---- Removed devices vouch for nothing (the key transparency design,
+// ---- Removed devices vouch for nothing (docs/transparency.md §Your own account,
 // "What comes after")
 
 /// Phone P (this device) and laptop L, which P approved.
@@ -1672,7 +1672,7 @@ fn a_removed_device_is_named_under_the_gate() {
     assert_eq!(kinds(&findings), ["unrecognized_device"], "{last}");
 }
 
-// ---- A check that cannot finish (the key transparency design)
+// ---- A check that cannot finish (docs/transparency.md §Your own account)
 
 fn stale(head: &Value) -> bool {
     head["findings"]
