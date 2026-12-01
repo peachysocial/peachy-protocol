@@ -14,6 +14,8 @@ schema_version (1 byte, currently 0x01) || namespace (ASCII) || 0x1F || entity_k
 
 Notation: `gid` is the raw group id; u16be, u32be, u64be and i64be are big-endian integers; "ms" is Unix milliseconds and "s" Unix seconds; "with the copy" means the record is deleted when the device deletes or replaces its copy of the group.
 
+A group stored under an id holding `A-Z` (only an older core founds or joins one) is erased at open, never loaded, when `group` or `resync` names it: its OpenMLS state (state that will not load stays on disk, unreachable) and every record below keyed by its `gid`, those kept across a forget or for the life of the store included. Records not keyed by the group id (opened plaintext, held envelopes, the seen digests) age out as usual. What an older core kept across its forget of such a group, with no `resync` record, is not reached; it seats nobody and asks for nothing, and its `leaf_people` ages out as its row says.
+
 | Namespace | Key | Value |
 |---|---|---|
 | `meta` | `schema` | The schema version, 1 byte. |
@@ -49,7 +51,7 @@ Notation: `gid` is the raw group id; u16be, u32be, u64be and i64be are big-endia
 | `staged_commit` | `gid` | The 32-byte SHA-256 of the commit this device staged. Dropped by its merge or clear, or with the group. |
 | `join_request_seen` | `SHA-256` of the group id, the proof's 16-byte nonce, its 64-byte signature. | i64be second the seat ask was signed. Dropped once the proof is too old to verify. |
 | `remembered_roster` | `gid` | JSON array of `{"a": actor id, "k": [32 account-key bytes]}` (`k` absent for a leaf with none), written by `forget_group`. A person the device sees leave is removed; nobody is added. Dropped when a copy in the id is confirmed, or by `forget_remembered_roster`. |
-| `epoch_mark` | `gid` | u64be. Only raised, except to undo a resync's own raise. |
+| `epoch_mark` | `gid` | u64be. Only raised, except to undo a resync's own raise; dropped by the erase above. |
 | `welcome_taken` | `SHA-256` of `peachy welcome taken v2` ‖ u64be(len) ‖ group id ‖ u64be(epoch) ‖ u64be(len) ‖ confirmed transcript hash, from the Welcome's verified GroupInfo. A record keyed by `SHA-256` of the whole Welcome is still read. | The raw `KeyPackageRef` of the last-resort package it opened. Dropped when that package is pruned. |
 | `head_confirmed` | `gid` | One byte: `1` confirmed, `2` lapsed, `0` a seat no head has matched (contested when `copy_contested` is beside it). No record: made lapsed at the next open, its epoch first raised into the mark. Written by `confirm_head`, a merge of an own commit, `create_group` and every seat taken. With the copy. |
 | `copy_contested` | `gid` | One byte, `1`: a head contradicted the unconfirmed copy (`head_confirmed` stays `0`). Dropped with any other head state. |
@@ -63,7 +65,7 @@ Notation: `gid` is the raw group id; u16be, u32be, u64be and i64be are big-endia
 | `wedge_wait` | `gid` | u64be: the epoch at which a commit did not open while the copy waits there. Cleared when the copy moves on or is forgotten. |
 | `remembered_unvouched` | `gid` | As `remembered_roster`, for a copy no head ever matched. Dropped with `remembered_roster`. |
 | `remembered_devices` | `gid` | JSON array of `[actor id, device id]`: every leaf's device in the copy `forget_group` dropped, for `dropped_devices`. Dropped with `remembered_roster`. |
-| `rejoin_draw_floor` | `gid` | u64be ms: the first time the next rejoin report may be drawn at. Kept for the life of the store, through a forget. |
+| `rejoin_draw_floor` | `gid` | u64be ms: the first time the next rejoin report may be drawn at. Kept through a forget, until the erase above. |
 | `rejoin_report` | `gid` | JSON array, oldest first, at most 32, of `{"by": actor id, "d": device id, "u": true, "added": [actor id, ...], "left": [actor id, ...], "adm": true, "c": true, "dd": [[actor id, device id], ...], "n": id, "t": drawn_at_ms}`. `n` is the report's id; `u`, `adm` and `c` are `readded_by_untrusted`, `admins_changed` and `contested`, absent when false; `d`, `dd`, `left` and `t` are absent when empty or unset; `by` is empty for a contested copy alone. A single object reads as a list of one, its `p` ignored. Dropped by id; all go with `forget_remembered_roster`. |
 | `departed` | u32be group id length, the group id, the UTF-8 actor id. | One byte, `1`: this device saw that person's last leaf leave. Writing it removes the person from `remembered_roster`. Cleared when the person holds a leaf again, and for everyone seated in a copy before its roster is kept. Survives `forget_group`; dropped by `forget_remembered_roster`. |
 | `leaving` | `gid` | u64be: the epoch this device last proposed its leave at. The group is a leaving stub, listed nowhere, until a commit removes this device (Leaving). Dropped with the group. |

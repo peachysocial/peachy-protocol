@@ -165,6 +165,7 @@ fn joined(member: &Client, participant: &str, session: &str) -> CallSignal {
             started_at_ms: 0,
             media_key_pq: Vec::new(),
             participation: None,
+            bot_seat: Vec::new(),
         },
     )
 }
@@ -216,6 +217,7 @@ fn classical_v2_joined(member: &mut Client, participant: &str) -> (Vec<u8>, Vec<
                 id: [0x51; 16],
                 seq: 1,
             }),
+            bot_seat: Vec::new(),
         },
     );
     let envelope = member.seal_call_signal_as_written(GROUP, &signal).unwrap();
@@ -349,6 +351,7 @@ fn the_codec_carries_x_wing_keys_and_grants_where_a_reader_without_them_skips_th
             started_at_ms: 5,
             media_key_pq: vec![2; CALL_MEDIA_PQ_PUBLIC_KEY_BYTES],
             participation: None,
+            bot_seat: Vec::new(),
         },
     );
     let bytes = encode_call_signal(&joined).unwrap();
@@ -373,6 +376,7 @@ fn the_codec_carries_x_wing_keys_and_grants_where_a_reader_without_them_skips_th
                 started_at_ms: 5,
                 media_key_pq: pq,
                 participation: None,
+                bot_seat: Vec::new(),
             },
         );
         assert!(encode_call_signal(&bad).is_err());
@@ -583,6 +587,7 @@ fn a_core_takes_no_classical_grant() {
                         started_at_ms: 0,
                         media_key_pq: bo_pq,
                         participation: bo_mark,
+                        bot_seat: Vec::new(),
                     },
                 ),
             )

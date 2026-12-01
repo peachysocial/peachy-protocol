@@ -2,9 +2,9 @@
   "_about": [
     "Golden cases for history given to a bot: what a bot files from a history share (history.json) that names it.",
     "Normative: docs/bots.md §History to bots; docs/sealed-messages.md §History shares.",
-    "A bot is offered history as a person is: the member who adds it is offered the share an add of a person offers (nothing, the last 30 days, or everything), and any member may later share with it. The share is an ordinary person share: version 2, `\"to\": \"person\"`, `for` the bot's actor id. It holds ONLY THE SHARER'S OWN messages, from before the bot's latest seating: the other members never said OK to their past reaching the bot's operator. A share that names a bot names only that bot; the people an add seated with it get their own. There is no other kind of share to a bot, and a bot asks for none.",
-    "`fileForBot`: what a bot (`bot`, its actor id) files from one share sent by `sharer` (the actor of the share's MLS sender), or null when the share is not for it: a share is for it when it is version 2 with `\"to\": \"person\"` and its `for` is the bot or its `with` names the bot. Anything else, `\"to\": \"bot\"` included, is not a share at all.",
-    "A bot keeps an entry only when it has a non-empty string `id`, a `by` equal to `sharer` (case-insensitively; any other author is dropped, whatever the sharer's device put in the share) and an integer `at` (unix ms); only one from before the bot joined the chat, an `at` in a whole second strictly earlier than the second of `joinedAt` (unix ms, the bot's latest seating); and only one whose id it holds nothing for (`held`: the ids of the messages it was sent there). An id named twice in one share is dropped both times. An unknown key in an entry is ignored.",
+    "A bot is offered history as a person is: the member who adds it is offered the share an add of a person offers (nothing, the last 30 days, or everything), and any member may later share with it. The share is the ordinary person share, holding what it would hold for a person: version 2, `\"to\": \"person\"`, `for` or `with` naming the bot, beside any people the same add seated. There is no other kind of share to a bot, and a bot asks for none.",
+    "`fileForBot`: what a bot (`bot`, its actor id) files from one share, or null when the share is not for it: a share is for it when it is version 2 with `\"to\": \"person\"` and its `for` is the bot or its `with` names the bot. Anything else, `\"to\": \"bot\"` included, is not a share at all.",
+    "A bot files the share's entries as quotations, by a person's rules, whoever their author: it keeps an entry only when it has a non-empty string `id`, a non-empty string `by` and an integer `at` (unix ms); only one from before the bot joined the chat, an `at` in a whole second strictly earlier than the second of `joinedAt` (unix ms, the bot's latest seating); only one from a gap it really missed, an `at` in a whole second later than the second of `heldBefore` (unix ms: the newest message it holds there from before the join that is not a quotation, as from an earlier stint; null when it holds none); and only one whose id it holds nothing for (`held`: the ids of the messages it holds there). An id named twice in one share is dropped both times. An unknown key in an entry is ignored.",
     "`expect` is `{kept}`, the ids kept, in share order; or null.",
     "Ids, handles, names and keys in these cases are test values; nothing here is, or could be mistaken for, a real one.",
     "To replay: run each case through your own implementation of the format and compare the result with the case's expectation, field by field."
@@ -12,63 +12,36 @@
   "cases": [
     {
       "id": "fileForBot/adders-share",
-      "why": "Ada added the bot and shared 30 days: only Ada's own words are filed; Bo's and Cleo's are not hers to give its operator.",
+      "why": "Ada added the bot and shared 30 days: every member's words are filed, as a person's device would file them.",
       "call": "fileForBot",
       "wire": "{\"peachy\":\"history\",\"v\":2,\"share\":\"9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f\",\"chunk\":0,\"chunks\":1,\"window\":\"days:30\",\"for\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"to\":\"person\",\"messages\":[{\"id\":\"m-ada\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794300000000,\"text\":\"Who's driving?\"},{\"id\":\"m-bo\",\"by\":\"22222222-2222-4222-8222-222222222222\",\"at\":1794300001000,\"text\":\"Me\"},{\"id\":\"m-cleo\",\"by\":\"33333333-3333-4333-8333-333333333333\",\"at\":1794300002000,\"text\":\"Not me\"},{\"id\":\"m-ada-2\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794300003000,\"text\":\"Thanks Bo\"}]}",
       "bot": "b0b0b0b0-0000-4000-8000-000000000001",
-      "sharer": "11111111-1111-4111-8111-111111111111",
       "joinedAt": 1794400000000,
+      "heldBefore": null,
       "held": [],
       "expect": {
         "kept": [
           "m-ada",
-          "m-ada-2"
-        ]
-      }
-    },
-    {
-      "id": "fileForBot/later-sharer",
-      "why": "Bo shares later: only Bo's own words.",
-      "call": "fileForBot",
-      "wire": "{\"peachy\":\"history\",\"v\":2,\"share\":\"9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f\",\"chunk\":0,\"chunks\":1,\"window\":\"days:30\",\"for\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"to\":\"person\",\"messages\":[{\"id\":\"m-ada\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794300000000,\"text\":\"Who's driving?\"},{\"id\":\"m-bo\",\"by\":\"22222222-2222-4222-8222-222222222222\",\"at\":1794300001000,\"text\":\"Me\"},{\"id\":\"m-cleo\",\"by\":\"33333333-3333-4333-8333-333333333333\",\"at\":1794300002000,\"text\":\"Not me\"},{\"id\":\"m-ada-2\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794300003000,\"text\":\"Thanks Bo\"}]}",
-      "bot": "b0b0b0b0-0000-4000-8000-000000000001",
-      "sharer": "22222222-2222-4222-8222-222222222222",
-      "joinedAt": 1794400000000,
-      "held": [],
-      "expect": {
-        "kept": [
-          "m-bo"
-        ]
-      }
-    },
-    {
-      "id": "fileForBot/sharer-case",
-      "why": "The author matches the sharer whatever the case of the id.",
-      "call": "fileForBot",
-      "wire": "{\"peachy\":\"history\",\"v\":2,\"share\":\"9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f\",\"chunk\":0,\"chunks\":1,\"window\":\"days:30\",\"for\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"to\":\"person\",\"messages\":[{\"id\":\"m-ada\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794300000000,\"text\":\"Who's driving?\"},{\"id\":\"m-bo\",\"by\":\"22222222-2222-4222-8222-222222222222\",\"at\":1794300001000,\"text\":\"Me\"},{\"id\":\"m-cleo\",\"by\":\"33333333-3333-4333-8333-333333333333\",\"at\":1794300002000,\"text\":\"Not me\"},{\"id\":\"m-ada-2\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794300003000,\"text\":\"Thanks Bo\"}]}",
-      "bot": "b0b0b0b0-0000-4000-8000-000000000001",
-      "sharer": "11111111-1111-4111-8111-111111111111",
-      "joinedAt": 1794400000000,
-      "held": [],
-      "expect": {
-        "kept": [
-          "m-ada",
+          "m-bo",
+          "m-cleo",
           "m-ada-2"
         ]
       }
     },
     {
       "id": "fileForBot/with-names-it",
-      "why": "A share for several, the bot among them in `with`: still only the sharer's words.",
+      "why": "A share for several, the bot among them in `with`: the same entries.",
       "call": "fileForBot",
       "wire": "{\"peachy\":\"history\",\"v\":2,\"share\":\"9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f\",\"chunk\":0,\"chunks\":1,\"window\":\"days:30\",\"for\":\"22222222-2222-4222-8222-222222222222\",\"to\":\"person\",\"messages\":[{\"id\":\"m-ada\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794300000000,\"text\":\"Who's driving?\"},{\"id\":\"m-bo\",\"by\":\"22222222-2222-4222-8222-222222222222\",\"at\":1794300001000,\"text\":\"Me\"},{\"id\":\"m-cleo\",\"by\":\"33333333-3333-4333-8333-333333333333\",\"at\":1794300002000,\"text\":\"Not me\"},{\"id\":\"m-ada-2\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794300003000,\"text\":\"Thanks Bo\"}],\"with\":[\"22222222-2222-4222-8222-222222222222\",\"b0b0b0b0-0000-4000-8000-000000000001\"]}",
       "bot": "b0b0b0b0-0000-4000-8000-000000000001",
-      "sharer": "11111111-1111-4111-8111-111111111111",
       "joinedAt": 1794400000000,
+      "heldBefore": null,
       "held": [],
       "expect": {
         "kept": [
           "m-ada",
+          "m-bo",
+          "m-cleo",
           "m-ada-2"
         ]
       }
@@ -79,8 +52,8 @@
       "call": "fileForBot",
       "wire": "{\"peachy\":\"history\",\"v\":2,\"share\":\"9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f\",\"chunk\":0,\"chunks\":1,\"window\":\"days:30\",\"for\":\"22222222-2222-4222-8222-222222222222\",\"to\":\"person\",\"messages\":[{\"id\":\"m-ada\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794300000000,\"text\":\"Who's driving?\"},{\"id\":\"m-bo\",\"by\":\"22222222-2222-4222-8222-222222222222\",\"at\":1794300001000,\"text\":\"Me\"},{\"id\":\"m-cleo\",\"by\":\"33333333-3333-4333-8333-333333333333\",\"at\":1794300002000,\"text\":\"Not me\"},{\"id\":\"m-ada-2\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794300003000,\"text\":\"Thanks Bo\"}]}",
       "bot": "b0b0b0b0-0000-4000-8000-000000000001",
-      "sharer": "11111111-1111-4111-8111-111111111111",
       "joinedAt": 1794400000000,
+      "heldBefore": null,
       "held": [],
       "expect": null
     },
@@ -90,8 +63,8 @@
       "call": "fileForBot",
       "wire": "{\"peachy\":\"history\",\"v\":2,\"share\":\"9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f\",\"chunk\":0,\"chunks\":1,\"window\":\"days:30\",\"for\":\"b0b0b0b0-0000-4000-8000-000000000002\",\"to\":\"person\",\"messages\":[{\"id\":\"m-ada\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794300000000,\"text\":\"Who's driving?\"},{\"id\":\"m-bo\",\"by\":\"22222222-2222-4222-8222-222222222222\",\"at\":1794300001000,\"text\":\"Me\"},{\"id\":\"m-cleo\",\"by\":\"33333333-3333-4333-8333-333333333333\",\"at\":1794300002000,\"text\":\"Not me\"},{\"id\":\"m-ada-2\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794300003000,\"text\":\"Thanks Bo\"}]}",
       "bot": "b0b0b0b0-0000-4000-8000-000000000001",
-      "sharer": "11111111-1111-4111-8111-111111111111",
       "joinedAt": 1794400000000,
+      "heldBefore": null,
       "held": [],
       "expect": null
     },
@@ -101,8 +74,8 @@
       "call": "fileForBot",
       "wire": "{\"peachy\":\"history\",\"v\":2,\"share\":\"9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f\",\"chunk\":0,\"chunks\":1,\"window\":\"days:30\",\"for\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"to\":\"bot\",\"messages\":[{\"id\":\"m-ada\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794300000000,\"text\":\"Who's driving?\"},{\"id\":\"m-bo\",\"by\":\"22222222-2222-4222-8222-222222222222\",\"at\":1794300001000,\"text\":\"Me\"},{\"id\":\"m-cleo\",\"by\":\"33333333-3333-4333-8333-333333333333\",\"at\":1794300002000,\"text\":\"Not me\"},{\"id\":\"m-ada-2\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794300003000,\"text\":\"Thanks Bo\"}]}",
       "bot": "b0b0b0b0-0000-4000-8000-000000000001",
-      "sharer": "11111111-1111-4111-8111-111111111111",
       "joinedAt": 1794400000000,
+      "heldBefore": null,
       "held": [],
       "expect": null
     },
@@ -112,8 +85,8 @@
       "call": "fileForBot",
       "wire": "{\"peachy\":\"history\",\"v\":1,\"share\":\"9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f\",\"chunk\":0,\"chunks\":1,\"window\":\"days:30\",\"for\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"to\":\"person\",\"messages\":[{\"id\":\"m-ada\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794300000000,\"text\":\"Who's driving?\"},{\"id\":\"m-bo\",\"by\":\"22222222-2222-4222-8222-222222222222\",\"at\":1794300001000,\"text\":\"Me\"},{\"id\":\"m-cleo\",\"by\":\"33333333-3333-4333-8333-333333333333\",\"at\":1794300002000,\"text\":\"Not me\"},{\"id\":\"m-ada-2\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794300003000,\"text\":\"Thanks Bo\"}]}",
       "bot": "b0b0b0b0-0000-4000-8000-000000000001",
-      "sharer": "11111111-1111-4111-8111-111111111111",
       "joinedAt": 1794400000000,
+      "heldBefore": null,
       "held": [],
       "expect": null
     },
@@ -123,8 +96,8 @@
       "call": "fileForBot",
       "wire": "{\"peachy\":\"history\",\"v\":2,\"share\":\"9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f\",\"chunk\":0,\"chunks\":1,\"window\":\"nothing\",\"for\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"to\":\"person\",\"messages\":[]}",
       "bot": "b0b0b0b0-0000-4000-8000-000000000001",
-      "sharer": "11111111-1111-4111-8111-111111111111",
       "joinedAt": 1794400000000,
+      "heldBefore": null,
       "held": [],
       "expect": {
         "kept": []
@@ -134,10 +107,10 @@
       "id": "fileForBot/after-joining",
       "why": "An entry dated after the bot's latest seating is dropped: the bot was there, and was sent the words themselves, or was held back from them.",
       "call": "fileForBot",
-      "wire": "{\"peachy\":\"history\",\"v\":2,\"share\":\"9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f\",\"chunk\":0,\"chunks\":1,\"window\":\"days:30\",\"for\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"to\":\"person\",\"messages\":[{\"id\":\"m-ada\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794300000000,\"text\":\"Who's driving?\"},{\"id\":\"m-late\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794400005000,\"text\":\"Me\"}]}",
+      "wire": "{\"peachy\":\"history\",\"v\":2,\"share\":\"9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f\",\"chunk\":0,\"chunks\":1,\"window\":\"days:30\",\"for\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"to\":\"person\",\"messages\":[{\"id\":\"m-ada\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794300000000,\"text\":\"Who's driving?\"},{\"id\":\"m-late\",\"by\":\"22222222-2222-4222-8222-222222222222\",\"at\":1794400005000,\"text\":\"Me\"}]}",
       "bot": "b0b0b0b0-0000-4000-8000-000000000001",
-      "sharer": "11111111-1111-4111-8111-111111111111",
       "joinedAt": 1794400000000,
+      "heldBefore": null,
       "held": [],
       "expect": {
         "kept": [
@@ -151,11 +124,42 @@
       "call": "fileForBot",
       "wire": "{\"peachy\":\"history\",\"v\":2,\"share\":\"9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f\",\"chunk\":0,\"chunks\":1,\"window\":\"days:30\",\"for\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"to\":\"person\",\"messages\":[{\"id\":\"m-same\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794400000999,\"text\":\"Me\"}]}",
       "bot": "b0b0b0b0-0000-4000-8000-000000000001",
-      "sharer": "11111111-1111-4111-8111-111111111111",
       "joinedAt": 1794400000000,
+      "heldBefore": null,
       "held": [],
       "expect": {
         "kept": []
+      }
+    },
+    {
+      "id": "fileForBot/earlier-stint",
+      "why": "Seated again, the bot holds what it read before, up to Bo's line: only the gap after that is filed, never words among what it read itself.",
+      "call": "fileForBot",
+      "wire": "{\"peachy\":\"history\",\"v\":2,\"share\":\"9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f\",\"chunk\":0,\"chunks\":1,\"window\":\"days:30\",\"for\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"to\":\"person\",\"messages\":[{\"id\":\"m-ada\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794300000000,\"text\":\"Who's driving?\"},{\"id\":\"m-bo\",\"by\":\"22222222-2222-4222-8222-222222222222\",\"at\":1794300001000,\"text\":\"Me\"},{\"id\":\"m-cleo\",\"by\":\"33333333-3333-4333-8333-333333333333\",\"at\":1794300002000,\"text\":\"Not me\"},{\"id\":\"m-ada-2\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794300003000,\"text\":\"Thanks Bo\"}]}",
+      "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+      "joinedAt": 1794400000000,
+      "heldBefore": 1794300001500,
+      "held": [],
+      "expect": {
+        "kept": [
+          "m-cleo",
+          "m-ada-2"
+        ]
+      }
+    },
+    {
+      "id": "fileForBot/held-second",
+      "why": "An entry in the same second as the newest message the bot holds from before is not in the gap.",
+      "call": "fileForBot",
+      "wire": "{\"peachy\":\"history\",\"v\":2,\"share\":\"9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f\",\"chunk\":0,\"chunks\":1,\"window\":\"days:30\",\"for\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"to\":\"person\",\"messages\":[{\"id\":\"m-ada\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794300000000,\"text\":\"Who's driving?\"},{\"id\":\"m-bo\",\"by\":\"22222222-2222-4222-8222-222222222222\",\"at\":1794300001000,\"text\":\"Me\"},{\"id\":\"m-cleo\",\"by\":\"33333333-3333-4333-8333-333333333333\",\"at\":1794300002000,\"text\":\"Not me\"},{\"id\":\"m-ada-2\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794300003000,\"text\":\"Thanks Bo\"}]}",
+      "bot": "b0b0b0b0-0000-4000-8000-000000000001",
+      "joinedAt": 1794400000000,
+      "heldBefore": 1794300002999,
+      "held": [],
+      "expect": {
+        "kept": [
+          "m-ada-2"
+        ]
       }
     },
     {
@@ -164,13 +168,15 @@
       "call": "fileForBot",
       "wire": "{\"peachy\":\"history\",\"v\":2,\"share\":\"9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f\",\"chunk\":0,\"chunks\":1,\"window\":\"days:30\",\"for\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"to\":\"person\",\"messages\":[{\"id\":\"m-ada\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794300000000,\"text\":\"Who's driving?\"},{\"id\":\"m-bo\",\"by\":\"22222222-2222-4222-8222-222222222222\",\"at\":1794300001000,\"text\":\"Me\"},{\"id\":\"m-cleo\",\"by\":\"33333333-3333-4333-8333-333333333333\",\"at\":1794300002000,\"text\":\"Not me\"},{\"id\":\"m-ada-2\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794300003000,\"text\":\"Thanks Bo\"}]}",
       "bot": "b0b0b0b0-0000-4000-8000-000000000001",
-      "sharer": "11111111-1111-4111-8111-111111111111",
       "joinedAt": 1794400000000,
+      "heldBefore": null,
       "held": [
         "m-ada"
       ],
       "expect": {
         "kept": [
+          "m-bo",
+          "m-cleo",
           "m-ada-2"
         ]
       }
@@ -179,10 +185,10 @@
       "id": "fileForBot/id-twice",
       "why": "One id named twice: both are dropped.",
       "call": "fileForBot",
-      "wire": "{\"peachy\":\"history\",\"v\":2,\"share\":\"9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f\",\"chunk\":0,\"chunks\":1,\"window\":\"days:30\",\"for\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"to\":\"person\",\"messages\":[{\"id\":\"m-ada\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794300000000,\"text\":\"Who's driving?\"},{\"id\":\"m-ada\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794300001000,\"text\":\"Me\"}]}",
+      "wire": "{\"peachy\":\"history\",\"v\":2,\"share\":\"9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f\",\"chunk\":0,\"chunks\":1,\"window\":\"days:30\",\"for\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"to\":\"person\",\"messages\":[{\"id\":\"m-ada\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794300000000,\"text\":\"Who's driving?\"},{\"id\":\"m-ada\",\"by\":\"22222222-2222-4222-8222-222222222222\",\"at\":1794300001000,\"text\":\"Me\"}]}",
       "bot": "b0b0b0b0-0000-4000-8000-000000000001",
-      "sharer": "11111111-1111-4111-8111-111111111111",
       "joinedAt": 1794400000000,
+      "heldBefore": null,
       "held": [],
       "expect": {
         "kept": []
@@ -192,14 +198,14 @@
       "id": "fileForBot/entry-without-author",
       "why": "An entry with no author is dropped; the rest files.",
       "call": "fileForBot",
-      "wire": "{\"peachy\":\"history\",\"v\":2,\"share\":\"9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f\",\"chunk\":0,\"chunks\":1,\"window\":\"days:30\",\"for\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"to\":\"person\",\"messages\":[{\"id\":\"m-x\",\"at\":1794300000000,\"text\":\"?\"},{\"id\":\"m-ada\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794300000000,\"text\":\"Who's driving?\"}]}",
+      "wire": "{\"peachy\":\"history\",\"v\":2,\"share\":\"9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f\",\"chunk\":0,\"chunks\":1,\"window\":\"days:30\",\"for\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"to\":\"person\",\"messages\":[{\"id\":\"m-x\",\"at\":1794300000000,\"text\":\"?\"},{\"id\":\"m-bo\",\"by\":\"22222222-2222-4222-8222-222222222222\",\"at\":1794300001000,\"text\":\"Me\"}]}",
       "bot": "b0b0b0b0-0000-4000-8000-000000000001",
-      "sharer": "11111111-1111-4111-8111-111111111111",
       "joinedAt": 1794400000000,
+      "heldBefore": null,
       "held": [],
       "expect": {
         "kept": [
-          "m-ada"
+          "m-bo"
         ]
       }
     }

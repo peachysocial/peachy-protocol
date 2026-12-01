@@ -1000,9 +1000,9 @@ fn a_commit_that_adds_somebody_is_left_untouched_for_the_app() {
 // A GOVERNED GROUP (its state names its admins' stamp keys, `stk`): what a
 // second process renewing this device's leaf there leans on, as the share
 // extension is to. Its renewal carries what `commit_stamp` answers:
-// own-scope for a member, a stamp for an admin, never a set. Its client must
-// hold the account key, as the app's does: without it the renewal's leaf
-// would carry no stamp key, which the last test pins.
+// own-scope for a member, a stamp for an admin, never a set. A client
+// without the account key carries over the stamp key the leaf already
+// carries, which the last two tests pin.
 
 // (The policy reads actors as the server issues them, UUIDs.)
 const ADA: &str = "aaaaaaaa-0000-4000-8000-000000000000";
@@ -1241,17 +1241,21 @@ fn the_rotation_door_takes_an_admins_stamped_renewal_in_a_governed_group() {
     );
 }
 
-/// THE HAZARD the account key closes: a second process WITHOUT it renews
-/// an admin's leaf a week on, and its core answers own-scope (it holds no
-/// key to stamp with) and builds a leaf with no stamp key, which every
-/// member takes: a path-only commit is no state change. The admin then is
-/// nobody's committer until her app renews again. So the extension renews
-/// only once its client holds the key.
+/// A KEYLESS RENEWAL KEEPS THE ADMIN: a second
+/// process WITHOUT the account key renews an admin's leaf a week on. Its
+/// core answers own-scope (it holds no key to stamp with), and its new leaf
+/// carries over the stamp key the leaf carried, which every member takes: a
+/// path-only commit is no state change. So the admin's key stays on her
+/// leaf, the app owes no renewal to put it back, and the next state commit,
+/// whose `stk` every device computes from the leaves, still names her: she
+/// stays the group's committer. (Before, the leaf dropped the key, she was
+/// nobody's committer, and the next state commit took her out of `stk`.)
 #[test]
-fn a_keyless_second_process_renews_an_admins_leaf_without_her_stamp_key() {
+fn a_keyless_second_process_renews_an_admins_leaf_keeping_her_stamp_key() {
     let server = issuer();
     let path = fresh_path("governed-keyless");
     let (mut app, mut bo, mut cy) = governed(&server, store(&path), PeachyStorage::in_memory());
+    let entry = app.stamp_key_entry(G1).unwrap();
     a_week_on();
 
     let mut extension = keyless_on(&server, 1, ADA, "device-ada", store(&path));
@@ -1266,10 +1270,63 @@ fn a_keyless_second_process_renews_an_admins_leaf_without_her_stamp_key() {
     }
 
     app.catch_up_with_store().unwrap();
+    assert_eq!(app.epoch(G1).unwrap(), epoch + 1);
+    assert_eq!(app.governance_facts(G1).unwrap()["keyOnLeaf"], json!(true));
+    assert!(
+        !app.leaf_capabilities_stale(G1).unwrap(),
+        "the leaf still carries the key; the app owes no renewal"
+    );
+    assert_eq!(bo.governance_facts(G1).unwrap()["committers"], json!([ADA]));
+
+    // The next state commit, the admin's own (a rename), still names her
+    // key, and every member takes it: nobody's `stk` drops her.
+    let renamed = json!({
+        "v": 1,
+        "n": "Hikers and friends",
+        "adm": [ADA],
+        "pol": {"meta": "adm", "rm": "adm"},
+        "stk": [entry.to_json()],
+    });
+    let rename = app
+        .set_group_meta(G1, &serde_json::to_vec(&renamed).unwrap())
+        .unwrap();
+    let stamped = app.commit_stamp(G1, &rename.commit).unwrap();
+    assert!(
+        stamped.stamp.is_some() && stamped.set.is_none(),
+        "{stamped:?}"
+    );
+    app.merge_pending_commit(G1).unwrap();
+    for peer in [&mut bo, &mut cy] {
+        let taken = peer.process_commit(G1, &rename.commit);
+        assert!(matches!(taken, Ok(Incoming::Commit(_))), "{taken:?}");
+        assert_eq!(
+            peer.governance_facts(G1).unwrap()["committers"],
+            json!([ADA])
+        );
+    }
+}
+
+/// A keyless process carries over only what the leaf already carries: a
+/// member's leaf seated from a key package carries no stamp key, and its
+/// keyless renewal gives it none (there is nothing to derive one from), so
+/// the keyed app still owes the renewal that puts it on.
+#[test]
+fn a_keyless_renewal_of_a_leaf_with_no_stamp_key_adds_none() {
+    let server = issuer();
+    let path = fresh_path("governed-keyless-member");
+    let (mut ada, mut app, _cy) = governed(&server, PeachyStorage::in_memory(), store(&path));
+    a_week_on();
+    let mut extension = keyless_on(&server, 2, BO, "device-bo", store(&path));
+    let epoch = extension.epoch(G1).unwrap();
+    let renewal = extension.refresh_credential(G1).unwrap();
+    assert!(extension.commit_stamp(G1, &renewal.commit).unwrap().own);
+    assert_eq!(extension.merge_pending_commit(G1).unwrap(), epoch + 1);
+    let taken = ada.process_commit(G1, &renewal.commit);
+    assert!(matches!(taken, Ok(Incoming::Commit(_))), "{taken:?}");
+    app.catch_up_with_store().unwrap();
     assert_eq!(app.governance_facts(G1).unwrap()["keyOnLeaf"], json!(false));
     assert!(
         app.leaf_capabilities_stale(G1).unwrap(),
-        "the app renews again to put the key back"
+        "the keyed app still owes the key"
     );
-    assert_eq!(bo.governance_facts(G1).unwrap()["committers"], json!([]));
 }

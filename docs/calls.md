@@ -549,7 +549,8 @@ message Joined     { string participant_id = 1; string session_id = 2;
                      uint64 started_at_ms = 6;     // when this participation started
                      bytes media_key_pq = 7;       // the post-quantum call key (X-Wing, 1216);
                                                    // signed Joined only, and only beside media_key
-                     bytes participation = 8; }    // the participation's mark: id (16) ‖ u64be(counter)
+                     bytes participation = 8;      // the participation's mark: id (16) ‖ u64be(counter)
+                     bytes bot_seat = 9; }         // a bot's signed Joined only: the server's seat
 message Left       { string participant_id = 1; }
 message RaiseHand  { bool up = 1; }
 message React      { string emoji = 1; }
@@ -593,6 +594,14 @@ message MediaGrantPayload { uint32 generation = 1; bytes secret = 2;   // 32 byt
   `participationHex`, absent when empty.
 
   A signed `Joined` or `MediaKey` without it is refused.
+- `bot_seat` (in a bot's signed `Joined` only) is the server's signature
+  that `participant_id` is that bot's row in this call
+  ([A bot's seat](bots.md#a-bots-seat)): a kid's length (1 to 64), the kid
+  in printable ASCII, then a 64-byte Ed25519 signature. Anything else is
+  refused. The bot's core writes it from its join, whatever the client
+  passed; a person's device sends none, and a receiver binds a bot leaf's
+  `Joined` only when it holds. Its JSON form is `botSeatHex`, absent when
+  empty.
 - The `*_ELSEWHERE` reasons tell a person's own other devices to stop
   ringing. `NEED_PERMISSION` answers a caller the callee has not accepted.
 

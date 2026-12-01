@@ -2,10 +2,15 @@
 // The golden listing-inbox fixture, replayed through the BUILT wasm package.
 //
 // `mls/fixtures/listing-inbox.json` pins where a listed group's asks go and
-// what opens its head (mls/core/src/listing_inbox.rs). The other
+// what opens its head (mls/core/src/listing_inbox.rs), and its `governed`
+// cases a governed inbox's link, ask keys and sealed asks, replayed through
+// the fixture door and through `governedInboxCodec`, the export the web app
+// calls. The other
 // replays: mls/core/tests/listing_inbox_fixture.rs,
 // mls/swift/Tests/PeachyMLSTests/ListingInboxFixtureTests.swift and
-// the Android binding's `ListingInboxFixtureTest` (not in this repository).
+// the Android binding's `ListingInboxFixtureTest` (not in this repository) (and, for
+// `governed`, mls/swift/Tests/PeachyMLSTests/GovernedInboxTests.swift and
+// the Android binding's `GovernedInboxTest` (not in this repository)).
 //
 //   wasm-pack build mls/wasm --target nodejs --dev --out-dir pkg-node -- --features test-issuer,fixture
 //   node --test mls/wasm/tests/node/listing-inbox.test.mjs
@@ -29,7 +34,7 @@ if (!existsSync(entry)) {
 }
 
 const require = createRequire(import.meta.url);
-const { listingInbox } = require(entry);
+const { listingInbox, evaluateFixtureCase, governedInboxCodec } = require(entry);
 
 const fixture = JSON.parse(readFileSync(resolve(here, '../../../fixtures/listing-inbox.json'), 'utf8'));
 
@@ -54,4 +59,33 @@ test('every case derives what it expects, through the wasm door', () => {
       }
   }
   assert.deepEqual(failures, []);
+});
+
+test('every governed case gets the answer it expects through the fixture door', () => {
+  assert.ok(fixture.governed.length >= 20, `only ${fixture.governed.length} governed cases`);
+  const failures = [];
+  for (const c of fixture.governed) {
+    assert.equal(c.kind, 'governed_inbox', `case ${c.id}`);
+    let raw;
+    try {
+      raw = evaluateFixtureCase(JSON.stringify(c));
+      assert.deepStrictEqual(JSON.parse(raw), c.expect);
+    } catch (err) {
+      failures.push(`  ${c.id}\n    expected ${JSON.stringify(c.expect)}\n    actual   ${raw ?? err}`);
+    }
+  }
+  assert.deepEqual(failures, [], `${failures.length} governed cases disagree:\n${failures.join('\n')}`);
+});
+
+test('the governed inbox codec the app calls answers the same, and throws where the fixture says error', () => {
+  for (const c of fixture.governed) {
+    // An admin's case is asked as that admin, through the fixture door only.
+    if (c.accountKey || c.sealWith) continue;
+    const request = JSON.stringify(c.request);
+    if (c.expect.error) {
+      assert.throws(() => governedInboxCodec(request), `case ${c.id}`);
+    } else {
+      assert.deepStrictEqual(JSON.parse(governedInboxCodec(request)), c.expect.response, `case ${c.id}`);
+    }
+  }
 });

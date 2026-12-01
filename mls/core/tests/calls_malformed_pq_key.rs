@@ -115,6 +115,7 @@ fn joined(member: &Client, participant: &str) -> CallSignal {
             started_at_ms: 0,
             media_key_pq: Vec::new(),
             participation: None,
+            bot_seat: Vec::new(),
         },
     )
 }
@@ -188,6 +189,7 @@ fn di_joins_as_written(
             started_at_ms: 1,
             media_key_pq,
             participation,
+            bot_seat: Vec::new(),
         },
     );
     let envelope = all[DI].seal_call_signal_as_written(GROUP, &forged).unwrap();

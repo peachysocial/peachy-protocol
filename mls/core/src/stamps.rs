@@ -20,7 +20,11 @@
 //! public stamp key for the group on its own leaf, as the leaf-node
 //! extension [`PEACHY_STAMP_KEY`], signed with the leaf by the device's
 //! credential: from the leaf it founds a group with, and on every leaf it
-//! renews or updates there. A key package carries none: it is published
+//! renews or updates there; a process holding no account key (an app
+//! extension, a sign-in with no PIN yet) carries over the key the leaf
+//! already carries, so its renewal never drops an admin from `stk`
+//! ([`crate::group::Client::leaf_capabilities_stale`] names the leaf that
+//! still lacks one). A key package carries none: it is published
 //! before any group is chosen, and a key is per group; a device seated from
 //! one renews its leaf at once ([`crate::group::Client::leaf_capabilities_stale`]).
 //! `stk` is never written by hand: the core computes it from `adm` and the
@@ -236,6 +240,58 @@ pub fn judge_leaf_keys(
         return PolicyDecision::Deny(DenyReason::StampKeysInvalid);
     }
     PolicyDecision::Allow
+}
+
+/// WHAT AN EVENT WELCOME'S HOST JUDGE SAW, for the joiner's own log when it
+/// refuses one ([`crate::group::Client::event_refusal_detail`]): the stage,
+/// who signed and who joins, the state's `adm` and `stk`, the keys the leaves
+/// give for it ([`keys_from_leaves`]), every leaf key read, and the signer's
+/// own verified key. Public keys shown by their first 8 characters; nothing
+/// here is secret, and it never leaves the device.
+pub fn event_welcome_detail(
+    stage: &str,
+    meta: &[u8],
+    signer: &str,
+    joiner: &str,
+    leaves: &[LeafKey],
+    signer_key: Option<&LeafKey>,
+) -> String {
+    let short = |k: &[u8; 32]| {
+        let b = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(k);
+        b[..8].to_owned()
+    };
+    let state = serde_json::from_slice::<Value>(meta).ok();
+    let admins = state
+        .as_ref()
+        .map(crate::orders::admins)
+        .unwrap_or_default();
+    let stk = state
+        .as_ref()
+        .and_then(entries_of)
+        .map(|e| {
+            e.iter()
+                .map(|e| format!("{}:{}", e.actor, short(&e.key)))
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+        .unwrap_or_else(|| "unreadable".into());
+    let computed = keys_from_leaves(&admins, leaves)
+        .iter()
+        .map(|e| format!("{}:{}", e.actor, short(&e.key)))
+        .collect::<Vec<_>>()
+        .join(",");
+    let leaf_list = leaves
+        .iter()
+        .map(|l| format!("{}@{}:{}", l.actor, l.issued_at, short(&l.key)))
+        .collect::<Vec<_>>()
+        .join(",");
+    let own = signer_key
+        .map(|l| format!("{}@{}:{}", l.actor, l.issued_at, short(&l.key)))
+        .unwrap_or_else(|| "none".into());
+    format!(
+        "stage={stage} signer={signer} joiner={joiner} adm=[{}] stk=[{stk}] from_leaves=[{computed}] leaves=[{leaf_list}] signer_leaf={own}",
+        admins.join(",")
+    )
 }
 
 /// One admin's stamp key, as `stk` names it.

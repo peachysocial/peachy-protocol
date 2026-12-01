@@ -27,11 +27,16 @@ final class BotDoorsTests: XCTestCase {
         try ada.createGroup(id: group)
         _ = try ada.setGroupMeta(groupID: group, value: meta(""))
         try ada.mergePendingCommit(groupID: group)
+        // No bot yet: nothing requires f1ab.
+        XCTAssertFalse(try ada.groupRequiresBotAware(groupID: group))
 
         let seat = try ada.groupAddBotWithMeta(
             groupID: group, keyPackage: try bot.generateKeyPackage(), newMeta: seated)
         try ada.mergePendingCommit(groupID: group)
         _ = try bot.join(welcome: try XCTUnwrap(seat.welcome))
+        // Every leaf lists f1ab, so the seating requires it.
+        XCTAssertTrue(try ada.groupRequiresBotAware(groupID: group))
+        XCTAssertThrowsError(try ada.groupRequiresBotAware(groupID: Data("44444444-4444-4444-8444-444444444444".utf8)))
         XCTAssertEqual(try ada.groupMeta(groupID: group), seated)
 
         let roster = try ada.roster(groupID: group)

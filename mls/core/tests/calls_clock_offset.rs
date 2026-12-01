@@ -47,6 +47,7 @@ fn joined(leaf_index: u32) -> CallSignal {
             started_at_ms: 0,
             media_key_pq: Vec::new(),
             participation: None,
+            bot_seat: Vec::new(),
         },
     )
 }

@@ -571,6 +571,7 @@ fn a_ring_lane_signal_on_the_live_lane_is_refused() {
                 started_at_ms: 0,
                 media_key_pq: Vec::new(),
                 participation: None,
+                bot_seat: Vec::new(),
             },
         ))
         .unwrap();
@@ -647,6 +648,7 @@ fn a_removed_members_live_frame_is_refused_once_the_removal_is_merged() {
                     started_at_ms: 0,
                     media_key_pq: Vec::new(),
                     participation: None,
+                    bot_seat: Vec::new(),
                 },
             ),
         )
@@ -699,6 +701,7 @@ fn a_replayed_live_frame_is_refused() {
                         started_at_ms: 0,
                         media_key_pq: Vec::new(),
                         participation: None,
+                        bot_seat: Vec::new(),
                     },
                 ),
             )
@@ -763,6 +766,7 @@ fn a_replayed_live_frame_is_refused() {
                 started_at_ms: 0,
                 media_key_pq: Vec::new(),
                 participation: None,
+                bot_seat: Vec::new(),
             },
         ))
         .unwrap(),

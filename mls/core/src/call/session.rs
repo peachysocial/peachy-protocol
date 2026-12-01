@@ -378,6 +378,7 @@ impl Client {
                                         started_at_ms,
                                         media_key_pq,
                                         participation,
+                                        bot_seat,
                                         ..
                                     } => {
                                         send = client.call_media_on_signed_joined(
@@ -394,6 +395,7 @@ impl Client {
                                                 started_at_ms: *started_at_ms,
                                                 participation: marked(*participation)?,
                                             },
+                                            bot_seat,
                                         )?;
                                     }
                                     CallSignalBody::Left { participant_id } => {
@@ -720,6 +722,12 @@ impl Client {
                                 Vec::new()
                             },
                             participation: Some(outgoing.mark.participation),
+                            // A bot's seat, in a signed Joined: what binds.
+                            bot_seat: if signed {
+                                outgoing.bot_seat
+                            } else {
+                                Vec::new()
+                            },
                         },
                         ..signal.clone()
                     },

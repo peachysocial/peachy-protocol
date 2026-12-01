@@ -35,6 +35,12 @@ fixture = ["peachy-mls-core/fixture"]
 # turn it on; the `pkg/` bundle a site ships leaves it off and carries an
 # empty set.
 development-keys = ["peachy-mls-core/development-keys"]
+# `MlsClient.actAsBuildWithout` / `actAsThisBuild`: the core's stand-in for a
+# build that lacks a capability (its own `capability-stand-in` feature), so an
+# end-to-end harness can run a member's device that has not updated. Turned on
+# only for local and harness bundles, together with `development-keys`; the
+# `pkg/` bundle a site ships leaves both off.
+capability-stand-in = ["peachy-mls-core/capability-stand-in"]
 # The 1,024-member join timing (`tests/kt_join_timing.rs`): the core's own
 # key transparency test log, which needs the log's prover. Measurement only;
 # no bundle is ever built with it.

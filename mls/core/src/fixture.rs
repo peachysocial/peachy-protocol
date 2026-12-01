@@ -121,6 +121,117 @@ mod stamp_cases;
 /// `mls/fixtures/keytrans.json`, the `"keytrans"` kind.
 mod keytrans_cases;
 
+/// `mls/fixtures/events.json`, the `"event"` kind: one request to the event
+/// codec ([`crate::event::event_codec_json`], the door apps call in
+/// production) and what it answers.
+fn evaluate_event_case(case_json: &str) -> Result<String> {
+    let case: serde_json::Value = serde_json::from_str(case_json)
+        .map_err(|err| Error::invalid(format!("an event case is JSON: {err}")))?;
+    let request = case
+        .get("request")
+        .filter(|request| request.is_object())
+        .ok_or_else(|| Error::invalid("an event case carries a `request` object"))?;
+    codec_verdict(crate::event::event_codec_json(&request.to_string()))
+}
+
+/// A codec's answer as a case's verdict: `{"response": …}`, or `{"error":
+/// true}` for a request the codec refuses, so a case can pin a refusal as
+/// well as an answer.
+fn codec_verdict(answered: Result<String>) -> Result<String> {
+    let verdict = match answered {
+        Ok(response) => {
+            let response: serde_json::Value = serde_json::from_str(&response)
+                .map_err(|err| Error::invalid(format!("the codec answered no JSON: {err}")))?;
+            serde_json::json!({ "response": response })
+        }
+        Err(Error::InvalidArgument(_)) => serde_json::json!({ "error": true }),
+        Err(other) => return Err(other),
+    };
+    Ok(verdict.to_string())
+}
+
+/// The `governed` cases of `mls/fixtures/listing-inbox.json`, the
+/// `"governed_inbox"` kind (docs/sealed-messages.md §A governed
+/// inbox): a `request` to the governed inbox codec
+/// ([`crate::listing_inbox::governed_inbox_json`], the door apps call), or,
+/// with an `accountKey` (hex), a request asked as the admin holding that
+/// key (`actor`): `askKey`, `openAsk`. A `sealWith` case seals an ask under
+/// the content key and ephemeral secrets it gives, so the bytes are pinned.
+fn evaluate_governed_inbox_case(case_json: &str) -> Result<String> {
+    let case: serde_json::Value = serde_json::from_str(case_json)
+        .map_err(|err| Error::invalid(format!("a governed inbox case is JSON: {err}")))?;
+    let request = case.get("request").filter(|request| request.is_object());
+    if request.is_none() && case.get("sealWith").is_none() {
+        return Err(Error::invalid(
+            "a governed inbox case carries a `request` object",
+        ));
+    }
+    let request = request.cloned().unwrap_or(serde_json::Value::Null);
+    let hex = |key: &str| -> Result<Vec<u8>> {
+        let text = case
+            .get(key)
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| Error::invalid(format!("a governed inbox case's `{key}` is hex")))?;
+        hex_bytes(text, key)
+    };
+    let answered = if case.get("sealWith").is_some() {
+        // `sealWith`: `recipients` (each an `accountKey` in hex, admins of
+        // the listing), `ask` (text), `contentKey` and `ephemerals` (hex);
+        // `openAs`: the `accountKey` that then opens it. The verdict is the
+        // sealed bytes and what that account reads, null when the ask was
+        // not sealed to it.
+        let seal = &case["sealWith"];
+        let key32 = |v: &serde_json::Value| -> Result<[u8; 32]> {
+            v.as_str()
+                .and_then(|text| hex_bytes(text, "a key").ok())
+                .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
+                .ok_or_else(|| Error::invalid("a `sealWith` key is 32 bytes of hex"))
+        };
+        let list = |key: &str| -> Result<Vec<[u8; 32]>> {
+            seal[key]
+                .as_array()
+                .ok_or_else(|| Error::invalid(format!("`sealWith.{key}` is a list")))?
+                .iter()
+                .map(key32)
+                .collect()
+        };
+        let listing = seal["listingId"]
+            .as_str()
+            .ok_or_else(|| Error::invalid("`sealWith.listingId` is text"))?;
+        let ask = seal["ask"]
+            .as_str()
+            .ok_or_else(|| Error::invalid("`sealWith.ask` is text"))?;
+        let ask_keys = list("recipients")?
+            .iter()
+            .map(|account| crate::listing_inbox::ask_public_key(account, listing.as_bytes()))
+            .collect::<Result<Vec<_>>>()?;
+        crate::listing_inbox::seal_ask_with(
+            &ask_keys,
+            ask.as_bytes(),
+            &key32(&seal["contentKey"])?,
+            &list("ephemerals")?,
+        )
+        .and_then(|sealed| {
+            let opened = crate::listing_inbox::open_ask(
+                &key32(&case["openAs"])?,
+                listing.as_bytes(),
+                &sealed,
+            )?;
+            Ok(serde_json::json!({
+                "sealedHex": to_hex(&sealed),
+                "opened": opened.map(|ask| String::from_utf8_lossy(&ask).into_owned()),
+            })
+            .to_string())
+        })
+    } else if case.get("accountKey").is_some() {
+        let actor = case.get("actor").and_then(|v| v.as_str()).unwrap_or("");
+        crate::listing_inbox::admin_inbox_json(&hex("accountKey")?, actor, &request.to_string())
+    } else {
+        crate::listing_inbox::governed_inbox_json(&request.to_string())
+    };
+    codec_verdict(answered)
+}
+
 /// `mls/fixtures/formats/redelivery.json`, the `"redelivery"` kind.
 mod redelivery_cases;
 
@@ -319,6 +430,8 @@ pub fn evaluate_case_json(case_json: &str) -> Result<String> {
         Some("capabilities") => capability_cases::evaluate_capabilities_case(case_json),
         Some("stamp") => stamp_cases::evaluate_stamp_case(case_json),
         Some("keytrans") => keytrans_cases::evaluate_keytrans_case(case_json),
+        Some("event") => evaluate_event_case(case_json),
+        Some("governed_inbox") => evaluate_governed_inbox_case(case_json),
         Some("redelivery") => redelivery_cases::evaluate_redelivery_case(case_json),
         Some("seal_gate") => seal_gate_cases::evaluate_seal_gate_case(case_json),
         Some("stuck_behind") => stuck_behind_cases::evaluate_stuck_behind_case(case_json),
@@ -327,7 +440,7 @@ pub fn evaluate_case_json(case_json: &str) -> Result<String> {
             "unknown case kind {other:?}; known: rules, credential, device_link, account_store, \
              roster, join_request, call, welcome_frame, carried_commit, device_seal, \
              typing, resend_commitment, client_refusals, remote_flags, capabilities, stamp, \
-             keytrans, redelivery, seal_gate, stuck_behind, link_ban"
+             keytrans, event, governed_inbox, redelivery, seal_gate, stuck_behind, link_ban"
         ))),
     }
 }
@@ -2638,7 +2751,7 @@ struct RosterCaseJson {
     #[serde(default)]
     kept: Vec<SeatJson>,
     /// `judge`: the reading device's own actor and account key, when the
-    /// case judges as one.
+    /// case judges as one. `welcome`: the joining device's own actor.
     reader: Option<SeatJson>,
     /// `judge`: the bot leaves of the tree before the commit, those it
     /// removes included.
@@ -2666,7 +2779,9 @@ struct RosterCaseJson {
     #[serde(default)]
     tree: Vec<Option<SeatJson>>,
     /// `judge`: the group's required extension types after the commit, as
-    /// lowercase hex; `welcome`: the group's. Absent: none.
+    /// lowercase hex; `welcome`: the group's. Absent: none. Checked to read,
+    /// and judged by nothing since bots are seated beside leaves without
+    /// f1ab.
     #[serde(default)]
     required_capabilities: Vec<String>,
     /// `capabilities`: the required extension types before a change.
@@ -2943,6 +3058,10 @@ fn evaluate_roster_case(case_json: &str) -> Result<String> {
             if seated_bots.iter().any(|seat| !seat.bot) {
                 return Err(Error::invalid("`seatedBots` lists bot leaves only"));
             }
+            // Read, so a case that misspells one fails. f1ab no longer
+            // changes a verdict: a bot is seated whether or not the group
+            // requires it (docs/bots.md §A leaf that doesn't read
+            // bots); f1b9 (`peachy_events`) still does.
             let required = case
                 .required_capabilities
                 .iter()
@@ -3006,7 +3125,7 @@ fn evaluate_roster_case(case_json: &str) -> Result<String> {
                 sender_is_bot,
                 seated_bots: seated_bots.into_iter().map(|seat| seat.actor).collect(),
                 seated_people,
-                bot_aware_required: required.contains(&crate::group_meta::PEACHY_BOT_AWARE),
+                events_required: required.contains(&crate::group_meta::PEACHY_EVENTS),
             };
             // The account-key rule first, as the core runs it on a commit:
             // after the group's policy, but in every group, so a case that
@@ -3163,6 +3282,7 @@ fn evaluate_roster_case(case_json: &str) -> Result<String> {
                 kept: kept.as_bytes(),
                 signer: &signer.actor,
                 signer_is_bot: signer.bot,
+                welcome: case.new_meta.as_deref().map(str::as_bytes),
             };
             verdict_of(crate::policy::judge_rejoin_welcome(&facts))
         }
@@ -3172,6 +3292,10 @@ fn evaluate_roster_case(case_json: &str) -> Result<String> {
                 .as_ref()
                 .ok_or_else(|| Error::invalid("a `welcome` case needs a `sender`"))?
                 .seat()?;
+            // Read, so a case that misspells one fails. f1ab no longer
+            // changes a verdict: a bot is seated whether or not the group
+            // requires it (docs/bots.md §A leaf that doesn't read
+            // bots); f1b9 (`peachy_events`) still does.
             let required = case
                 .required_capabilities
                 .iter()
@@ -3192,12 +3316,33 @@ fn evaluate_roster_case(case_json: &str) -> Result<String> {
                     }
                 }
             }
+            let mut leaf_keys = Vec::with_capacity(case.leaf_stamp_keys.len());
+            for leaf in &case.leaf_stamp_keys {
+                let entry = crate::stamps::StampEntry::from_json(
+                    &serde_json::json!({"a": leaf.a, "k": leaf.k}),
+                )
+                .ok_or_else(|| Error::invalid("a `leafStampKeys` entry does not read"))?;
+                leaf_keys.push(crate::stamps::LeafKey {
+                    actor: entry.actor,
+                    issued_at: leaf.at,
+                    key: entry.key,
+                });
+            }
+            // The joining device's person: the case's `reader`, as a
+            // `judge` case names the device it judges as.
+            let joiner = match &case.reader {
+                Some(reader) => reader.seat()?.actor.to_ascii_lowercase(),
+                None => String::new(),
+            };
             let facts = crate::policy::WelcomeFacts {
                 meta: case.meta.as_deref().map(str::as_bytes),
                 sender_is_bot: sender.bot,
                 bots,
                 people,
-                bot_aware_required: required.contains(&crate::group_meta::PEACHY_BOT_AWARE),
+                events_required: required.contains(&crate::group_meta::PEACHY_EVENTS),
+                signer: &sender.actor,
+                joiner: &joiner,
+                leaf_keys,
             };
             match crate::policy::judge_welcome(&facts) {
                 PolicyDecision::Allow => RosterVerdict {

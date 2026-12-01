@@ -392,6 +392,35 @@ pub fn has_issuer_lifetime(iat: i64, exp: i64) -> bool {
 pub const MAX_TREE_CLOCK_JUMP_SECONDS: i64 =
     MIN_CREDENTIAL_LIFETIME_SECONDS + EXPIRED_LEAF_GRACE_SECONDS - RENEWAL_CUTOFF_MARGIN_SECONDS;
 
+/// How far past this RECEIVER's own wall clock any leaf a commit brings in may
+/// claim its `iat`: two days, inclusive. Past it the commit is refused as
+/// [`CredentialRejection::NotYetValid`]
+/// (crate::group, `refuse_tree_clock_jump`).
+///
+/// The jump bound above is measured from the tree clock, so it caps how far
+/// one commit moves the clock but not where the clock may go: the issuer signs
+/// every `iat`, and a credential dated weeks ahead (a dishonest or compromised
+/// issuer, with one member of the group to commit it) moved the tree clock
+/// past every other leaf's `exp` in one step. Every other member then read as
+/// lapsed on it — unable to send, add, remove or rename, and removable by
+/// anybody, an admin under `pol.rm` included, since a lapsed leaf identifies
+/// nobody — and an honest renewal (`iat` = today) could not bring them back
+/// until real time caught up. Held against the receiver's wall, the most such
+/// a leaf can do is lapse a leaf that lapses within two days anyway, which an
+/// honest renewal undoes at once.
+///
+/// It is a wall-clock check on a received commit, the shape the tree clock
+/// exists to avoid, and is safe for one reason: an honest issuer never signs
+/// an `iat` past its own now (it floors `iat` to the UTC midnight at or before
+/// the issue, `issueCredential` in the server's credential issuer), so an
+/// honest commit trips it only on a receiver whose clock runs more than two
+/// days slow. That is a wrong date, not a wrong time zone — the line
+/// [`SERVER_CLOCK_OFFSET_MAX_MS`] draws too — and such a device already cannot
+/// take its own fresh credential, which is checked against its wall with
+/// [`CLOCK_SKEW_SECONDS`]. A receiver catching up late reads a LATER wall,
+/// never an earlier one, so lateness never trips it.
+pub const MAX_RECEIVED_IAT_LEAD_SECONDS: i64 = 2 * 24 * 60 * 60;
+
 /// How close to its `exp` a device's OWN leaf credential may get, in a group,
 /// before the device hands that group a fresh one
 /// ([`Client::credential_refresh_due`](crate::group::Client::credential_refresh_due),
@@ -709,11 +738,13 @@ impl PeachyIdentityProvider {
     /// seconds before it is committed, so every member whose clock runs more
     /// than [`CLOCK_SKEW_SECONDS`] slow refused the commit everybody else
     /// merged, and stayed on the old epoch for good. Dropping it costs nothing
-    /// real. `iat` is signed by the issuer, and the issuer could as easily sign
-    /// `iat = now`, so a future `iat` is evidence of a skewed clock and never of
-    /// a forgery; and what a renewal may claim is bounded anyway, by the rule
-    /// that its `exp` is no earlier than the leaf it replaces
-    /// (`check_renewed_leaf` in crate::group). Every other refusal — kid,
+    /// real. `iat` is signed by the issuer, and an honest issuer signs
+    /// `iat = now`, so a future `iat` of seconds or hours is a skewed clock;
+    /// what a renewal may claim is bounded anyway, by the rule that its `exp`
+    /// is no earlier than the leaf it replaces (`check_renewed_leaf` in
+    /// crate::group). An `iat` days ahead is not a skewed clock but an issuer
+    /// stepping the tree clock, and the commit door refuses it on the
+    /// receiver's wall ([`MAX_RECEIVED_IAT_LEAD_SECONDS`]). Every other refusal — kid,
     /// signature, leaf binding, expiry past the grace — is unchanged.
     pub fn validate_seated_credential(
         &self,
@@ -857,8 +888,9 @@ impl PeachyIdentityProvider {
     /// introduces is verified before that commit is merged — so an `iat` read
     /// here either comes from a signature somebody checked or belongs to a
     /// commit that is about to be refused anyway. `None` for a credential that
-    /// does not parse, which then simply adds
-    /// nothing to the clock.
+    /// does not parse, which then simply adds nothing to the clock. A held
+    /// tree can carry one: a leaf an older core seated under an id this core
+    /// refuses ([`crate::is_canonical_credential_id`]).
     pub fn claimed_issued_at(credential: &Credential) -> Option<i64> {
         let basic = openmls::prelude::BasicCredential::try_from(credential.clone()).ok()?;
         let token = DeviceCredential::parse(basic.identity()).ok()?;
@@ -899,8 +931,9 @@ impl PeachyIdentityProvider {
     /// this way, a leaf whose credential no longer verifies today (it
     /// lapsed, or the server stopped publishing its kid) still counts as
     /// its person, so a Welcome that leaves it out draws that person as
-    /// gone. `None` for a credential that does not parse, which no held
-    /// tree carries.
+    /// gone. `None` for a credential that does not parse, which a held tree
+    /// can carry (a leaf an older core seated under an id holding `A-Z`):
+    /// such a leaf counts as nobody, so it confers nothing.
     pub fn claimed_person(
         credential: &Credential,
     ) -> Option<(String, String, Option<[u8; ED25519_PUBLIC_KEY_BYTES]>)> {
@@ -919,7 +952,9 @@ impl PeachyIdentityProvider {
     /// every leaf in a tree was verified when it arrived. What the bot rules
     /// count a tree's bot leaves by (`crate::policy`), with no clock in it,
     /// so a bot whose credential lapsed is still counted as a bot. `None`
-    /// for a person's leaf and for a credential that does not parse.
+    /// for a person's leaf and for a credential that does not parse, which a
+    /// held tree can carry (a leaf an older core seated under an id holding
+    /// `A-Z`); such a leaf is not counted as a bot.
     pub fn claimed_bot(credential: &Credential) -> Option<String> {
         let basic = openmls::prelude::BasicCredential::try_from(credential.clone()).ok()?;
         let token = DeviceCredential::parse(basic.identity()).ok()?;

@@ -257,6 +257,21 @@ const NS_WELCOME_SENDER: &[u8] = b"welcome_sender";
 /// absent when it can't tell: a seat after the founding commit, or one taken
 /// on a build before it was kept.
 const NS_FOUNDED_BY: &[u8] = b"founded_by";
+/// Peachy's own: the leaf encryption key of the KeyPackage the Welcome that
+/// seated this device in a group opened, keyed by group id. The leaf a
+/// Welcome seats IS its KeyPackage's leaf, so this names the one package of
+/// this device's the Welcome was built from, after later renewals have
+/// replaced the leaf ([`crate::group::Client::seat_opened_by`]). Replaced by
+/// the next Welcome under the id.
+const NS_SEAT_LEAF: &[u8] = b"seat_leaf";
+/// Peachy's own: the key packages this device saw seat a leaf in each group,
+/// keyed by group id: each package's KeyPackageRef to when the commit that
+/// seated it was merged here, anybody's commit. JSON. Entries older than
+/// [`crate::group::SPENT_KEY_PACKAGE_SECONDS`] are dropped as it is written.
+/// Read at every door that seats a person's device, so a key package seats
+/// once: a seat ask replayed after its asker left names a package already
+/// spent.
+const NS_SPENT_KEY_PACKAGES: &[u8] = b"spent_key_packages";
 /// Peachy's own: the SHA-256 of the commit message this device staged in each
 /// group, keyed by group id, from the stage to its merge or clear
 /// ([`crate::group::Client::settle_saved_commit`]). A commit's echo is a
@@ -2490,6 +2505,33 @@ impl PeachyStorage {
             .and_then(|bytes| String::from_utf8(bytes).ok()))
     }
 
+    /// The leaf encryption key this device's seat in `group_id` was taken
+    /// with: the key of the KeyPackage its Welcome opened ([`NS_SEAT_LEAF`]).
+    pub(crate) fn seat_leaf(&self, group_id: &[u8]) -> Result<Option<Vec<u8>>, KvError> {
+        self.kv.get(&storage_key(NS_SEAT_LEAF, group_id))
+    }
+
+    /// The key packages seen seating a leaf in `group_id`
+    /// ([`NS_SPENT_KEY_PACKAGES`]), as stored.
+    pub(crate) fn spent_key_packages(&self, group_id: &[u8]) -> Result<Option<Vec<u8>>, KvError> {
+        self.kv.get(&storage_key(NS_SPENT_KEY_PACKAGES, group_id))
+    }
+
+    /// Replace [`Self::spent_key_packages`].
+    pub(crate) fn set_spent_key_packages(
+        &self,
+        group_id: &[u8],
+        record: &[u8],
+    ) -> Result<(), KvError> {
+        self.kv
+            .put(&storage_key(NS_SPENT_KEY_PACKAGES, group_id), record)
+    }
+
+    /// Record the leaf encryption key a Welcome seated this device with.
+    pub(crate) fn set_seat_leaf(&self, group_id: &[u8], key: &[u8]) -> Result<(), KvError> {
+        self.kv.put(&storage_key(NS_SEAT_LEAF, group_id), key)
+    }
+
     /// Record who made the founding commit of `group_id`, or drop the record
     /// (`None`: this device can't tell).
     pub(crate) fn set_founded_by(
@@ -2687,6 +2729,13 @@ impl PeachyStorage {
             &storage_key(NS_REJOIN_DRAW_FLOOR, group_id),
             &floor.to_be_bytes(),
         )
+    }
+
+    /// Drop the rejoin draw floor of `group_id`, kept otherwise for the life
+    /// of the store: only for a group erased under a refused id
+    /// (`Client::erase_noncanonical_group`).
+    pub(crate) fn forget_rejoin_draw_floor(&self, group_id: &[u8]) -> Result<(), KvError> {
+        self.kv.delete(&storage_key(NS_REJOIN_DRAW_FLOOR, group_id))
     }
 
     /// Record a last-resort key package this device minted at `at`.
@@ -3460,10 +3509,15 @@ impl PeachyStorage {
     /// head state: the join head, its verifiers, its envelope secrets, its
     /// refused-commit count, the wedge it waits at, and the copy's part of
     /// the resync record (its unconfirmed seat, or the epoch a settled copy
-    /// is held at). The record itself and its kept answers stay: the device
-    /// goes on asking. For a copy being deleted or replaced.
+    /// is held at), and the leaf its Welcome seated it with. The record
+    /// itself and its kept answers stay: the device goes on asking. For a
+    /// copy being deleted or replaced; a Welcome that seats the copy again
+    /// writes its own leaf after this.
     pub(crate) fn forget_copy_records(&self, group_id: &[u8]) -> Result<(), KvError> {
         self.forget_join_head(group_id)?;
+        self.kv
+            .delete(&storage_key(NS_SPENT_KEY_PACKAGES, group_id))?;
+        self.kv.delete(&storage_key(NS_SEAT_LEAF, group_id))?;
         self.kv.delete(&storage_key(NS_COPY_VERIFIERS, group_id))?;
         self.kv.delete(&storage_key(NS_ENVELOPE_EPOCHS, group_id))?;
         self.kv.delete(&storage_key(NS_ENVELOPE_GAP, group_id))?;
@@ -3761,7 +3815,8 @@ impl PeachyStorage {
     /// Set the epoch mark of `group_id` to exactly `mark` (`None`: no mark),
     /// lowering it too: only for undoing the mark an unconfirmed copy raised,
     /// which was never anybody's but its own
-    /// ([`crate::group::Client::resync_join`]).
+    /// ([`crate::group::Client::resync_join`]), and for erasing a group under
+    /// an id no Welcome may enter (`Client::erase_noncanonical_group`).
     pub(crate) fn set_epoch_mark(&self, group_id: &[u8], mark: Option<u64>) -> Result<(), KvError> {
         let key = storage_key(NS_EPOCH_MARK, group_id);
         match mark {

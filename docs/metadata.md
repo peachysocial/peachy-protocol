@@ -2,7 +2,7 @@
 # Metadata
 
 **Status:** describes the protocol as implemented by the `peachy-protocol`
-0.3.0 release. **Revision:** 4, 2026-11-26. **Editor:** Peachy Social, Inc.
+0.3.0 release. **Revision:** 5, 2026-11-29. **Editor:** Peachy Social, Inc.
 
 What the Peachy server holds about private conversations (every DM and
 private group, all end-to-end encrypted with MLS), for how long, and what it
@@ -177,8 +177,12 @@ admin's keys in two groups are unrelated. The server learns:
   community's group handle, and who opened it until its first commit. Every
   other handle is opened without a session.
 
-Group state, its name included, stays sealed. A group no community or
-organization governs holds no set and shows none of this.
+An encrypted event is governed too, by its hosts, and enrolls its set
+with no session and no community or organization named
+([Encrypted events](#encrypted-events)).
+
+Group state, its name included, stays sealed. A group that is none of
+these holds no set and shows none of this.
 
 ## Bots
 
@@ -189,7 +193,7 @@ In short:
 | What | Detail |
 |---|---|
 | Bot sends | each send a bot's session carries names the bot, the handle and the time; the conversations a bot's device is in, and who added it, kept 30 days after anyone's last send or commit there that names it, or until a commit leaves it out |
-| The roster | for each conversation that seats a bot, the accounts the bot may reach there, with the hashed handle, kept with the seat; an OK to a bot's read notice is a signed-in commit, showing who said OK to which bot, where and when |
+| The roster | for each conversation that seats a bot, the accounts the bot may reach there, with the hashed handle, kept with the seat; the OK in a chat a bot founded is a signed-in commit, showing who accepted which bot's chat, and when |
 | Who starts with which bot | kept with the seat (Bot sends) |
 | Reach and testers | the people a bot's owner lets reach it and a development bot's testers, and each attempt at first contact from outside a bot's reach |
 | Person-to-bot chats | which devices hold one, and how often each person writes to each bot |
@@ -212,6 +216,139 @@ fingerprint and the build header it does not send, usually calls from one
 fixed address for both its sessionless and identified calls, and often
 sends after public events. Its sealed sends are
 linkable to it, and should be treated as identified.
+
+## Encrypted events
+
+An encrypted event ([Encrypted events](events.md)) is a governed private
+group with a listing's inbox for its link. The server never receives its
+title, time, place, description, cover in the clear, guest list, answers or
+any count of who is going. It does know which handles are events: this
+section lists everything it holds and sees, and what it could work out.
+
+What the server holds for one, each a row it already holds for some
+private group, except the reserved ref, which only an event's ask makes:
+
+| What | For how long |
+|---|---|
+| The conversation's opaque handle, its epoch, the hour of its last commit, and its verifier log, so how many commits it took | While the handle exists |
+| The hosts' stamp set: one public key per host ([Commit stamps](#commit-stamps)). It shows that the group is governed, how many hosts it has, when that number changes, and which host's key made each commit | While the handle exists |
+| An undelivered envelope: ciphertext, the accounts and devices it waits for, the receive time, one urgent bit | Until collected, or 30 days |
+| The cover photo, as an encrypted group photo under an opaque key. No row ties the object to a handle | Until a host deletes it |
+| The link's inbox, a handle of its own: SHA-256 of the key a link holder presents (derived from the link's key, which the server never receives) and of its reader key, whether it is closed and when, the sealed invitation, always 2,048 bytes, and THE EVENT'S HANDLE it answers to ([A governed inbox](sealed-messages.md#a-governed-inbox)). It takes its opening, a new invitation, a close, a fetch of the asks and an acknowledgement only under a host's proof (a stamp by a key of that handle's set at its current epoch, beside the event's current send key), so it shows which host's key made each change, as a commit does. The inbox holds no keys of its own | The invitation until the inbox is closed; the rest is never deleted |
+| Each ask to come: sealed to the hosts' ask keys and then under the link's listing id, with its arrival time, its padded size (up to 16 KiB; an ask that carries a KeyPackage of its own is about 5) and the hash of the asker's cancel token | Until acknowledged, canceled or 30 days old |
+| The ref of the KeyPackage each ask carries, which the asker's device reserves before asking ([A reserved package](delivery.md#a-reserved-package)): the device, the ref and the hour | Until a Welcome that lands names it, or 7 days; at most 16 per device |
+| A sealed record in the account store of each person who said yes (the event's `chat` record, `accepted`, [Record values](account-store.md#record-values)): a record like any other, so only that the account's store changed, and when | Until Leave, Decline or a removal takes the yes back |
+
+ONE STORED ROW TIES THE INBOX TO THE EVENT: the inbox names the event's
+handle it answers to, so the server checks each call against the hosts as
+the event's handle holds them, the way it checks a governed group's link.
+Neither handle is tied to an account, except by an undelivered envelope's
+recipients. Timing ties the two as well (below), so the stored row adds a
+tie the server could already make, not a new one.
+
+Seating a guest also takes one of their KeyPackages and spends the
+per-person Welcome allowance, as any seat does (the floor).
+The server's own test suite runs an event from founding to a changed
+address and searches every row of every table for its title, description,
+place, a guest's note and its group id, finding none; it pins the tables
+that change, so a table that starts changing fails until it is listed here.
+
+What it sees while it serves a request, and what follows from it:
+
+- **Who a send is for, so how many people are in the event.** Every send
+  into the event names its recipient devices, and a commit names every
+  device in the tree. While serving one the server sees the devices, and
+  through them the accounts, of everyone in the event's group: its hosts,
+  and everyone invited, admitted or who answered anything. This is
+  [G8](#what-the-server-never-holds), a private chat's member list in
+  motion. It does not show who is going: an answer is a sealed send like
+  any other ([G2](#what-the-server-never-holds)), and a person who declined
+  is still a recipient. But where hosts approve each guest, most people in
+  the group are people who asked to come, so the group's size is close to
+  the number going.
+- **The host.** Commits come under a host's stamp key, a founding that
+  seats the host's other devices is made with the host's session, and a host's
+  devices are the ones that fetch and clear the inbox.
+- **Which handles are events, and which inboxes.** A founding with no
+  roster (`enroll_founding`) is only ever an event's, so it says so,
+  and the handle keeps it. An inbox whose
+  invitation is exactly 2,048 bytes is an event's: that size alone marks
+  it, since an ordinary group link's preview is smaller.
+- **Answers, by timing and size.** A person's answer is a hello sent when
+  they tap, outside the two occasions a hello is otherwise owed, and a
+  hello carrying an answer and a note is longer than one without, within
+  the padding buckets ([Sizes](#the-floor)). So the server can tell that
+  somebody answered and when, never what.
+- **Inbox and group, tied by time.** The founding commit and the opening
+  of the inbox arrive moments apart from one address. A host's device fetches the inbox and
+  commits a seat in the group moments apart, and publishes a new
+  invitation after each of its commits. A host's device fetches each
+  event's inbox in a call of its own, one after another from one address,
+  which still shows that those inboxes share a host.
+- **A yes, by timing.** Founding, Accept, an ask that was answered, an
+  accepted invitation, Leave, Decline and a removal each write the
+  person's account store, under their session. A store write moments after
+  an event's founding commit or a seat suggests that account founded or
+  accepted that event; the record never says which.
+- **An asker and the inbox.** An ask is sent with no session, but the
+  asker's device then polls that ask's status from the same address, and
+  an ask that follows a sign-up from that address within moments can be
+  tied to the new account. The Welcome that seats them then ties that
+  account to the event's handle.
+- **The cover ties a link holder to the event.** The commit that sets
+  the cover names its object key in the clear, in the same request as the
+  event's handle. The invitation carries the group photo's own pointer,
+  as a group link's preview does, so a link holder's device fetches that
+  object by that key right after reading the inbox. A server that
+  watched both requests ties each link holder's address to the event's
+  handle. The inbox itself is tied to the event at rest anyway: it
+  answers to the event's handle.
+- **The link page.** A browser opening an event's link requests the same
+  page as for a group link; the fragment never reaches the server.
+- **Removals.** A removal is three or four commits in a row, and with it a
+  new inbox opens while the old one closes. A ban moves the link the same
+  way. A host's demotion, stepping down or leave, and a guest's leave,
+  move nothing.
+- **A guest's own devices.** A guest's device commits its own leaf's
+  renewal and its person's new device itself, unstamped and marked
+  own-scope, as a member of any governed group does
+  ([Own-scope commits](delivery.md#own-scope-commits)). The verifier log
+  marks those commits, so the server learns which commits on the handle
+  were made under no host's key, and, for one sent signed in, the
+  guest's account.
+- **A person's new device is handed the answers.** When a commit seats
+  another device of an account already in the event, a device of that
+  account sends it every answer it holds there in self-notes, one to one,
+  moments after the commit ([Answers](events.md#answers)). Each note is
+  padded to 16,384 bytes, about 90 answers, so the server learns that the
+  account has a new device in that event and how many such notes it took,
+  not how many people answered.
+- **Notifications fetch nothing.** Of the devices that drain one note,
+  only those its `to` names notify. None of them fetches the sender's
+  photo to do it ([Notifications](events.md#notifications)), so nothing
+  served after the drain tells the notified devices apart.
+- **Add to Calendar.** The entry a device writes names no group: its UID is
+  a random id kept on the device, and it carries no link to the event
+  ([What an event never does](events.md#what-an-event-never-does)). A
+  calendar service holding it learns the title, time and place, by the
+  person's own tap.
+
+### A server handed the link
+
+A reader checks no host's signature on the invitation
+([The invitation](events.md#the-invitation)), so the server, once anybody
+hands it an event's link, can serve an invitation the hosts never wrote,
+read the asks that follow and seat their senders in a lookalike, as it can
+for a private group's link preview. A joiner draws the event only from the
+group's own state, so the lookalike holds nothing of the real event.
+
+A Welcome that answers an ask is built from the KeyPackage the ask
+carried, which its device never published. The server binds every Welcome
+to a package it handed out or a ref its device reserved, so such a Welcome
+binds through a reserved ref
+([A reserved package](delivery.md#a-reserved-package)), and the server
+learns that a device reserved a ref, in which hour, and that a Welcome
+later named it.
 
 ## Key transparency
 

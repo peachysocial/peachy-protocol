@@ -1797,6 +1797,30 @@ impl MlsClient {
         self.inner.advertised_capabilities().map_err(throw)
     }
 
+    /// A STAND-IN FOR A DEVICE THAT HAS NOT UPDATED: every key package and
+    /// leaf this client makes from now on leaves `cap` off, as a build
+    /// without that capability does (`peachy_mls_core`
+    /// `act_as_build_without`). For an end-to-end harness and nothing else:
+    /// behind `capability-stand-in`, which only local and harness bundles
+    /// turn on, so no shipped bundle carries it. In memory.
+    #[cfg(feature = "capability-stand-in")]
+    #[wasm_bindgen(js_name = actAsBuildWithout)]
+    pub fn act_as_build_without(&mut self, cap: u16) -> Result<(), JsError> {
+        live()?;
+        self.inner.act_as_build_without(cap);
+        Ok(())
+    }
+
+    /// Back to this build's own capabilities after `actAsBuildWithout`: the
+    /// device has updated. In memory; behind `capability-stand-in`.
+    #[cfg(feature = "capability-stand-in")]
+    #[wasm_bindgen(js_name = actAsThisBuild)]
+    pub fn act_as_this_build(&mut self) -> Result<(), JsError> {
+        live()?;
+        self.inner.act_as_this_build();
+        Ok(())
+    }
+
     /// Whether a sender may write the form `cap` names into the group: every
     /// leaf of the current tree lists it, this device's own and its other
     /// devices included, or its floor holds (a `floor` table status, or its
@@ -2302,7 +2326,9 @@ impl MlsClient {
         self.inner.last_resort_rotation_due().map_err(throw)
     }
 
-    /// Create a group with this client as its only member.
+    /// Create a group with this client as its only member. `groupId` is 1 to
+    /// 64 bytes with no `A-Z` (`is_canonical_group_id`); anything else, or an
+    /// id already open, throws.
     #[wasm_bindgen(js_name = createGroup)]
     pub fn create_group(&mut self, group_id: &[u8]) -> Result<(), JsError> {
         live()?;
@@ -2314,6 +2340,15 @@ impl MlsClient {
     pub fn join_from_welcome(&mut self, welcome: &[u8]) -> Result<Vec<u8>, JsError> {
         live()?;
         self.inner.join_from_welcome(welcome).map_err(throw)
+    }
+
+    /// What the host judge saw on the last event Welcome this device refused
+    /// (adm, stk, the keys its leaves gave, the signer's own key), or
+    /// `undefined`: for this device's own log.
+    #[wasm_bindgen(js_name = eventRefusalDetail)]
+    pub fn event_refusal_detail(&self) -> Option<String> {
+        refuse_if_poisoned();
+        self.inner.event_refusal_detail()
     }
 
     /// The group id of the Welcome the last `joinFromWelcome` refused as
@@ -2370,12 +2405,19 @@ impl MlsClient {
     /// no active copy is held. `settle first` puts the key package back: the
     /// same call succeeds once the saved commit is settled. Returns the group
     /// id joined (docs/delivery.md §Two seats under one group id).
+    ///
+    /// `stampSet` is the head's `stamp_set_digest`, read with it (an empty
+    /// array when the head named none): an encrypted event's Welcome at the
+    /// head is then taken only when the stamp keys its state names are that
+    /// set, else it throws a policy refusal (docs/events.md
+    /// §Governed by its hosts). `undefined` checks nothing.
     #[wasm_bindgen(js_name = joinFromWelcomeAtHead)]
     pub fn join_from_welcome_at_head(
         &mut self,
         welcome: &[u8],
         head_epoch: f64,
         head_verifier: &[u8],
+        stamp_set: Option<Vec<u8>>,
     ) -> Result<Vec<u8>, JsError> {
         live()?;
         if !(head_epoch.is_finite() && head_epoch >= 0.0 && head_epoch.fract() == 0.0) {
@@ -2383,9 +2425,18 @@ impl MlsClient {
                 "invalid argument: the head epoch is not a whole number",
             ));
         }
-        self.inner
-            .join_from_welcome_at_head(welcome, head_epoch as u64, head_verifier)
-            .map_err(throw)
+        match stamp_set {
+            Some(set) => self.inner.join_from_welcome_at_head_set(
+                welcome,
+                head_epoch as u64,
+                head_verifier,
+                &set,
+            ),
+            None => self
+                .inner
+                .join_from_welcome_at_head(welcome, head_epoch as u64, head_verifier),
+        }
+        .map_err(throw)
     }
 
     /// `joinFromWelcomeAtHead`, with the delivery service's verifier-log
@@ -2398,6 +2449,7 @@ impl MlsClient {
     /// at the head is; one whose send key does not, or one at or above
     /// `keptFrom` with nothing logged, throws `already a member`. Pass only
     /// an answer the server gave: a failed read holds the Welcome.
+    /// `stampSet` as in `joinFromWelcomeAtHead`.
     #[wasm_bindgen(js_name = joinFromWelcomeAtHeadLogged)]
     pub fn join_from_welcome_at_head_logged(
         &mut self,
@@ -2406,6 +2458,7 @@ impl MlsClient {
         head_verifier: &[u8],
         logged_verifier: &[u8],
         kept_from: Option<f64>,
+        stamp_set: Option<Vec<u8>>,
     ) -> Result<Vec<u8>, JsError> {
         live()?;
         let whole = |n: f64| n.is_finite() && n >= 0.0 && n.fract() == 0.0;
@@ -2419,15 +2472,25 @@ impl MlsClient {
                 "invalid argument: the verifier log's floor is not a whole number",
             ));
         }
-        self.inner
-            .join_from_welcome_at_head_logged(
+        let floor = kept_from.map(|floor| floor as u64);
+        match stamp_set {
+            Some(set) => self.inner.join_from_welcome_at_head_logged_set(
+                welcome,
+                head_epoch as u64,
+                head_verifier,
+                &set,
+                logged_verifier,
+                floor,
+            ),
+            None => self.inner.join_from_welcome_at_head_logged(
                 welcome,
                 head_epoch as u64,
                 head_verifier,
                 logged_verifier,
-                kept_from.map(|floor| floor as u64),
-            )
-            .map_err(throw)
+                floor,
+            ),
+        }
+        .map_err(throw)
     }
 
     /// Hand the group's head to the copy this device holds: a copy at the
@@ -2900,8 +2963,8 @@ impl MlsClient {
     }
 
     /// A bot founds its own person-to-bot chat: `seatFounding`'s one commit,
-    /// also setting the chat's state to `newMeta` and requiring `0xF1AB`
-    /// (`peachy_mls_core` `found_bot_dm`; docs/bots.md §Bot
+    /// also setting the chat's state to `newMeta`, and requiring `0xF1AB`
+    /// unless `bots.beside_old_devices` is on (`peachy_mls_core` `found_bot_dm`; docs/bots.md §Bot
     /// accounts). `keyPackages` are the person's devices. Send the Welcome to
     /// each and to this device, and the commit to nobody.
     #[wasm_bindgen(js_name = foundBotDm)]
@@ -3108,6 +3171,16 @@ impl MlsClient {
         self.inner
             .member_supports_bot(group_id, entry.leaf_index)
             .map_err(throw)
+    }
+
+    /// Whether the group's context requires `peachy_bot_aware` (0xF1AB) of
+    /// every leaf: a key package without it can't be added to it, and once
+    /// required it is never dropped. Throws for a group this device doesn't
+    /// hold.
+    #[wasm_bindgen(js_name = groupRequiresBotAware)]
+    pub fn group_requires_bot_aware(&self, group_id: &[u8]) -> Result<bool, JsError> {
+        live()?;
+        self.inner.group_requires_bot_aware(group_id).map_err(throw)
     }
 
     /// LEAVE: propose the removal of the leaf at `leafIndex`, one of this
@@ -3349,6 +3422,9 @@ impl MlsClient {
     /// `{"commit","epoch","sendKey","nextVerifier","stamp","rewind","replaced","settled"}`:
     /// what `SubmitCommit` takes, `rewind` set when it is an admin's rewind.
     /// A refused submit is `resyncRefused`. `await flush()` after it.
+    /// `stampSet` is the head's `stamp_set_digest` (an empty array when it
+    /// named none): for an encrypted event an answer then counts only when
+    /// its state carries `ee` and names that set. `undefined` checks nothing.
     #[wasm_bindgen(js_name = resyncJoin)]
     pub fn resync_join(
         &mut self,
@@ -3356,6 +3432,7 @@ impl MlsClient {
         head_epoch: f64,
         head_verifier: &[u8],
         now_ms: f64,
+        stamp_set: Option<Vec<u8>>,
     ) -> Result<String, JsError> {
         live()?;
         if !(head_epoch.is_finite() && head_epoch >= 0.0 && head_epoch.fract() == 0.0) {
@@ -3365,10 +3442,19 @@ impl MlsClient {
         }
         let now = unix_millis_arg(now_ms, "nowMs")?;
         Ok(
-            match self
-                .inner
-                .resync_join(group_id, head_epoch as u64, head_verifier, now)
-                .map_err(throw)?
+            match match stamp_set {
+                Some(set) => self.inner.resync_join_set(
+                    group_id,
+                    head_epoch as u64,
+                    head_verifier,
+                    &set,
+                    now,
+                ),
+                None => self
+                    .inner
+                    .resync_join(group_id, head_epoch as u64, head_verifier, now),
+            }
+            .map_err(throw)?
             {
                 Some(join) => join.to_json().to_string(),
                 None => "null".to_owned(),
@@ -4059,6 +4145,76 @@ impl MlsClient {
             .map_err(throw)?
             .to_json()
             .to_string())
+    }
+
+    /// WHETHER THE WELCOME THAT SEATED THIS DEVICE IN `groupId` OPENED
+    /// `keyPackage`: true when the leaf that Welcome seated is that
+    /// KeyPackage's (one the app made for an ask and never published).
+    /// False for a group this device founded or holds no seat record for.
+    #[wasm_bindgen(js_name = seatOpenedBy)]
+    pub fn seat_opened_by(&self, group_id: &[u8], key_package: &[u8]) -> Result<bool, JsError> {
+        live()?;
+        self.inner
+            .seat_opened_by(group_id, key_package)
+            .map_err(throw)
+    }
+
+    /// WHETHER `keyPackage` IS SPENT IN `groupId`: it already seated a device
+    /// there by this device's notes, so a seat from it would be refused (a
+    /// key package seats once).
+    #[wasm_bindgen(js_name = keyPackageSpent)]
+    pub fn key_package_spent(&self, group_id: &[u8], key_package: &[u8]) -> Result<bool, JsError> {
+        live()?;
+        self.inner
+            .key_package_spent(group_id, key_package)
+            .map_err(throw)
+    }
+
+    /// AN ADMIN'S GOVERNOR PROOF FOR A CALL TO A GOVERNED INBOX
+    /// (docs/sealed-messages.md §A governed inbox): 96 bytes, the
+    /// 64-byte stamp then the 32-byte send key (the proto's `GovernorProof`
+    /// `stamp` and `send_key`): this device's account's stamp over the inbox
+    /// statement (`inbox`, the inbox's 32-byte handle; `op`, the call's op
+    /// bytes) at the governing group `groupId`'s current epoch, and that
+    /// group's send key at the same epoch. Throws unless this device commits
+    /// in the group.
+    #[wasm_bindgen(js_name = inboxProof)]
+    pub fn inbox_proof(
+        &self,
+        group_id: &[u8],
+        inbox: &[u8],
+        op: &[u8],
+    ) -> Result<Vec<u8>, JsError> {
+        live()?;
+        let inbox: [u8; 32] = inbox
+            .try_into()
+            .map_err(|_| JsError::new("inbox is 32 bytes"))?;
+        let (stamp, send_key) = self
+            .inner
+            .inbox_proof(group_id, &inbox, op)
+            .map_err(throw)?;
+        let mut out = Vec::with_capacity(96);
+        out.extend_from_slice(&stamp);
+        out.extend_from_slice(&send_key[..]);
+        Ok(out)
+    }
+
+    /// THIS ADMIN'S ASK KEY for the governed inbox of `listingId`: the 32-byte
+    /// public half an asker seals its ask to, which the admin writes as their
+    /// `lk.ak` entry. Throws before `setAccountKey`.
+    #[wasm_bindgen(js_name = askKey)]
+    pub fn ask_key(&self, listing_id: &[u8]) -> Result<Vec<u8>, JsError> {
+        live()?;
+        Ok(self.inner.ask_key(listing_id).map_err(throw)?.to_vec())
+    }
+
+    /// OPEN AN ASK sealed to this admin's ask key for `listingId`: the signed
+    /// seat ask, or `undefined` when it was not sealed to this admin. Throws
+    /// before `setAccountKey`.
+    #[wasm_bindgen(js_name = openAsk)]
+    pub fn open_ask(&self, listing_id: &[u8], sealed: &[u8]) -> Result<Option<Vec<u8>>, JsError> {
+        live()?;
+        self.inner.open_ask(listing_id, sealed).map_err(throw)
     }
 
     /// THE STAMP for the commit staged in `groupId`, as it is submitted
@@ -4943,6 +5099,30 @@ pub fn group_handle(group_id: &[u8]) -> Result<Vec<u8>, JsError> {
 pub fn listing_inbox(join_key: &str, reader_key: Option<String>) -> Result<String, JsError> {
     live()?;
     peachy_mls_core::listing_inbox_json(join_key, reader_key.as_deref()).map_err(throw)
+}
+
+/// THE EVENT CODEC (docs/events.md; `peachy_mls_core::event`): one
+/// request object in as JSON text, one response object out as JSON text.
+/// `op` names the call: `readState`, `checkFoundingState`, `readAnswer`,
+/// `writeAnswer`, `readPreview` or `writePreview`.
+/// Throws on a request that is not an object, names no known `op` or lacks
+/// an argument; a value that merely does not read is a null in the response.
+#[wasm_bindgen(js_name = eventCodec)]
+pub fn event_codec(request_json: &str) -> Result<String, JsError> {
+    live()?;
+    peachy_mls_core::event::event_codec_json(request_json).map_err(throw)
+}
+
+/// THE GOVERNED INBOX CODEC (docs/sealed-messages.md §A governed
+/// inbox; `peachy_mls_core::listing_inbox::governed_inbox_json`): one
+/// request object in as JSON text, one response object out as JSON text.
+/// `op` names the call: `encodeLink`, `decodeLink`, `askKeys` or `sealAsk`.
+/// Throws on a request that is not an object, names no known `op` or lacks
+/// an argument; a value that merely does not read is a null in the response.
+#[wasm_bindgen(js_name = governedInboxCodec)]
+pub fn governed_inbox_codec(request_json: &str) -> Result<String, JsError> {
+    live()?;
+    peachy_mls_core::listing_inbox::governed_inbox_json(request_json).map_err(throw)
 }
 
 /// Wrap `inner`, a seat ask (`kind` 3) or a link preview (`kind` 5), in the

@@ -95,7 +95,7 @@ Past epochs serve only a message sealed at epoch N and placed after the commit t
 | `peachy_group_meta` | `0xF1A9` | GroupContext | The group's own state as opaque UTF-8 JSON. |
 | `last_resort` | `0x000A` | KeyPackage | RFC 9420 last-resort extension, only on last-resort key packages. |
 | `peachy_reads_epoch_envelopes` | `0xF1AA` | leaf | Listed by every leaf, never sent. |
-| `peachy_bot_aware` | `0xF1AB` | leaf; required by a group that seats a bot | Reads the bot keys of the group's state ([Bots](bots.md)). |
+| `peachy_bot_aware` | `0xF1AB` | leaf; may be required by a group that seats a bot, never needed for one ([A leaf that doesn't read bots](bots.md#a-leaf-that-doesnt-read-bots)) | Reads the bot keys of the group's state ([Bots](bots.md)). |
 | `peachy_probe` | `0xF1AC` | leaf | A test code point with no form; no product build lists it. |
 | `peachy_shared_groups` | `0xF1AD` | leaf (app) | Reads `xdir`, `lst` and `sh` ([The value](sealed-messages.md#the-value)); keeps a group of a community its person is not in; only such devices are seated from a listing. |
 | `peachy_posting` | `0xF1AE` | leaf (app) | Reads and keeps `pol.post` ([Policy](sealed-messages.md#policy)). |
@@ -108,8 +108,9 @@ Past epochs serve only a message sealed at epoch N and placed after the commit t
 | `peachy_guest_orders` | `0xF1B5` | leaf (app) | Reads and keeps guest orders and `sh` share records ([Guest orders](sealed-messages.md#guest-orders)). |
 | `peachy_kt_proofs` | `0xF1B6` | leaf | Reads key transparency proofs in band: version 3 and 4 Welcome frames and a transcript frame's `kt` key ([Keys of a frame](sealed-messages.md#keys-of-a-frame)); floor flag `kt.proofs_in_band.floor` ([Key transparency doors](#key-transparency-doors)). Bots list it too. |
 | `peachy_long_directory` | `0xF1B7` | leaf | Reads a community group's long form ([A long directory](sealed-messages.md#a-long-directory)). |
+| `peachy_events` | `0xF1B9` | leaf (app) | Draws an encrypted event as an event; a group whose state carries `ee` requires it, which the core adds itself ([The capability](events.md#the-capability)). |
 
-Leaves list `ciphersuites` `[0x004F]` and `extensions` `[0xF1A9, 0xF1AA]`, `0xF1AB`, `0xF1B0`, `0xF1B2`, `0xF1B6`, `0xF1B7` and the declared app capabilities (`0xF1AD`, `0xF1AE`, `0xF1AF`, `0xF1B1`, `0xF1B5`), plus `0x000A` on a last-resort package. Every key package and every leaf MUST advertise `0xF1A9`; a leaf without it cannot join a group that has group meta set. `0xF1AA` is never required of a group. Code points `0xF1A7`, `0xF1A8` and `0xF1B3` are retired and MUST NOT be reused.
+Leaves list `ciphersuites` `[0x004F]` and `extensions` `[0xF1A9, 0xF1AA]`, `0xF1AB`, `0xF1B0`, `0xF1B2`, `0xF1B6`, `0xF1B7` and the declared app capabilities (`0xF1AD`, `0xF1AE`, `0xF1AF`, `0xF1B1`, `0xF1B5`, and `0xF1B9` where the app draws events), plus `0x000A` on a last-resort package. Every key package and every leaf MUST advertise `0xF1A9`; a leaf without it cannot join a group that has group meta set. `0xF1AA` is never required of a group. Code points `0xF1A7`, `0xF1A8` and `0xF1B3` are retired and MUST NOT be reused.
 
 **The registry.** `mls/fixtures/capabilities.json` lists the code points, compiled into the core (`mls/core/src/capabilities.rs`) and replayed by every binding: private-use (`0xF000`-`0xFFFF`), allocated upward from `nextFree`, never reused, never GREASE. `layer` is `core` or `app` (declared at open with `declare_app_capabilities`, only by a build reading the form on every path; the core refuses an unlisted one). `status` is `advertised`, `required` (every leaf lists it), `floor` (every supported build reads it), `reserved` or `retired`. An unknown code point is carried as an unknown extension type.
 
@@ -128,7 +129,7 @@ The delivery service never parses a capability list, but key packages are stored
 
 ### Remote flags
 
-The delivery service serves one document to every caller (`GetRemoteConfig`, sessionless). A device evaluates it with the free function `evaluate_remote_flags(registry, config, context, held)`, so it works before sign-in: `config` is the protobuf `RemoteConfig` bytes as served (empty: never fetched), `registry` the device's compiled registry, `context` the platform, build, channel, account id when signed in and the server's time as the device reckons it, and `held` the one-way names the device holds. The rules, pinned by `mls/fixtures/remote-flags.json`:
+The delivery service serves a document of rules (`GetRemoteConfig`). Fetched signed out, it is the shared document, the same for every caller. Fetched signed in, it is resolved for that account (`RemoteConfig.account_id` names it): each share is already decided by the bucket below, and a flag the operator turned on for that account by name is served with a share of everyone, so every `parts_per_million` in it is 0 or 1000000; the device evaluates it the same way and keeps it for that account only. A client fetches it signed in whenever it holds a session, and again on sign-in, sign-out and an account switch. A device evaluates it with the free function `evaluate_remote_flags(registry, config, context, held)`, so it works before sign-in: `config` is the protobuf `RemoteConfig` bytes as served (empty: never fetched), `registry` the device's compiled registry, `context` the platform, build, channel, account id when signed in and the server's time as the device reckons it, and `held` the one-way names the device holds. The rules, pinned by `mls/fixtures/remote-flags.json`:
 
 - A name the registry doesn't carry, or a rule whose kind differs from the registry's, is ignored: a `kill` flag stays on, a `rollout` or `one_way` flag off.
 - A held one-way flag is on; a one-way flag that evaluates on joins the held set, which never shrinks.
@@ -213,11 +214,12 @@ Where a client fetches this list is in [identity](identity.md).
 | `RENEWAL_CUTOFF_MARGIN_SECONDS` | 1 day | Margin used by the tree clock bound. |
 | Credential lifetime | 30 to 31 days | What the issuer mints. A verifier refuses more than 31 days. |
 | `MAX_TREE_CLOCK_JUMP_SECONDS` | 85 days | How far one commit may move the tree clock. |
+| `MAX_RECEIVED_IAT_LEAD_SECONDS` | 2 days | How far past the receiver's own clock a leaf in a commit may claim its `iat`. |
 
 Two clocks judge leaves:
 
 - **Application messages** are judged on the receiver's wall clock; a leaf expired up to 56 days ago still identifies its sender. A message from a device its account signed out, when the receiver holds that signature, is judged on the delivery service's receive time ([A revoked leaf's messages](identity.md#a-revoked-leafs-messages)).
-- **Proposals and commits** are judged on the **tree clock**: the latest `iat` among the group's person leaves, plus any leaves the commit introduces. A commit that would move the tree clock by more than 85 days is refused.
+- **Proposals and commits** are judged on the **tree clock**: the latest `iat` among the group's person leaves, plus any leaves the commit introduces. A commit that would move the tree clock by more than 85 days is refused, and so is one bringing in a leaf whose `iat` is more than 2 days past the receiver's own clock.
 
 A member whose own leaf has lapsed past the grace may commit only a renewal of that leaf.
 
@@ -284,6 +286,7 @@ Deny reasons, stable across bindings:
 | 32 | `commit_needs_admin` |
 | 33 | `stamp_keys_invalid` |
 | 34 | `admin_needs_stamp_key` |
+| 35 | `event_state_invalid` ([The rules](events.md#the-rules)) |
 
 Code 24 is the account-key rule ([One account key per person](identity.md#one-account-key-per-person)). Codes 29 and 32 to 34 are a governed group's last admin, committer and stamp keys ([The group's policy](#the-groups-policy)). Code 30 refuses a Welcome back into a governed group from anyone not in `adm` of the state kept ([A commit the policy refuses](delivery.md#a-commit-the-policy-refuses)). Code 31 is retired. Codes 25 to 28 are the bot rules ([The core's bot rules](bots.md#the-cores-bot-rules)), the `bot/` and `capabilities/` cases of `mls/fixtures/rosters.json`; they fire only when the state before or after a commit holds a `pdc3` leaf or a bot key (`mls/core/tests/bot_rules_inert.rs`, `mls/fixtures/pre-bots-reader.json`).
 
@@ -339,6 +342,8 @@ A new implementation SHOULD replay both tables before talking to a real group. S
 The core never applies its own commit by itself. Every operation that changes the tree stages a commit and returns it; the client submits it ([delivery](delivery.md)) and tells the core the outcome.
 
 1. **Stage.** One of `add_member`, `add_members`, `remove_member`, `replace_member`, `self_update`, `set_group_meta`, `refresh_credential` or `commit_proposals`. Each carries exactly its own change, inline, except `commit_proposals`, which names by reference every kept leave not of its own person, every kept Update of another member's own leaf and every kept Add of a proposer's own new device they may make, and nothing else (`None` when there is none); its commit carries the proposal messages it names ([The carried commit](delivery.md#the-carried-commit)), and its Welcome goes to the devices `staged_joiners` names. `propose_leave`, `propose_update`, `propose_add` and `begin_leave` stage nothing but return the proposals to send; `begin_leave` keeps the group as a leaving stub that `follow_leave` takes each commit of ([Leaving](sealed-messages.md#leaving)).
+
+   **A key package seats once** (RFC 9420 §16.8). Every commit a device merges, its own or another's, notes the KeyPackageRefs it seats in that group, kept 25 hours (`SPENT_KEY_PACKAGE_SECONDS`: a seat ask's proof holds 24); `add_member`, `add_members`, `add_member_for_ask`, `replace_member`, the reseat and `propose_add` refuse a noted package with `INVALID_ARGUMENT` ("a key package seats once"), and `commit_proposals` leaves a proposed Add of one out of its commit, as it leaves out every other proposal it would not commit. Only the device building a commit or a proposal reads its notes; merging a commit, judging it and opening a Welcome never do, so devices whose notes differ (one seated after the first seat, one whose copy of the group was replaced, a client that keeps no notes) merge exactly the same commits and the rule cannot split a group. A last-resort package is neither noted nor refused: §16.8 lets it be used again, and a removed device with no other published is seated back through it. Its device forgot the private key when the first Welcome opened, so a second seat from it is a leaf nobody holds: the replay of a seat ask after its asker left ([Encrypted events](events.md#governed-by-its-hosts)).
 
    `remove_member` names the leaf by index and tree signature key from one roster entry (`RosterEntry::leaf_key`; `out_leaf_key` of `peachy_mls_group_member`, `leafKey` in wasm), and refuses with `NoSuchMember` if the key no longer matches.
 
@@ -742,15 +747,16 @@ Bot doors ([Bots](bots.md); signatures in `mls/cabi/include/peachy_mls.h`):
 
 | C door | Binding | What |
 |---|---|---|
-| `peachy_mls_group_add_bot_with_meta` | `groupAddBotWithMeta(groupId, keyPackage, newMeta)` | One commit: `new_meta` (the bot's `bots` entry appended, `by` the caller, its `at` above the group's `bat`, `bat` set to it; on the first bot `0xF1AB` required) and the bot's Add. Returns the commit and Welcome. |
+| `peachy_mls_group_add_bot_with_meta` | `groupAddBotWithMeta(groupId, keyPackage, newMeta)` | One commit: `new_meta` (the bot's `bots` entry appended, `by` the caller, its `at` above the group's `bat`, `bat` set to it; `0xF1AB` required, unless the `bots.beside_old_devices` flag the app handed in is on and some leaf after the commit, the bot's own included, lacks it) and the bot's Add. Refused with `PEACHY_MLS_ERR_EXTENSION_UNSUPPORTED` (13) when it would require `0xF1AB` while such a leaf is there. `0xF1AB` is never dropped once required. Returns the commit and Welcome. |
 | `peachy_mls_group_remove_with_meta` | `groupRemoveWithMeta(groupId, leaves, newMeta)` | One commit: `new_meta` (each removed bot's entry deleted) and the Removes of `leaves` (`{leafIndex, expectedLeafKey}`; in C a u32 big-endian count, then per leaf a u32 big-endian leaf index, a u32 big-endian length and the key). The only way a bot's leaf goes: `commit_proposals` leaves a bot's own leave proposal for this. |
 | `peachy_mls_group_member_kind` | `groupMemberKind(groupId, position)` → `{kind, ownerKind, owner}` | `PEACHY_MLS_MEMBER_PERSON` (0) or `PEACHY_MLS_MEMBER_BOT` (1, a verified `pdc3`); owner always `PEACHY_MLS_OWNER_NONE` (0), empty (a bot's owner comes from `GetBot`). On failure, a person. A caller MUST read an unknown kind as a person's. |
 | `peachy_mls_group_member_credential` | `groupMemberCredential(groupId, position)` | The token byte for byte (`pdc1` or `pdc3`) if it verifies, else `PEACHY_MLS_ERR_CREDENTIAL`. |
 | `peachy_mls_group_member_supports_bot` | `groupMemberSupportsBot(groupId, position)` | Whether the leaf lists `peachy_bot_aware` (`0xF1AB`); false on failure. |
+| `peachy_mls_group_requires_bot_aware` | `groupRequiresBotAware(groupId)` | Whether the group's context requires `0xF1AB` of every leaf, so a key package without it can't be added; false on failure (a group this device doesn't hold included). |
 | `peachy_mls_group_refused_committer` | `refusedCommitter(groupId, message)` → `{leafIndex, bot}` or nothing | `refused_committer` ([Receiving](#receiving)). |
-| (wasm only) | `foundBotDm` | `found_bot_dm(group_id, key_packages, own_key_package, new_meta)`: a bot's founding, `seat_founding`'s commit also setting `new_meta` and requiring `0xF1AB` ([Bot accounts](bots.md#bot-accounts)). |
+| (wasm only) | `foundBotDm` | `found_bot_dm(group_id, key_packages, own_key_package, new_meta)`: a bot's founding, `seat_founding`'s commit also setting `new_meta`, and requiring `0xF1AB` unless `bots.beside_old_devices` is on and some package it seats lacks it ([Bot accounts](bots.md#bot-accounts)). |
 
-**The client write rule.** A plain member's client writes `bot` only where (`groupMemberSupportsBot` is true for every position, or `pol.meta` is `"any"` or absent, or the writer is in `adm`) and `GetMe.feature_gates` includes `"bots.read"`, else defers until the roster or a leaf changes. A client that reads bots sends one jittered self-update in each group whose own leaf lacks `0xF1AB` ([The chat's bot keys](bots.md#the-chats-bot-keys); `tagWrite`, `leafUpdate` in `mls/fixtures/formats/bot-addressing.json`).
+**The client write rule.** A client writes `bot` only while `GetMe.feature_gates` includes `"bots.read"`, and, while `bots.beside_old_devices` is off, only when every leaf lists `0xF1AB` or `pol.meta` lets a plain member change it or the writer is an admin. A client that reads bots sends one jittered self-update in each group whose own leaf lacks `0xF1AB` ([The chat's bot keys](bots.md#the-chats-bot-keys); `tagWrite`, `leafUpdate` in `mls/fixtures/formats/bot-addressing.json`).
 
 ### Key transparency doors
 
@@ -943,6 +949,7 @@ The whole case goes in (`expect` and `why` ignored) and a verdict comes back as 
 | `"welcome_frame"` | `mls/fixtures/welcome-frame.json` ([The padded Welcome frame](delivery.md#the-padded-welcome-frame)) |
 | `"carried_commit"` | `mls/fixtures/carried-commit.json` ([The carried commit](delivery.md#the-carried-commit)) |
 | `"stamp"` | `mls/fixtures/stamps.json` ([Commit stamps](delivery.md#commit-stamps)) |
+| `"event"` | `mls/fixtures/events.json` ([Encrypted events](events.md)) |
 | `"typing"` | `mls/fixtures/formats/typing.json` ([Typing inside the group](sealed-messages.md#typing-inside-the-group)) |
 | `"resend_commitment"` | `mls/fixtures/formats/resend.json` ([Content hints](sealed-messages.md#content-hints)) |
 

@@ -246,3 +246,48 @@ fn once_the_expired_leaf_is_out_the_admin_seats_a_bot() {
         JoinRequestVerdict::Accepted
     );
 }
+
+/// THE REMOVED DEVICE THAT NEVER ASKS STILL GETS BACK IN (2026-11-30). The
+/// builds at the 2026-11-30 minimums drain their own removal and, finding no
+/// leaf of their person left, ask nothing. What a fixed build's
+/// `askForSeat` and a member's `reseatAwaited` stand on, both shown here:
+/// the ended copy the removed device keeps reads the state its removal
+/// committed, so it sees its person in `aw`; and a member's plain Add of the
+/// updated device's package, with no ask at all, seats it, the Welcome
+/// replacing that ended copy.
+#[test]
+fn an_awaited_persons_only_device_reads_aw_and_comes_back_on_a_plain_add() {
+    let (mut ada, mut bea, mut old) = trio();
+    let (leaf, key) = old_leaf(&bea);
+    let out = bea.remove_lagging_leaves(G, &[(leaf, key)]).unwrap();
+    bea.merge_pending_commit(G).unwrap();
+    ada.process_commit(G, &out.commit).unwrap();
+
+    // The removed device takes in its own removal: its copy ends, and the
+    // tree and state it keeps are the ones the removal left.
+    old.process_commit(G, &out.commit)
+        .expect("the removed device takes in its own removal");
+    assert!(!old.is_active(G).unwrap());
+    assert!(old.leaf_of_device(G, "device-old").is_err());
+    assert_eq!(awaited(&old), vec![OLD.to_owned()]);
+
+    // Its build updated (the same device and store, a package of a current
+    // core), and a member adds it with no ask: an ordinary Add.
+    let package = old.generate_key_package().unwrap();
+    let back = bea
+        .add_member(G, &package)
+        .expect("a member adds an awaited person's updated device");
+    bea.merge_pending_commit(G).unwrap();
+    ada.process_commit(G, &back.commit).unwrap();
+    old.join_from_welcome(&back.welcome.unwrap())
+        .expect("the Welcome replaces the copy the removal ended");
+    assert!(old.is_active(G).unwrap());
+    let leaf = ada.leaf_of_device(G, "device-old").unwrap();
+    assert!(ada.member_supports_bot(G, leaf).unwrap());
+    // It reads the group again.
+    let sealed = bea.encrypt(G, b"welcome back").unwrap();
+    assert!(matches!(
+        old.process_message(G, &sealed),
+        Ok(peachy_mls_core::Incoming::Application { .. })
+    ));
+}

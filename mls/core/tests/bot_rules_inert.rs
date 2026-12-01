@@ -106,7 +106,6 @@ fn disagreement(
     added: &[Leaf],
     removed: &[Leaf],
     new_meta: Option<&[u8]>,
-    bot_aware_required: bool,
 ) -> Option<String> {
     let now = live::judge_commit(&live::CommitFacts {
         prior_meta: prior,
@@ -117,7 +116,7 @@ fn disagreement(
         sender_is_bot: false,
         seated_bots: Vec::new(),
         seated_people: Vec::new(),
-        bot_aware_required,
+        events_required: false,
     });
     let then = policy_0_2_0::judge_commit(&policy_0_2_0::CommitFacts {
         prior_meta: prior,
@@ -128,7 +127,7 @@ fn disagreement(
     });
     (now != then).then(|| {
         format!(
-            "prior {:?}, sender {sender:?}, added {added:?}, removed {removed:?}, new {:?}, f1ab {bot_aware_required}: 0.2.0 {then:?}, now {now:?}",
+            "prior {:?}, sender {sender:?}, added {added:?}, removed {removed:?}, new {:?}: 0.2.0 {then:?}, now {now:?}",
             prior.map(String::from_utf8_lossy),
             new_meta.map(String::from_utf8_lossy),
         )
@@ -223,18 +222,26 @@ fn every_bot_free_fixture_case_is_judged_as_by_0_2_0() {
             && case["id"]
                 .as_str()
                 .is_some_and(|id| id.starts_with("governed/") || id.starts_with("stamps/"));
-        if !bot_free || touches_dir(prior) || touches_dir(new_meta) || governed_rule {
+        // And the event rules (docs/events.md §The rules), which
+        // fire only on a state that carries `ee`. A group whose state does
+        // requires `peachy_events`, which no 0.2.0 leaf lists, so a 0.2.0
+        // core is never seated in one to judge it; the fixture's own
+        // `judge-event-*` cases judge them.
+        let is_event = |m: Option<&[u8]>| read(m).is_some_and(|v| v.get("ee").is_some());
+        if !bot_free
+            || touches_dir(prior)
+            || touches_dir(new_meta)
+            || governed_rule
+            || is_event(prior)
+            || is_event(new_meta)
+        {
             continue;
         }
         let sender = leaf_of(&sender).actor.unwrap_or_default();
         let added: Vec<Leaf> = added.iter().map(leaf_of).collect();
         let removed: Vec<Leaf> = removed.iter().map(leaf_of).collect();
-        let f1ab = case
-            .get("requiredCapabilities")
-            .and_then(Value::as_array)
-            .is_some_and(|types| types.iter().any(|t| t == "f1ab"));
         judged += 1;
-        if let Some(why) = disagreement(prior, &sender, &added, &removed, new_meta, f1ab) {
+        if let Some(why) = disagreement(prior, &sender, &added, &removed, new_meta) {
             failures.push(format!("{}: {why}", case["id"]));
         }
     }
@@ -328,18 +335,15 @@ fn a_combinatorial_bot_free_corpus_is_judged_as_by_0_2_0() {
             for sender in senders {
                 for added in &leaves {
                     for removed in &leaves {
-                        for f1ab in [false, true] {
-                            judged += 1;
-                            if let Some(why) = disagreement(
-                                prior.as_deref(),
-                                sender,
-                                added,
-                                removed,
-                                new_meta.as_deref(),
-                                f1ab,
-                            ) {
-                                failures.push(why);
-                            }
+                        judged += 1;
+                        if let Some(why) = disagreement(
+                            prior.as_deref(),
+                            sender,
+                            added,
+                            removed,
+                            new_meta.as_deref(),
+                        ) {
+                            failures.push(why);
                         }
                     }
                 }

@@ -18,19 +18,18 @@
 //!   signed with that leaf's key, the signature spoiled when the next bit
 //!   says so.
 //!
-//! Whatever opens must keep the lane rule: only `Joined`, `Left` and unknown
-//! bodies come out of the live lane, and nothing from the live lane names a
-//! sender or a leaf. The MLS lane may carry any body (a signed `Joined`,
-//! threat model D10), always with its sender and the sender's leaf, and a
-//! signed `Joined` names that leaf. A live-sealed signal opens to exactly what
-//! `decode_call_signal` reads from it, never twice, or is refused: for its
-//! lane, for a claimed leaf outside the tree, for a `Joined` naming a leaf
-//! other than its frame's, for a signature field that does not hold, for an
-//! unsigned frame claiming a leaf once it has been seen signing, or for
-//! being a `Left`. A live `Left` opens only for a participant
-//! bound with no call key, and only a signed `Joined` on the MLS lane binds
-//! one; nothing here sends one, so every live `Left` is refused. A signed
-//! frame opens whenever an unsigned one would.
+//! Whatever opens must keep the lane rule: only a `Joined` comes out of the
+//! live lane, and nothing from the live lane names a sender or a leaf. The
+//! MLS lane may carry any body (a signed `Joined`, threat model D10), always
+//! with its sender and the sender's leaf, and a signed `Joined` names that
+//! leaf. A live-sealed signal opens to exactly what `decode_call_signal`
+//! reads from it, never twice, or is refused: for carrying no signature
+//! (every live frame is signed by the leaf it claims, so no mode-2 frame
+//! opens), for a signature field that does not hold, for a claimed leaf
+//! outside the tree, for its body (one `is_mls_lane` lists, a body this build
+//! does not know, or a `Left`, which always comes signed on the MLS lane), or
+//! for a `Joined` naming a leaf other than its frame's. Nobody here is bound
+//! in a call, so a mode-3 `Joined` naming its own leaf, signed, always opens.
 //!
 //! The window keeps one record per (group, leaf), so a leaf's record goes
 //! only for its own frames: the first frame each leaf signed is replayed
@@ -42,7 +41,7 @@
 mod common;
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use common::{device, issuer, GROUP, NOW};
 use libfuzzer_sys::fuzz_target;
@@ -104,9 +103,6 @@ struct First {
 thread_local! {
     static MEMBER: RefCell<Member> = RefCell::new(member());
     static SENT: Cell<u64> = const { Cell::new(0) };
-    /// The leaves Ada has opened a signed live frame from: from then on an
-    /// unsigned one claiming that leaf is refused.
-    static SIGNERS: RefCell<BTreeSet<u32>> = const { RefCell::new(BTreeSet::new()) };
     static FIRST: RefCell<BTreeMap<u32, First>> = const { RefCell::new(BTreeMap::new()) };
 }
 
@@ -143,7 +139,6 @@ fn start_over() {
     }
     MEMBER.with(|cell| *cell.borrow_mut() = member());
     SENT.with(|sent| sent.set(0));
-    SIGNERS.with(|signers| signers.borrow_mut().clear());
     FIRST.with(|first| first.borrow_mut().clear());
 }
 
@@ -173,33 +168,22 @@ fn envelope(inner: &[u8]) -> Vec<u8> {
 struct Live<'a> {
     raw: &'a [u8],
     leaf: u32,
-    /// The leaf's signature is on it, and holds.
+    /// The leaf's signature is on it, and holds (not spoiled).
     signed: bool,
-    /// The leaf's signature is on it, spoiled.
-    spoiled: bool,
 }
 
-/// What a live frame that opened tells the oracle: a signed one marks its
-/// leaf as signing, and the first one is kept to replay.
-fn note_opened(leaf: u32, signed: bool, inner: &[u8]) {
-    if signed {
-        SIGNERS.with(|signers| signers.borrow_mut().insert(leaf));
-    }
+/// What a live frame that opened (always a signed one) tells the oracle:
+/// the first one from each leaf is kept to replay.
+fn note_opened(leaf: u32, inner: &[u8]) {
     FIRST.with(|first| {
-        let mut first = first.borrow_mut();
-        match first.get_mut(&leaf) {
-            Some(first) => first.frames += 1,
-            None if signed => {
-                first.insert(
-                    leaf,
-                    First {
-                        inner: inner.to_vec(),
-                        frames: 1,
-                    },
-                );
-            }
-            None => {}
-        }
+        first
+            .borrow_mut()
+            .entry(leaf)
+            .and_modify(|first| first.frames += 1)
+            .or_insert_with(|| First {
+                inner: inner.to_vec(),
+                frames: 1,
+            });
     });
 }
 
@@ -250,7 +234,6 @@ fuzz_target!(|data: &[u8]| {
                     raw: rest,
                     leaf,
                     signed: false,
-                    spoiled: false,
                 };
                 (envelope(&frame), Some(live))
             }
@@ -272,7 +255,6 @@ fuzz_target!(|data: &[u8]| {
                     raw: rest,
                     leaf,
                     signed: !spoil,
-                    spoiled: spoil,
                 };
                 (envelope(&frame), Some(live))
             }
@@ -292,15 +274,12 @@ fuzz_target!(|data: &[u8]| {
             Ok(call) => {
                 if call.lane == CallLane::Live {
                     assert!(
-                        !call.signal.body.is_mls_lane(),
-                        "a ring-lane body came off the live lane"
+                        matches!(call.signal.body, CallSignalBody::Joined { .. }),
+                        "a live frame opened to something other than a Joined: {:?}",
+                        call.signal.body
                     );
                     assert!(call.sender.is_none(), "a live frame named a sender");
                     assert!(call.sender_leaf.is_none(), "a live frame named a leaf");
-                    assert!(
-                        !matches!(call.signal.body, CallSignalBody::Left { .. }),
-                        "a live Left opened for a participant nobody bound"
-                    );
                 } else {
                     // Any body may be signed (D10); a signed one names its
                     // sender and the sender's own leaf.
@@ -316,20 +295,11 @@ fuzz_target!(|data: &[u8]| {
                         live.leaf == OWN_LEAF || live.leaf == BO_LEAF || live.leaf == CY_LEAF,
                         "a live frame from outside the tree opened"
                     );
-                    assert!(
-                        !live.spoiled,
-                        "a live frame opened under a spoiled signature"
-                    );
+                    assert!(live.signed, "a live frame opened without its leaf's signature");
                     if let CallSignalBody::Joined { leaf_index, .. } = &call.signal.body {
                         assert_eq!(*leaf_index, live.leaf, "a live Joined named another leaf");
                     }
-                    note_opened(live.leaf, live.signed, &opened.inner);
-                    if !live.signed {
-                        assert!(
-                            !SIGNERS.with(|signers| signers.borrow().contains(&live.leaf)),
-                            "an unsigned frame claiming a leaf seen signing opened"
-                        );
-                    }
+                    note_opened(live.leaf, &opened.inner);
                     assert_eq!(Some(call.signal), decode_call_signal(live.raw).ok());
                     // The same frame again is a replay (threat model D3).
                     assert!(
@@ -351,34 +321,27 @@ fuzz_target!(|data: &[u8]| {
     });
 });
 
-/// A live-sealed signal that was refused: only because it does not decode,
-/// for its lane, for a leaf outside the tree, for a Joined naming a leaf
-/// other than its frame's, for a signature field (one the fuzzer wrote, or a
-/// spoiled one), for claiming a signing leaf unsigned, or for a Left
-/// (nobody is bound keyless).
+/// A live-sealed signal that was refused: never a `Joined` naming the leaf
+/// whose real signature it carries, from bytes holding no signature field of
+/// their own. Anything else may be refused: an unsigned frame (every mode-2
+/// one), a spoiled signature or one the fuzzer wrote, a body the live lane
+/// does not carry (an MLS-lane one, an unknown one, a `Left`), or a `Joined`
+/// naming another leaf.
 fn refused(live: &Live<'_>) {
-    if live.spoiled {
+    if !live.signed {
         return;
     }
-    let unsigned = matches!(split_live_signature(live.raw), Ok((_, None)));
+    let Ok((_, None)) = split_live_signature(live.raw) else {
+        return;
+    };
     let Ok(signal) = decode_call_signal(live.raw) else {
         return;
     };
-    if !unsigned {
-        return;
-    }
-    let joined_elsewhere = matches!(
-        &signal.body,
-        CallSignalBody::Joined { leaf_index, .. } if *leaf_index != live.leaf
-    );
-    let left = matches!(&signal.body, CallSignalBody::Left { .. });
-    let silenced = !live.signed && SIGNERS.with(|signers| signers.borrow().contains(&live.leaf));
     assert!(
-        signal.body.is_mls_lane()
-            || (live.leaf != OWN_LEAF && live.leaf != BO_LEAF && live.leaf != CY_LEAF)
-            || joined_elsewhere
-            || left
-            || silenced,
-        "a live signal was refused: {signal:?}"
+        !matches!(
+            &signal.body,
+            CallSignalBody::Joined { leaf_index, .. } if *leaf_index == live.leaf
+        ),
+        "a live Joined its own leaf signed was refused: {signal:?}"
     );
 }

@@ -5,7 +5,7 @@
     "first": "0xF000",
     "last": "0xFFFF"
   },
-  "nextFree": "0xF1B9",
+  "nextFree": "0xF1BA",
   "capabilities": [
     {
       "code": "0xF1A7",
@@ -139,6 +139,14 @@
       "layer": "core",
       "feature": "Not a leaf capability: the second part of peachy_welcome_pad (0xF1B4) when the pad is due at 16,388 or 16,389 bytes, lengths no single extension has; its body is 64 zeros, beside a pad 68 bytes shorter (mls/core/src/commit_padding.rs). In the GroupInfo only, never the GroupContext. A build without it reads an unknown GroupInfo extension and ignores it. No leaf lists it.",
       "status": "reserved"
+    },
+    {
+      "code": "0xF1B9",
+      "name": "peachy_events",
+      "layer": "app",
+      "feature": "Reads an encrypted event: the ee key of the group's own state, a hello's rs answer, the ei block of a link preview and a version-2 link, and draws the group as an event, never as a chat (mls/core/src/event.rs, docs/events.md). Declared only by an app that renders events. Required by a group whose state carries ee (its required_capabilities, which the core adds itself), so OpenMLS refuses any leaf without it there.",
+      "status": "advertised",
+      "peopleOnly": true
     }
   ],
   "cases": [
@@ -148,7 +156,7 @@
       "call": "table",
       "why": "The table as this build's core reads it: what it lists on every leaf, and what every leaf must list.",
       "expect": {
-        "nextFree": "0xF1B9",
+        "nextFree": "0xF1BA",
         "capabilities": [
           {
             "code": "0xF1A7",
@@ -257,6 +265,12 @@
             "layer": "core",
             "name": "peachy_welcome_pad_split",
             "status": "reserved"
+          },
+          {
+            "code": "0xF1B9",
+            "name": "peachy_events",
+            "layer": "app",
+            "status": "advertised"
           }
         ],
         "coreListed": [
@@ -332,6 +346,28 @@
           "0xF1B2",
           "0xF1B6",
           "0xF1B7"
+        ]
+      }
+    },
+    {
+      "id": "declare-events",
+      "kind": "capabilities",
+      "call": "declare",
+      "why": "peachy_events is an app capability: an app that renders events declares it, and the core lists it on no leaf by itself.",
+      "codes": [
+        "0xF1B9"
+      ],
+      "expect": {
+        "accepted": true,
+        "advertised": [
+          "0xF1A9",
+          "0xF1AA",
+          "0xF1AB",
+          "0xF1B0",
+          "0xF1B2",
+          "0xF1B6",
+          "0xF1B7",
+          "0xF1B9"
         ]
       }
     },

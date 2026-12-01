@@ -340,11 +340,12 @@ below and every rejection, with fixed seeds.
 
 ### Ids
 
-An actor id or device id is 1 to 64 bytes, each one of `A-Z`, `a-z`, `0-9`,
-`.`, `_` or `-`. Peachy's server issues only lowercase UUIDs and refuses to
-sign a credential naming anything else. A verifier MUST refuse any other id
-as `malformed` (`is_valid_id` in `mls/core/src/credential.rs`). An id
-never carries a separator such as a newline or the `#` of the
+A credential's actor id and device id are each 1 to 64 bytes of `a-z`,
+`0-9`, `.`, `_` or `-`, so no id has a twin that differs from it only in
+case. Peachy's server issues only lowercase UUIDs. A verifier MUST refuse a
+credential naming any other id as `malformed`
+(`is_canonical_credential_id` in `mls/core/src/credential.rs`). An id never
+carries a separator such as a newline or the `#` of the
 [new-device notice](#what-the-adder-checks)'s long form. Lists of ids cross
 the native boundary length-prefixed, never joined by a character
 ([The C ABI contract](mls-core.md#the-c-abi-contract)).
@@ -1512,6 +1513,7 @@ The constants are in `mls/core/src/identity.rs`:
 | `EXPIRED_LEAF_GRACE_SECONDS` | 56 days |
 | `RENEWAL_CUTOFF_MARGIN_SECONDS` | 1 day |
 | `MAX_TREE_CLOCK_JUMP_SECONDS` | 85 days |
+| `MAX_RECEIVED_IAT_LEAD_SECONDS` | 2 days |
 
 Expiry is not revocation. See
 [Revocation reaches a seated leaf through the roster](#revocation-reaches-a-seated-leaf-through-the-roster).
@@ -1540,6 +1542,12 @@ Every member at an epoch computes the same number. The rules
   where a credential is first believed.
 - No commit may bring in a leaf whose `iat` is at or past
   `tree_clock_before + 85 days`. Such a commit is refused as `expired`.
+- No commit may bring in a leaf whose `iat` is more than 2 days past the
+  receiver's own clock. Such a commit is refused as `not_yet_valid`. The
+  issuer never signs an `iat` past its own clock, so an honest commit is
+  refused only by a receiver whose clock runs more than 2 days slow. Without
+  it, a credential dated weeks ahead and committed by one member would move
+  the tree clock past every other leaf's `exp` at once, lapsing them all.
 - The committer runs these same checks on its own staged commit before
   sending it.
 

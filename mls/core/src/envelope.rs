@@ -193,7 +193,7 @@ const AEAD_TAG_BYTES: usize = 16;
 /// The kind byte and the inner length ahead of the inner bytes.
 const PREFIX_BYTES: usize = 1 + 4;
 /// Everything an envelope adds to its inner bytes before padding.
-const OVERHEAD_BYTES: usize = HEADER_BYTES + AEAD_TAG_BYTES + PREFIX_BYTES;
+pub(crate) const OVERHEAD_BYTES: usize = HEADER_BYTES + AEAD_TAG_BYTES + PREFIX_BYTES;
 
 /// The smallest envelope. Every short envelope is exactly this long: a
 /// receipt, a reaction, a short message, a seat ask, a typing frame and a

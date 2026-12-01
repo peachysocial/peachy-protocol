@@ -131,6 +131,7 @@ fn the_header_declares_every_entry_point() {
         "peachy_mls_group_member_kind",
         "peachy_mls_group_member_credential",
         "peachy_mls_group_member_supports_bot",
+        "peachy_mls_group_requires_bot_aware",
         "peachy_mls_group_remove_stale_leaf",
         "peachy_mls_group_process_mailbox_entry",
         "peachy_mls_group_process_peer_rotation",

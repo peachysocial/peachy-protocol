@@ -25,7 +25,7 @@ fn base<'a>(prior: Option<&'a [u8]>, sender: &'a str) -> CommitFacts<'a> {
         sender_is_bot: false,
         seated_bots: vec![],
         seated_people: vec![ADA.into(), BO.into()],
-        bot_aware_required: true,
+        events_required: false,
     }
 }
 
@@ -44,7 +44,10 @@ fn welcome<'a>(meta: &'a [u8]) -> WelcomeFacts<'a> {
         sender_is_bot: false,
         bots: vec![X.into()],
         people: vec![ADA.into(), BO.into()],
-        bot_aware_required: true,
+        events_required: false,
+        signer: "",
+        joiner: "",
+        leaf_keys: Vec::new(),
     }
 }
 

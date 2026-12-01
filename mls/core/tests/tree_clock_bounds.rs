@@ -9,14 +9,16 @@
 //! without the bound it names.
 
 mod support;
+use support::RemoveLeaf;
 
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 
 use peachy_mls_core::issuer::{device_key_pair, TestIssuer};
 use peachy_mls_core::{
-    Client, ClientConfig, Clock, CredentialRejection, Error, PeachyStorage,
-    EXPIRED_LEAF_GRACE_SECONDS, MAX_TREE_CLOCK_JUMP_SECONDS, RENEWAL_CUTOFF_MARGIN_SECONDS,
+    Client, ClientConfig, Clock, CredentialRejection, DenyReason, Error, PeachyStorage,
+    EXPIRED_LEAF_GRACE_SECONDS, MAX_RECEIVED_IAT_LEAD_SECONDS, MAX_TREE_CLOCK_JUMP_SECONDS,
+    RENEWAL_CUTOFF_MARGIN_SECONDS,
 };
 use support::{device_seed, issuer, DAY, HOUR, NOW};
 
@@ -150,6 +152,10 @@ fn a_commit_may_not_jump_the_tree_clock_eighty_five_days() {
         jump - 1 + 30 * DAY,
     );
     let renewal = ada.forge_refresh_credential(GROUP, &near).expect("built");
+    // Bo reads it on the day it was issued: the wall bound
+    // (`a_commit_may_not_bring_in_a_leaf_dated_past_the_receivers_wall`) is
+    // not what this test is about.
+    clock.set(jump - 1);
     bo.process_commit(GROUP, &renewal.commit)
         .expect("inside the bound, a lapsed leaf's renewal is taken");
     ada.merge_pending_commit(GROUP).expect("merge");
@@ -262,6 +268,8 @@ fn a_device_whose_clock_runs_slow_does_not_build_a_renewal_past_the_grace() {
         .expect("ada's fresh credential");
         let renewal = ada.refresh_credential(GROUP).expect("ada renews");
         ada.merge_pending_commit(GROUP).expect("merge");
+        // Bo takes each renewal on its day; his clock is set back after.
+        bo_clock.set(NOW + day * DAY);
         bo.process_commit(GROUP, &renewal.commit).expect("bo");
     }
 
@@ -344,4 +352,137 @@ fn a_held_credential_past_the_cutoff_reads_as_past_the_grace() {
     );
     assert!(bo.refresh_credential(GROUP).is_err());
     assert!(!bo.has_pending_commit(GROUP).expect("pending?"));
+}
+
+/// The wall bound. The jump bound caps how far one commit moves the tree clock
+/// and not where it may go, and the issuer signs every `iat`: a credential
+/// dated eighty days ahead, inside the jump bound, put the tree clock past
+/// every other leaf's `exp` in one renewal. Every other member then read as
+/// lapsed — the admin could no longer remove anyone, a plain member could
+/// remove the admin (a lapsed leaf identifies nobody, so `pol.rm` never
+/// asked), and an honest renewal dated today stayed behind the clock for
+/// fifty days. Every receiver now refuses a leaf whose `iat` is more than two
+/// days past its own wall, and takes one exactly two days ahead. (An added
+/// key package's leaf goes through the same check, `introduced_credentials`;
+/// an honest adder refuses a future-dated one on its own clock first.)
+#[cfg(feature = "test-forgery")]
+#[test]
+fn a_commit_may_not_bring_in_a_leaf_dated_past_the_receivers_wall() {
+    assert_eq!(MAX_RECEIVED_IAT_LEAD_SECONDS, 2 * DAY);
+    let server = issuer();
+    let clock = SharedClock::at(NOW);
+    let mut ada = person(
+        &server,
+        &clock,
+        1,
+        "actor-ada",
+        "device-ada-phone",
+        NOW - HOUR,
+        NOW + 30 * DAY,
+    );
+    let mut bo = person(
+        &server,
+        &clock,
+        2,
+        "actor-bo",
+        "device-bo-phone",
+        NOW - HOUR,
+        NOW + 30 * DAY,
+    );
+    let mut cy = person(
+        &server,
+        &clock,
+        3,
+        "actor-cy",
+        "device-cy-phone",
+        NOW - HOUR,
+        NOW + 30 * DAY,
+    );
+    ada.create_group(GROUP).expect("create");
+    let meta = serde_json::json!({"v": 1, "n": "Walk", "adm": ["actor-ada"]});
+    ada.set_group_meta(GROUP, &serde_json::to_vec(&meta).expect("json"))
+        .expect("adm");
+    ada.merge_pending_commit(GROUP).expect("merge adm");
+    let add_bo = ada
+        .add_member(GROUP, &bo.generate_key_package().expect("kp"))
+        .expect("add bo");
+    ada.merge_pending_commit(GROUP).expect("merge");
+    bo.join_from_welcome(&add_bo.welcome.expect("welcome"))
+        .expect("bo joins");
+    let add_cy = ada
+        .add_member(GROUP, &cy.generate_key_package().expect("kp"))
+        .expect("add cy");
+    ada.merge_pending_commit(GROUP).expect("merge");
+    bo.process_commit(GROUP, &add_cy.commit)
+        .expect("bo takes cy");
+    cy.join_from_welcome(&add_cy.welcome.expect("welcome"))
+        .expect("cy joins");
+
+    // Eighty days ahead: inside the jump bound, past the wall bound.
+    let far_iat = NOW + 80 * DAY;
+    let far = token(
+        &server,
+        2,
+        "actor-bo",
+        "device-bo-phone",
+        far_iat,
+        far_iat + 30 * DAY,
+    );
+    let forged = bo
+        .forge_refresh_credential(GROUP, &far)
+        .expect("a modified client builds it");
+    for receiver in [&mut ada, &mut cy] {
+        assert!(matches!(
+            receiver.process_commit(GROUP, &forged.commit),
+            Err(Error::CredentialRejected(CredentialRejection::NotYetValid))
+        ));
+    }
+    bo.clear_pending_commit(GROUP).expect("clear");
+
+    // One second past the bound is refused; exactly at it is taken.
+    let over = NOW + 2 * DAY + 1;
+    let over = token(
+        &server,
+        2,
+        "actor-bo",
+        "device-bo-phone",
+        over,
+        over + 30 * DAY,
+    );
+    let forged = bo.forge_refresh_credential(GROUP, &over).expect("built");
+    assert!(matches!(
+        cy.process_commit(GROUP, &forged.commit),
+        Err(Error::CredentialRejected(CredentialRejection::NotYetValid))
+    ));
+    bo.clear_pending_commit(GROUP).expect("clear");
+    let edge = NOW + 2 * DAY;
+    let edge = token(
+        &server,
+        2,
+        "actor-bo",
+        "device-bo-phone",
+        edge,
+        edge + 30 * DAY,
+    );
+    let renewal = bo.forge_refresh_credential(GROUP, &edge).expect("built");
+    for receiver in [&mut ada, &mut cy] {
+        receiver
+            .process_commit(GROUP, &renewal.commit)
+            .expect("two days ahead is a skewed clock, and taken");
+    }
+    bo.merge_pending_commit(GROUP).expect("merge");
+
+    // Which lapses nobody: the admin still alone removes, and still sends.
+    let ada_leaf = bo
+        .leaf_of_device(GROUP, "device-ada-phone")
+        .expect("ada's leaf");
+    assert!(matches!(
+        bo.remove_leaf(GROUP, ada_leaf),
+        Err(Error::PolicyRefused(DenyReason::RemoveNeedsAdmin))
+    ));
+    let _ = bo.clear_pending_commit(GROUP);
+    let message = ada
+        .encrypt(GROUP, b"still here")
+        .expect("the admin still sends");
+    cy.process_message(GROUP, &message).expect("and is read");
 }

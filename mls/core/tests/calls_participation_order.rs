@@ -70,6 +70,7 @@ fn join(bo: &mut Client, participant: &str) -> Vec<u8> {
                 started_at_ms: 0,
                 media_key_pq: Vec::new(),
                 participation: None,
+                bot_seat: Vec::new(),
             },
         ),
     )

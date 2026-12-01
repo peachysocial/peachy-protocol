@@ -36,7 +36,7 @@ enum CallsFixture {
 /// the Android binding's `CallsFixtureTest` (not in this repository) are the other
 /// three replays.
 final class CallsFixtureTests: XCTestCase {
-    private let calls = ["constants", "senderKey", "encode", "decode", "sealLive", "openLive", "liveReplay", "envelope", "ring", "selfUpdateOffset", "senderKeyV2", "mediaAdvance", "mediaKeyPair", "openMediaGrant"]
+    private let calls = ["constants", "senderKey", "encode", "decode", "sealLive", "openLive", "liveReplay", "envelope", "ring", "selfUpdateOffset", "senderKeyV2", "mediaAdvance", "mediaKeyPair", "openMediaGrant", "botSeat"]
     private let group = Data("peachy-call-group".utf8)
     private let callId = DeviceLinkFixture.bytes("00112233445566778899aabbccddeeff")
 

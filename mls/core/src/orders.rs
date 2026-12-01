@@ -1175,6 +1175,13 @@ pub(crate) fn refounding_reads(
     founder: &str,
     founder_is_bot: bool,
 ) -> bool {
+    // AN EVENT IS NEVER RE-FOUNDED (docs/events.md §Governed by
+    // its hosts): a successor need not
+    // carry `ee` or `acp`, so honoring one would let a host's modified app
+    // turn the event into a chat, which no commit in the event itself may.
+    if old.get("ee").is_some() {
+        return false;
+    }
     let founder = founder.to_ascii_lowercase();
     let names_prev = new
         .get("prev")

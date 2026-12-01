@@ -2730,6 +2730,10 @@ pub unsafe extern "C" fn peachy_mls_note_open_signed(
 
 /// Create a group with this device as its only member.
 ///
+/// `group_id` is 1 to 64 bytes with no `A-Z` (`is_canonical_group_id`);
+/// anything else, or an id already open, is
+/// [`PEACHY_MLS_ERR_INVALID_ARGUMENT`].
+///
 /// # Safety
 /// See the module header.
 #[no_mangle]
@@ -2925,6 +2929,84 @@ pub unsafe extern "C" fn peachy_mls_group_join_at_head_logged(
             .join_from_welcome_at_head_logged(welcome, head_epoch, verifier, logged, floor)?;
         write_buffer(out_group_id, "out_group_id", group_id)
     })
+}
+
+/// [`peachy_mls_group_join_at_head`], told the handle's LIVE STAMP SET too:
+/// `stamp_set`, the head's `stamp_set_digest` read with it (32 bytes; length
+/// 0 when the head named none, the pointer may then be null). An encrypted
+/// event's Welcome at the head is taken only when the stamp keys its state
+/// names are that set (`Client::join_from_welcome_at_head_set`); refused
+/// otherwise with [`PEACHY_MLS_ERR_POLICY`] (`stamp_keys_invalid`).
+/// The set only ever refuses: it is data the device checks, never authority.
+///
+/// # Safety
+/// See the module header.
+#[no_mangle]
+pub unsafe extern "C" fn peachy_mls_group_join_at_head_set(
+    client: *mut PeachyMlsClient,
+    welcome: *const u8,
+    welcome_len: usize,
+    head_epoch: u64,
+    head_verifier: *const u8,
+    head_verifier_len: usize,
+    stamp_set: *const u8,
+    stamp_set_len: usize,
+    out_group_id: *mut PeachyMlsBuffer,
+) -> i32 {
+    guard(|| {
+        require_out(out_group_id, "out_group_id")?;
+        let client = client_mut(client)?;
+        let welcome = slice_from(welcome, welcome_len, "welcome")?;
+        let verifier = slice_from(head_verifier, head_verifier_len, "head_verifier")?;
+        let set = optional_slice(stamp_set, stamp_set_len, "stamp_set")?;
+        let group_id = client.join_from_welcome_at_head_set(welcome, head_epoch, verifier, set)?;
+        write_buffer(out_group_id, "out_group_id", group_id)
+    })
+}
+
+/// [`peachy_mls_group_join_at_head_logged`], told the handle's live stamp
+/// set too, as [`peachy_mls_group_join_at_head_set`] is.
+///
+/// # Safety
+/// See the module header.
+#[no_mangle]
+pub unsafe extern "C" fn peachy_mls_group_join_at_head_logged_set(
+    client: *mut PeachyMlsClient,
+    welcome: *const u8,
+    welcome_len: usize,
+    head_epoch: u64,
+    head_verifier: *const u8,
+    head_verifier_len: usize,
+    stamp_set: *const u8,
+    stamp_set_len: usize,
+    logged_verifier: *const u8,
+    logged_verifier_len: usize,
+    kept_from: u64,
+    out_group_id: *mut PeachyMlsBuffer,
+) -> i32 {
+    guard(|| {
+        require_out(out_group_id, "out_group_id")?;
+        let client = client_mut(client)?;
+        let welcome = slice_from(welcome, welcome_len, "welcome")?;
+        let verifier = slice_from(head_verifier, head_verifier_len, "head_verifier")?;
+        let set = optional_slice(stamp_set, stamp_set_len, "stamp_set")?;
+        let logged = optional_slice(logged_verifier, logged_verifier_len, "logged_verifier")?;
+        let floor = (kept_from != PEACHY_MLS_NO_FLOOR).then_some(kept_from);
+        let group_id = client.join_from_welcome_at_head_logged_set(
+            welcome, head_epoch, verifier, set, logged, floor,
+        )?;
+        write_buffer(out_group_id, "out_group_id", group_id)
+    })
+}
+
+/// A byte argument that may be empty: length 0 reads as no bytes whatever
+/// the pointer.
+unsafe fn optional_slice<'a>(ptr: *const u8, len: usize, name: &str) -> Result<&'a [u8], Error> {
+    if len == 0 {
+        Ok(&[][..])
+    } else {
+        slice_from(ptr, len, name)
+    }
 }
 
 /// Hand the group's head, as the delivery service reports it, to the copy
@@ -3835,7 +3917,8 @@ pub unsafe extern "C" fn peachy_mls_group_remove_person(
 /// Seat a bot that reads everything: ONE commit carrying a
 /// GroupContextExtensions proposal setting `new_meta` (the bot's `bots`
 /// entry appended, `by` the caller; on the group's first bot also
-/// `bot: "member"`), with `0xF1AB` required, and the Add of the bot's key
+/// `bot: "member"`), requiring `0xF1AB` of every leaf unless the
+/// `bots.beside_old_devices` remote flag handed in is on, and the Add of the bot's key
 /// package, whose credential must be a `pdc3`. Stages the commit, as
 /// [`peachy_mls_group_add_member`] does; a refusal names its deny code
 /// (docs/bots.md §The core's bot rules) and stages nothing.
@@ -4065,6 +4148,30 @@ pub unsafe extern "C" fn peachy_mls_group_member_supports_bot(
         let group_id = slice_from(group_id, group_id_len, "group_id")?;
         let entry = roster_entry(&(*handle).roster, client, group_id, position)?;
         *out_supports = client.member_supports_bot(group_id, entry.leaf_index)?;
+        Ok(())
+    })
+}
+
+/// Whether the group's context requires `peachy_bot_aware` (0xF1AB) of
+/// every leaf: a key package without it can't be added to it, and once
+/// required it is never dropped. On failure (a group this device doesn't
+/// hold included) it writes `false`.
+///
+/// # Safety
+/// See the module header.
+#[no_mangle]
+pub unsafe extern "C" fn peachy_mls_group_requires_bot_aware(
+    client: *mut PeachyMlsClient,
+    group_id: *const u8,
+    group_id_len: usize,
+    out_requires: *mut bool,
+) -> i32 {
+    guard(|| {
+        require_out(out_requires, "out_requires")?;
+        *out_requires = false;
+        let client = client_mut(client)?;
+        let group_id = slice_from(group_id, group_id_len, "group_id")?;
+        *out_requires = client.group_requires_bot_aware(group_id)?;
         Ok(())
     })
 }
@@ -4463,6 +4570,40 @@ pub unsafe extern "C" fn peachy_mls_group_resync_join(
         let group_id = slice_from(group_id, group_id_len, "group_id")?;
         let head_verifier = slice_from(head_verifier, head_verifier_len, "head_verifier")?;
         let json = match client.resync_join(group_id, head_epoch, head_verifier, now_ms)? {
+            Some(join) => join.to_json().to_string(),
+            None => "null".to_owned(),
+        };
+        write_buffer(out_join, "out_join", json.into_bytes())
+    })
+}
+
+/// [`peachy_mls_group_resync_join`], told the handle's LIVE STAMP SET too:
+/// `stamp_set`, the head's `stamp_set_digest` read with it (length 0 when
+/// the head named none). For an encrypted event, an answer counts only when
+/// its state carries `ee` and names that set (`Client::resync_join_set`).
+///
+/// # Safety
+/// See the module header.
+#[no_mangle]
+pub unsafe extern "C" fn peachy_mls_group_resync_join_set(
+    client: *mut PeachyMlsClient,
+    group_id: *const u8,
+    group_id_len: usize,
+    head_epoch: u64,
+    head_verifier: *const u8,
+    head_verifier_len: usize,
+    stamp_set: *const u8,
+    stamp_set_len: usize,
+    now_ms: u64,
+    out_join: *mut PeachyMlsBuffer,
+) -> i32 {
+    guard(|| {
+        require_out(out_join, "out_join")?;
+        let client = client_mut(client)?;
+        let group_id = slice_from(group_id, group_id_len, "group_id")?;
+        let head_verifier = slice_from(head_verifier, head_verifier_len, "head_verifier")?;
+        let set = optional_slice(stamp_set, stamp_set_len, "stamp_set")?;
+        let json = match client.resync_join_set(group_id, head_epoch, head_verifier, set, now_ms)? {
             Some(join) => join.to_json().to_string(),
             None => "null".to_owned(),
         };
@@ -5078,6 +5219,53 @@ pub unsafe extern "C" fn peachy_mls_listing_inbox(
             Some(cstr_arg(reader_key, "reader_key")?)
         };
         let json = peachy_mls_core::listing_inbox_json(join_key, reader_key)?;
+        write_buffer(out_json, "out_json", json.into_bytes())
+    })
+}
+
+/// THE EVENT CODEC (docs/events.md; `peachy_mls_core::event`): one
+/// request object in as JSON, one response object out as JSON. `op` names
+/// the call: `readState`, `checkFoundingState`, `readAnswer`, `writeAnswer`,
+/// `readPreview` or `writePreview`. Needs no client. A request that is not an object, names no known `op` or lacks an
+/// argument is [`PEACHY_MLS_ERR_INVALID_ARGUMENT`]; a value that merely does
+/// not read is a null in the response.
+///
+/// # Safety
+/// See the module header. `request_json` must be valid and NUL-terminated.
+#[no_mangle]
+pub unsafe extern "C" fn peachy_mls_event_codec(
+    request_json: *const c_char,
+    out_json: *mut PeachyMlsBuffer,
+) -> i32 {
+    guard(|| {
+        require_out(out_json, "out_json")?;
+        let request = cstr_arg(request_json, "request_json")?;
+        let json = peachy_mls_core::event::event_codec_json(request)?;
+        write_buffer(out_json, "out_json", json.into_bytes())
+    })
+}
+
+/// THE GOVERNED INBOX CODEC (docs/sealed-messages.md §A governed
+/// inbox; `peachy_mls_core::listing_inbox::governed_inbox_json`): one
+/// request object in as JSON, one response object out as JSON. `op` names
+/// the call: `encodeLink` or `decodeLink` (the version-2 link), `askKeys`
+/// (a state's `lk.ak`, cut to its admins) or `sealAsk` (an ask sealed to
+/// the admins' ask keys). Needs no client. A request that is not an object,
+/// names no known `op` or lacks an argument is
+/// [`PEACHY_MLS_ERR_INVALID_ARGUMENT`]; a value that merely does not read is
+/// a null in the response.
+///
+/// # Safety
+/// See the module header. `request_json` must be valid and NUL-terminated.
+#[no_mangle]
+pub unsafe extern "C" fn peachy_mls_governed_inbox_codec(
+    request_json: *const c_char,
+    out_json: *mut PeachyMlsBuffer,
+) -> i32 {
+    guard(|| {
+        require_out(out_json, "out_json")?;
+        let request = cstr_arg(request_json, "request_json")?;
+        let json = peachy_mls_core::listing_inbox::governed_inbox_json(request)?;
         write_buffer(out_json, "out_json", json.into_bytes())
     })
 }
@@ -8591,6 +8779,156 @@ pub unsafe extern "C" fn peachy_mls_group_stamp_key_entry(
             .to_string()
             .into_bytes();
         write_buffer(out_entry, "out_entry", bytes)
+    })
+}
+
+/// WHETHER THE WELCOME THAT SEATED THIS DEVICE IN `group_id` OPENED
+/// `key_package` (`Client::seat_opened_by`): `out_opened` is true when the
+/// leaf that Welcome seated is that KeyPackage's. How an app ties a Welcome
+/// to an ask of its own that carried a one-time KeyPackage it never
+/// published. False for a group this device founded or holds no seat
+/// record for, and for bytes that are not a KeyPackage.
+///
+/// # Safety
+/// See the module header.
+#[no_mangle]
+pub unsafe extern "C" fn peachy_mls_client_seat_opened_by(
+    client: *mut PeachyMlsClient,
+    group_id: *const u8,
+    group_id_len: usize,
+    key_package: *const u8,
+    key_package_len: usize,
+    out_opened: *mut bool,
+) -> i32 {
+    guard(|| {
+        if out_opened.is_null() {
+            return Err(null_argument("out_opened"));
+        }
+        let client = client_mut(client)?;
+        let group_id = slice_from(group_id, group_id_len, "group_id")?;
+        let key_package = slice_from(key_package, key_package_len, "key_package")?;
+        *out_opened = client.seat_opened_by(group_id, key_package)?;
+        Ok(())
+    })
+}
+
+/// WHETHER `key_package` IS SPENT IN `group_id` (`Client::key_package_spent`):
+/// `out_spent` is true when that KeyPackage (an MLS message, as an ask
+/// carries it) already seated a device there by this device's notes, so a
+/// seat from it would be refused (a key package seats once). An ask
+/// carrying one is a replay. False for bytes that are not a KeyPackage.
+///
+/// # Safety
+/// See the module header.
+#[no_mangle]
+pub unsafe extern "C" fn peachy_mls_client_key_package_spent(
+    client: *mut PeachyMlsClient,
+    group_id: *const u8,
+    group_id_len: usize,
+    key_package: *const u8,
+    key_package_len: usize,
+    out_spent: *mut bool,
+) -> i32 {
+    guard(|| {
+        if out_spent.is_null() {
+            return Err(null_argument("out_spent"));
+        }
+        let client = client_mut(client)?;
+        let group_id = slice_from(group_id, group_id_len, "group_id")?;
+        let key_package = slice_from(key_package, key_package_len, "key_package")?;
+        *out_spent = client.key_package_spent(group_id, key_package)?;
+        Ok(())
+    })
+}
+
+/// AN ADMIN'S GOVERNOR PROOF FOR A CALL TO A GOVERNED INBOX
+/// (`Client::inbox_proof`; docs/sealed-messages.md §A governed
+/// inbox): `out_stamp` receives 64 bytes, this device's account's stamp
+/// over the inbox statement (`inbox`, the inbox's 32-byte handle, and `op`,
+/// the call's op bytes) at the governing group `group_id`'s current epoch,
+/// and `out_send_key` 32 bytes, that group's send key at the same epoch:
+/// the proto's `GovernorProof`. [`PEACHY_MLS_ERR_POLICY`]
+/// (`commit_needs_admin`) unless this device commits in the group. Both
+/// freed with [`peachy_mls_buffer_free`].
+///
+/// # Safety
+/// See the module header.
+#[no_mangle]
+pub unsafe extern "C" fn peachy_mls_client_inbox_proof(
+    client: *mut PeachyMlsClient,
+    group_id: *const u8,
+    group_id_len: usize,
+    inbox: *const u8,
+    inbox_len: usize,
+    op: *const u8,
+    op_len: usize,
+    out_stamp: *mut PeachyMlsBuffer,
+    out_send_key: *mut PeachyMlsBuffer,
+) -> i32 {
+    guard(|| {
+        require_out(out_stamp, "out_stamp")?;
+        require_out(out_send_key, "out_send_key")?;
+        let client = client_mut(client)?;
+        client.refresh_if_moved()?;
+        let group_id = slice_from(group_id, group_id_len, "group_id")?;
+        let inbox: [u8; 32] = slice_from(inbox, inbox_len, "inbox")?
+            .try_into()
+            .map_err(|_| Error::InvalidArgument("inbox is 32 bytes".into()))?;
+        let op = slice_from(op, op_len, "op")?;
+        let (stamp, send_key) = client.inbox_proof(group_id, &inbox, op)?;
+        write_buffer(out_stamp, "out_stamp", stamp.to_vec())?;
+        write_buffer(out_send_key, "out_send_key", send_key.to_vec())
+    })
+}
+
+/// THIS ADMIN'S ASK KEY for the governed inbox of `listing_id`
+/// (`Client::ask_key`): 32 bytes in `out_key`, the public half an asker
+/// seals its ask to, which the admin writes as their `lk.ak` entry. Refused
+/// while the device holds no account key
+/// ([`peachy_mls_client_set_account_key`]). Freed with
+/// [`peachy_mls_buffer_free`].
+///
+/// # Safety
+/// See the module header.
+#[no_mangle]
+pub unsafe extern "C" fn peachy_mls_client_ask_key(
+    client: *mut PeachyMlsClient,
+    listing_id: *const u8,
+    listing_id_len: usize,
+    out_key: *mut PeachyMlsBuffer,
+) -> i32 {
+    guard(|| {
+        require_out(out_key, "out_key")?;
+        let client = client_mut(client)?;
+        let listing_id = slice_from(listing_id, listing_id_len, "listing_id")?;
+        let key = client.ask_key(listing_id)?;
+        write_buffer(out_key, "out_key", key.to_vec())
+    })
+}
+
+/// OPEN AN ASK sealed to this admin's ask key for `listing_id`
+/// (`Client::open_ask`): the signed seat ask in `out_ask`, or an EMPTY
+/// buffer when it was not sealed to this admin. Refused while the device
+/// holds no account key. Freed with [`peachy_mls_buffer_free`].
+///
+/// # Safety
+/// See the module header.
+#[no_mangle]
+pub unsafe extern "C" fn peachy_mls_client_open_ask(
+    client: *mut PeachyMlsClient,
+    listing_id: *const u8,
+    listing_id_len: usize,
+    sealed: *const u8,
+    sealed_len: usize,
+    out_ask: *mut PeachyMlsBuffer,
+) -> i32 {
+    guard(|| {
+        require_out(out_ask, "out_ask")?;
+        let client = client_mut(client)?;
+        let listing_id = slice_from(listing_id, listing_id_len, "listing_id")?;
+        let sealed = slice_from(sealed, sealed_len, "sealed")?;
+        let ask = client.open_ask(listing_id, sealed)?;
+        write_buffer(out_ask, "out_ask", ask.unwrap_or_default())
     })
 }
 

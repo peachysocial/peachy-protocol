@@ -179,9 +179,9 @@ use crate::commit_padding::{
 use crate::credential::{DeviceCredential, ED25519_PUBLIC_KEY_BYTES};
 use crate::error::{mls_err, CredentialRejection, Error, Result};
 use crate::group_meta::{
-    bot_aware_type, group_context_extensions_with_meta,
-    group_context_extensions_with_meta_and_bot_aware, group_meta_change, group_meta_extension_type,
-    group_meta_from_context, requires_bot_aware, unsupported_by_member,
+    bot_aware_type, group_context_extensions_with_meta, group_meta_change,
+    group_meta_extension_type, group_meta_from_context, requirement_unmet, requires_events,
+    unsupported_by_member, written_group_context_extensions,
 };
 use crate::identity::{
     Clock, PeachyIdentity, PeachyIdentityProvider, TrustedServerKeys, ED25519_SEED_BYTES,
@@ -320,6 +320,14 @@ pub const PEACHY_CIPHERSUITE: Ciphersuite =
 /// client opens (`Client::reopen_groups`). docs/mls-core.md §Group
 /// configuration.
 pub const RETAINED_PAST_EPOCHS: usize = 4;
+
+/// How long a key package that seated a leaf in a group stays SPENT there
+/// (the store's `spent_key_packages`): a seat ask's proof holds for
+/// [`crate::join_request::JOIN_REQUEST_MAX_AGE_SECONDS`], and an hour more
+/// covers one device's clock against another's. Past it, a replayed ask is
+/// refused as stale anyway.
+pub const SPENT_KEY_PACKAGE_SECONDS: i64 =
+    crate::join_request::JOIN_REQUEST_MAX_AGE_SECONDS + 60 * 60;
 
 /// How many past epochs' envelope secrets a copy keeps
 /// ([`crate::storage`] `envelope_epochs`), beside the current one: what
@@ -801,8 +809,9 @@ pub struct Client {
     pub(crate) identity_provider: PeachyIdentityProvider,
     rules: PeachyMlsRules,
     pub(crate) groups: BTreeMap<Vec<u8>, MlsGroup>,
-    /// Group ids the store remembered and could not produce state for, dropped
-    /// at open. See [`Client::reopen_groups`].
+    /// Group ids the store remembered and dropped at open: one it could not
+    /// produce state for, or one under a refused id. Read by the core's own
+    /// tests; no binding exposes it. See [`Client::reopen_groups`].
     dropped_group_ids: Vec<Vec<u8>>,
     /// Groups whose staged commit was found on disk at open: a commit some
     /// earlier run of this device staged and never heard the verdict on.
@@ -871,6 +880,16 @@ pub struct Client {
     /// verified, until [`Client::join_contested_welcome`] settles it or the
     /// next join replaces it.
     contested_welcome: Option<StagedSeat>,
+    /// What the host judge saw on the last event Welcome this device refused
+    /// ([`Client::event_refusal_detail`]), for its own log.
+    event_refusal_detail: Option<String>,
+    /// THE HANDLE'S LIVE STAMP SET, as the delivery service's head reported
+    /// its digest (`ConversationHead.stamp_set_digest`; empty when it named
+    /// none), for the one join that was handed it
+    /// ([`Client::join_from_welcome_at_head_set`],
+    /// [`Client::resync_join_set`]). Data the device checks an event's state
+    /// against, never authority: it only ever refuses.
+    live_stamp_set: Option<Vec<u8>>,
     /// The groups this device is LEAVING ([`Client::begin_leave`]), kept apart
     /// from [`Self::groups`] so that nothing but the leave reads them: no
     /// listing, no message, no send, no commit. Their state is in the store
@@ -966,6 +985,19 @@ pub struct Client {
     /// the members' judgement ([`Client::act_as_build_skipping_resync_judge`]).
     #[cfg(feature = "test-forgery")]
     skips_resync_judge: bool,
+    /// A test's way to the refusal an event's seat meets over its verified
+    /// tree ([`Client::act_as_reader_refusing_event_seats`]).
+    #[cfg(feature = "test-forgery")]
+    refuses_event_seats: bool,
+    /// A test's stand-in for a build whose check before staging lets a
+    /// Welcome through ([`Client::act_as_reader_skipping_welcome_rules`]).
+    #[cfg(feature = "test-forgery")]
+    skips_welcome_rules: bool,
+    /// A test's stand-in for a core before 0.3.0, which founds a group, and
+    /// keeps a resync record, under any id
+    /// ([`Client::act_as_build_founding_any_group_id`]).
+    #[cfg(feature = "test-forgery")]
+    founds_any_group_id: bool,
     /// The own-device trust this core took from the device's main core
     /// ([`Client::adopt_own_device_trust`]): a call link's core, in memory,
     /// holds none of the main core's records otherwise. In memory; empty
@@ -990,7 +1022,11 @@ pub struct Client {
     pub(crate) capability_set_recorded: bool,
     /// A stand-in for an older or newer build: code points this client
     /// leaves off its leaves, and ones it adds ([`Client::act_as_build_without`]).
-    #[cfg(any(feature = "test-forgery", feature = "fixture"))]
+    #[cfg(any(
+        feature = "test-forgery",
+        feature = "fixture",
+        feature = "capability-stand-in"
+    ))]
     pub(crate) capability_stand_in: (
         std::collections::BTreeSet<u16>,
         std::collections::BTreeSet<u16>,
@@ -1409,6 +1445,10 @@ struct StagedSeat {
     /// The sealed gap block a reseat's version 2 frame carried
     /// ([`crate::welcome_frame`] §The gap block).
     gap_block: Option<Vec<u8>>,
+    /// The Welcome itself, kept so a seat refused after its group was built
+    /// ([`Client::take_seat`], an event's host rule over the verified tree)
+    /// can be undone whole and its key package spent again.
+    welcome: openmls::prelude::Welcome,
 }
 
 /// One person in a roster this device remembers: the actor, and the account
@@ -1660,6 +1700,36 @@ pub(crate) const PEACHY_GROUP_CONTEXT_TYPES: [u16; 1] =
 /// extension a group or a package ever carries, and no receiver checks it.
 /// Not in [`PEACHY_GROUP_CONTEXT_TYPES`]: a leaf without it blocks nothing.
 pub const PEACHY_READS_EPOCH_ENVELOPES: u16 = 0xF1AA;
+
+/// Whether `group_id` is one this core opens: no byte of `A-Z`.
+///
+/// One group, one spelling, as for a credential's ids
+/// ([`crate::credential::is_canonical_credential_id`]). The core compares
+/// group ids without case in places where authority is decided (a
+/// community's pins, the group an order or a listing names), while it holds
+/// groups by their exact bytes. Were a group id's uppercase spelling a second
+/// group beside its lowercase one, a server could found it and have a
+/// member's device read its state as the real group's. Every group id a
+/// Peachy client makes is a lowercase UUID, so this refuses the rest where a
+/// group id enters the core: founding ([`Client::create_group`]), a
+/// Welcome, and a resync's external join, and keeps no resync record for
+/// one. A group an older core stored under such an id is never loaded: it is
+/// erased at open, its state and the records under the id, when the group
+/// index or a resync record names it.
+pub fn is_canonical_group_id(group_id: &[u8]) -> bool {
+    !group_id.iter().any(u8::is_ascii_uppercase)
+}
+
+/// [`is_canonical_group_id`], as a door's check.
+fn require_canonical_group_id(group_id: &[u8]) -> Result<()> {
+    if is_canonical_group_id(group_id) {
+        Ok(())
+    } else {
+        Err(Error::invalid(
+            "a group id must not hold an uppercase letter",
+        ))
+    }
+}
 
 /// The extension types every leaf this build makes advertises before an app
 /// declares anything (a last-resort package adds `last_resort`), as RFC 9420
@@ -2091,6 +2161,8 @@ impl Client {
             refused_commits: BTreeMap::new(),
             recovery: crate::recovery::RecoveryBook::default(),
             contested_welcome: None,
+            event_refusal_detail: None,
+            live_stamp_set: None,
             leaving: BTreeMap::new(),
             #[cfg(feature = "test-forgery")]
             welcome_bound_seen: None,
@@ -2118,13 +2190,23 @@ impl Client {
             sends_while_lapsed: false,
             #[cfg(feature = "test-forgery")]
             skips_resync_judge: false,
+            #[cfg(feature = "test-forgery")]
+            refuses_event_seats: false,
+            #[cfg(feature = "test-forgery")]
+            skips_welcome_rules: false,
+            #[cfg(feature = "test-forgery")]
+            founds_any_group_id: false,
             adopted_own_trust: crate::own_devices::AdoptedOwnTrust::default(),
             client_refusals: crate::client_refusals::ClientRefusals::default(),
             app_capabilities: Vec::new(),
             remote_flags: crate::remote_flags::AdoptedRemoteFlags::default(),
             kt: crate::keytrans::KtBook::default(),
             capability_set_recorded: false,
-            #[cfg(any(feature = "test-forgery", feature = "fixture"))]
+            #[cfg(any(
+                feature = "test-forgery",
+                feature = "fixture",
+                feature = "capability-stand-in"
+            ))]
             capability_stand_in: Default::default(),
         };
         // Read BEFORE the groups are: a commit another process makes while
@@ -2331,6 +2413,11 @@ impl Client {
     fn reload_groups(&mut self) -> Result<()> {
         let mut groups = BTreeMap::new();
         for group_id in self.provider.peachy_storage().remembered_group_ids()? {
+            // An id holding `A-Z` is never loaded: left for the next open,
+            // which erases it (`reopen_groups`).
+            if !is_canonical_group_id(&group_id) {
+                continue;
+            }
             match MlsGroup::load(self.provider.storage(), &GroupId::from_slice(&group_id)) {
                 Ok(Some(group)) => {
                     groups.insert(group_id, group);
@@ -2426,8 +2513,9 @@ impl Client {
     /// docs/mls-core.md §wasm binding). In that case the id names a
     /// group this device really was in,
     /// and forgetting it in silence is a conversation that stops working with
-    /// no event anywhere. So it goes to the `log` facade at ERROR and is kept
-    /// in [`Self::dropped_group_ids`] for a binding to surface. Not an `Err`:
+    /// no event anywhere. So it goes to the `log` facade at ERROR (seen where
+    /// the host installs a logger) and is kept in [`Self::dropped_group_ids`]
+    /// (no binding reads that list; the core's tests do). Not an `Err`:
     /// refusing to open the client would take every OTHER group down with it,
     /// and the recovery for the lost one is a fresh Welcome either way.
     ///
@@ -2501,6 +2589,12 @@ impl Client {
             }
         }
         for group_id in &forgotten {
+            // A group stored under a refused id is erased, not just
+            // unlisted: its secrets and records go with it.
+            if !is_canonical_group_id(group_id) {
+                self.erase_noncanonical_group(group_id)?;
+                continue;
+            }
             self.provider.peachy_storage().forget_group(group_id)?;
             self.provider
                 .peachy_storage()
@@ -2524,6 +2618,21 @@ impl Client {
         let mut forgotten = Vec::new();
         let mut unrecorded = Vec::new();
         for group_id in storage.remembered_group_ids()? {
+            // ONE SPELLING ([`is_canonical_group_id`]): a group an older core
+            // stored under an id holding `A-Z` (it took a Welcome into any
+            // id) is never loaded, and is erased with every record it left
+            // ([`Self::erase_noncanonical_group`], from `reopen_groups`). No
+            // Peachy client founds one, so only a server's twin of a real
+            // group is lost.
+            if !is_canonical_group_id(&group_id) {
+                log::error!(
+                    "peachy-mls: the store remembers a group whose id holds an uppercase \
+                     letter, which no Peachy client founds — erasing it."
+                );
+                self.dropped_group_ids.push(group_id.clone());
+                forgotten.push(group_id);
+                continue;
+            }
             match MlsGroup::load(self.provider.storage(), &GroupId::from_slice(&group_id)) {
                 Ok(Some(group)) => {
                     if group.pending_commit().is_some() {
@@ -2581,8 +2690,7 @@ impl Client {
                         "peachy-mls: the store remembers a group but holds no state for it — \
                          forgetting it. A half-written create looks like this, and so does a \
                          TORN WRITE BATCH; if this device was really in that group, it can only \
-                         come back through a fresh Welcome. Which group is in the dropped ids \
-                         the caller reads, not here."
+                         come back through a fresh Welcome. The id is not logged."
                     );
                     self.dropped_group_ids.push(group_id.clone());
                     forgotten.push(group_id);
@@ -2592,6 +2700,16 @@ impl Client {
                         "could not reopen a stored group: {err}"
                     )))
                 }
+            }
+        }
+
+        // A twin an older core FORGOT is in no index, but its resync record
+        // still asks for a seat: the one record family listed by a scan
+        // already kept, so its id is erased like an indexed twin's (every
+        // record under it). Not a dropped group: none was held.
+        for group_id in storage.resync_groups()? {
+            if !is_canonical_group_id(&group_id) && !forgotten.contains(&group_id) {
+                forgotten.push(group_id);
             }
         }
 
@@ -2729,11 +2847,13 @@ impl Client {
         self.groups.keys().cloned().collect()
     }
 
-    /// Group ids this client's store remembered and could not open, dropped
-    /// when the client was built. Empty in the ordinary case.
+    /// Group ids this client's store remembered and dropped when the client
+    /// was built: one it could not open, or one under an id
+    /// [`is_canonical_group_id`] refuses (erased). Empty in the ordinary case.
     ///
-    /// The same event `reopen_groups` logs, as data a binding can put
-    /// in front of somebody. It is deliberately not an error: see that method.
+    /// The same event `reopen_groups` logs, as data. No binding exposes it
+    /// today; the core's tests read it. It is deliberately not an error: see
+    /// that method.
     pub fn dropped_group_ids(&self) -> &[Vec<u8>] {
         &self.dropped_group_ids
     }
@@ -3056,6 +3176,10 @@ impl Client {
 
     /// Create a group with this client as its only member.
     ///
+    /// `group_id` is 1 to 64 bytes (a device seal names the group in a fixed
+    /// 64) with no `A-Z` ([`is_canonical_group_id`]); anything else is
+    /// refused as [`Error::InvalidArgument`], as is an id already open.
+    ///
     /// Refused as [`CredentialRejection::NotApproved`] while this device's
     /// credential carries no account certificate: every peer would refuse its
     /// leaf, so a group it founded is a group nobody could join.
@@ -3072,6 +3196,13 @@ impl Client {
         // with a longer id could carry none.
         if group_id.len() > crate::device_seal::DEVICE_SEAL_MAX_GROUP_ID_BYTES {
             return Err(Error::invalid("a group id must be at most 64 bytes"));
+        }
+        #[cfg(feature = "test-forgery")]
+        let checks_case = !self.founds_any_group_id;
+        #[cfg(not(feature = "test-forgery"))]
+        let checks_case = true;
+        if checks_case {
+            require_canonical_group_id(group_id)?;
         }
         if self.identity.account_key.is_none() {
             return Err(CredentialRejection::NotApproved.into());
@@ -3350,6 +3481,61 @@ impl Client {
             }
             client.flushed_and_erased(())?;
             outcome
+        })
+    }
+
+    /// [`Self::join_from_welcome_at_head`], told the handle's LIVE STAMP SET
+    /// too: `stamp_set`, the head's `stamp_set_digest` as read with it (empty
+    /// when the head named none). AN EVENT'S WELCOME AT THE HEAD
+    /// (docs/events.md §Governed by its hosts, joining) is taken
+    /// only when the stamp keys its state names are that set: no own-scope
+    /// commit moves the set, so a guest's fork that names the guest a host
+    /// (as rule 8 needs of whoever signs a Welcome) never matches it, even
+    /// against a copy no head has confirmed yet. Refused otherwise,
+    /// [`DenyReason::StampKeysInvalid`]. The set is data the joiner checks
+    /// the state against: it only ever refuses, and a Welcome below the
+    /// head, whose epoch the set may have moved past, is judged as before.
+    pub fn join_from_welcome_at_head_set(
+        &mut self,
+        welcome: &[u8],
+        head_epoch: u64,
+        head_verifier: &[u8],
+        stamp_set: &[u8],
+    ) -> Result<Vec<u8>> {
+        self.live_stamp_set = Some(stamp_set.to_vec());
+        let outcome = self.join_from_welcome_at_head(welcome, head_epoch, head_verifier);
+        self.live_stamp_set = None;
+        outcome
+    }
+
+    /// [`Self::join_from_welcome_at_head_logged`], told the handle's live
+    /// stamp set too, as [`Self::join_from_welcome_at_head_set`] is.
+    pub fn join_from_welcome_at_head_logged_set(
+        &mut self,
+        welcome: &[u8],
+        head_epoch: u64,
+        head_verifier: &[u8],
+        stamp_set: &[u8],
+        logged_verifier: &[u8],
+        kept_from: Option<u64>,
+    ) -> Result<Vec<u8>> {
+        self.live_stamp_set = Some(stamp_set.to_vec());
+        let outcome = self.join_from_welcome_at_head_logged(
+            welcome,
+            head_epoch,
+            head_verifier,
+            logged_verifier,
+            kept_from,
+        );
+        self.live_stamp_set = None;
+        outcome
+    }
+
+    /// Whether an event's state `meta` names exactly the handle's live stamp
+    /// set as the head reported it (`set`: its digest, empty for none).
+    fn names_live_set(meta: &[u8], set: &[u8]) -> bool {
+        serde_json::from_slice::<serde_json::Value>(meta).is_ok_and(|state| {
+            crate::stamps::stamp_set_honored(&state, (!set.is_empty()).then_some(set))
         })
     }
 
@@ -3743,6 +3929,7 @@ impl Client {
         logged: Option<LogAnswer<'_>>,
     ) -> Result<Vec<u8>> {
         self.contested_welcome = None;
+        self.event_refusal_detail = None;
         // A padded frame, never a raw Welcome (crate::welcome_frame), and
         // the gap block a reseat's frame carries. A refused frame still
         // spends the key package its Welcome is sealed to.
@@ -3788,6 +3975,7 @@ impl Client {
         // stage with a replacement, and re-read from the verified context
         // below before anything is kept.
         let kept = (!self.leaving.is_empty()).then(|| welcome.clone());
+        let seat_welcome = welcome.clone();
         let mut builder =
             StagedWelcome::build_from_welcome(&self.provider, &Self::join_config(), welcome)
                 .map_err(mls_err)?;
@@ -3797,6 +3985,10 @@ impl Client {
             .group_id()
             .as_slice()
             .to_vec();
+        // ONE SPELLING ([`is_canonical_group_id`]): a Welcome into a group
+        // whose id holds `A-Z` is refused before anything is kept, its key
+        // package spent as any refused Welcome's is.
+        require_canonical_group_id(&claimed)?;
         // A WELCOME INTO A GROUP THIS DEVICE IS LEAVING: somebody seated it
         // again, so the leave is over. Opening the Welcome spent its key
         // package, which the rollback puts back (nothing else is written yet
@@ -3855,6 +4047,78 @@ impl Client {
         // judge every leaf. (`peek_welcome` builds nothing, so it judges no
         // lifetime either.)
         let builder = builder.skip_lifetime_validation();
+        // THE STAMP KEY EVERY LEAF OF THE WELCOME'S TREE CARRIES, read from
+        // the tree the Welcome brings before staging takes it: a staged
+        // Welcome hands its joiner only the signer's leaf and its own, and
+        // an event's Welcome is judged over every admin's
+        // (`crate::policy::judge_welcome`). Staging verifies this same tree
+        // against the group's tree hash, so what is read here is what is
+        // joined, or the build below fails.
+        let welcome_tree_keys: Vec<crate::stamps::LeafKey> = builder
+            .processed_welcome()
+            .unverified_group_info()
+            .extensions()
+            .ratchet_tree()
+            .map(|tree| {
+                tree.ratchet_tree()
+                    .leaves()
+                    .filter_map(|leaf| {
+                        let bytes = tls_codec::Serialize::tls_serialize_detached(leaf).ok()?;
+                        Self::unverified_leaf_key(leaf.credential(), &bytes)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        // The person leaves of that tree whose bytes carry no stamp key, by
+        // person and device: a device seated from a key package, before its
+        // first renewal in the group.
+        let welcome_keyless_leaves: Vec<(String, String)> = builder
+            .processed_welcome()
+            .unverified_group_info()
+            .extensions()
+            .ratchet_tree()
+            .map(|tree| {
+                tree.ratchet_tree()
+                    .leaves()
+                    .filter_map(|leaf| {
+                        let bytes = tls_codec::Serialize::tls_serialize_detached(leaf).ok()?;
+                        if Self::unverified_leaf_key(leaf.credential(), &bytes).is_some()
+                            || PeachyIdentityProvider::claimed_bot(leaf.credential()).is_some()
+                        {
+                            return None;
+                        }
+                        let (actor, device, _) =
+                            PeachyIdentityProvider::claimed_person(leaf.credential())?;
+                        Some((actor.to_ascii_lowercase(), device))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        // Every leaf of that tree, for the refusal's own log
+        // (`event_refusal_detail`): its index, person, device and whether
+        // its bytes carry a stamp key.
+        let welcome_tree_summary: Vec<String> = builder
+            .processed_welcome()
+            .unverified_group_info()
+            .extensions()
+            .ratchet_tree()
+            .map(|tree| {
+                tree.ratchet_tree()
+                    .leaves()
+                    .enumerate()
+                    .map(|(i, leaf)| {
+                        let who = PeachyIdentityProvider::claimed_person(leaf.credential())
+                            .map(|(a, d, _)| format!("{a}/{d}"))
+                            .unwrap_or_else(|| "?".into());
+                        let key = tls_codec::Serialize::tls_serialize_detached(leaf)
+                            .ok()
+                            .and_then(|b| Self::unverified_leaf_key(leaf.credential(), &b))
+                            .is_some();
+                        format!("{i}:{who}:{}", if key { "key" } else { "nokey" })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         // None for the tree: it rides in the Welcome. An out-of-band tree is
         // the other half of this API and belongs with the delivery service.
         let staged = match builder.build() {
@@ -4116,8 +4380,8 @@ impl Client {
         // THE BOT RULES, ON THE GROUP THIS DEVICE IS JOINING
         // (`crate::policy::judge_welcome`; docs/bots.md §The core's
         // bot rules): the tree and state must be ones a commit could have
-        // left: every bot leaf named, one leaf per bot, `0xF1AB` required,
-        // and a person-to-bot chat holding one person and one bot. A
+        // left: every bot leaf named, one leaf per bot, and a person-to-bot
+        // chat holding one person and one bot. A
         // Welcome a bot's leaf committed is taken like a person's, and is a
         // request on this device; into a person-to-bot chat it must name the
         // bot as its own `by`, so a bot cannot pass its chat off as one the
@@ -4125,6 +4389,53 @@ impl Client {
         // Read from each leaf's claimed credential, as a commit's judge reads
         // them. A tree with no bot leaf, seated by a person, is not touched.
         let welcome_meta = group_meta_from_context(staged.group_context().extensions());
+        // The Welcome's signer and the stamp key its leaf carries, for an
+        // event's Welcome (docs/events.md §The rules): the one
+        // other leaf a staged Welcome hands its joiner whole. Its credential
+        // was validated with the rest of the tree, above.
+        let signer_leaf = staged.welcome_sender().ok();
+        let welcome_signer = signer_leaf
+            .and_then(|leaf| PeachyIdentityProvider::claimed_person(leaf.credential()))
+            .map(|(actor, _, _)| actor.to_ascii_lowercase())
+            .unwrap_or_default();
+        // Every leaf's key, from the Welcome's own tree (read above). The
+        // signer's verified leaf is what the staged Welcome hands over
+        // itself: its key must be the one the tree gave for that person,
+        // or the two disagree about the tree and the Welcome is not judged
+        // on either.
+        // A signer whose leaf carries no stamp key (a device seated from a
+        // key package, before its first renewal in the group, seating its
+        // own person's new one) agrees with a tree whose leaf for that very
+        // device carries none either. Its person may hold a key on another
+        // leaf: a host's browser, seated by the host's phone and not renewed
+        // yet, seating the host's other browser, whose tree shows the
+        // phone's key. Judging that against the person rather than the
+        // device refused every such Welcome (`stamp_keys_invalid`) until the
+        // signer renewed. The tree's keys are judged again over the verified
+        // tree in any case (`take_seat`).
+        let signer_key = signer_leaf.and_then(Self::leaf_key_of);
+        let signer_device = signer_leaf
+            .and_then(|leaf| PeachyIdentityProvider::claimed_person(leaf.credential()))
+            .map(|(_, device, _)| device);
+        let welcome_tree_keys_seen = welcome_tree_keys.clone();
+        let welcome_tree_keys_read = welcome_tree_keys_seen.len();
+        let welcome_leaf_keys: Vec<crate::stamps::LeafKey> = match &signer_key {
+            Some(own) if welcome_tree_keys.contains(own) => welcome_tree_keys,
+            None if signer_leaf.is_some()
+                && !welcome_signer.is_empty()
+                && signer_device.as_ref().is_some_and(|device| {
+                    welcome_keyless_leaves
+                        .iter()
+                        .any(|(actor, d)| *actor == welcome_signer && d == device)
+                }) =>
+            {
+                welcome_tree_keys
+            }
+            _ => Vec::new(),
+        };
+        // This device's own person: a Welcome its own person's device
+        // signed seats it into an event too (`crate::policy::judge_event_hosts`).
+        let joiner = self.identity.actor_id.to_ascii_lowercase();
         let welcome_facts = crate::policy::WelcomeFacts {
             meta: welcome_meta.as_deref(),
             sender_is_bot: staged
@@ -4138,11 +4449,80 @@ impl Client {
                 .filter_map(|member| PeachyIdentityProvider::claimed_bot(&member.credential))
                 .collect(),
             people: Self::claimed_people(staged.members()),
-            bot_aware_required: requires_bot_aware(staged.group_context().extensions()),
+            events_required: requires_events(staged.group_context().extensions()),
+            signer: &welcome_signer,
+            joiner: &joiner,
+            leaf_keys: welcome_leaf_keys,
         };
-        if let PolicyDecision::Deny(reason) = crate::policy::judge_welcome(&welcome_facts) {
+        let welcome_decision = crate::policy::judge_welcome(&welcome_facts);
+        #[cfg(feature = "test-forgery")]
+        let welcome_decision = if self.skips_welcome_rules {
+            PolicyDecision::Allow
+        } else {
+            welcome_decision
+        };
+        if let PolicyDecision::Deny(reason) = welcome_decision {
             log::warn!("peachy-mls: refused a Welcome the bot rules refuse ({reason:?})");
+            if let Some(meta) = welcome_meta.as_deref() {
+                if crate::event::carries_event_key(meta) {
+                    let tree = if welcome_facts.leaf_keys.is_empty() {
+                        format!(
+                            "before staging, the tree's keys set aside ({} read)",
+                            welcome_tree_keys_read
+                        )
+                    } else {
+                        "before staging".to_owned()
+                    };
+                    let signer_device = signer_device.clone().unwrap_or_default();
+                    let signer_exts = signer_leaf
+                        .map(|leaf| {
+                            leaf.extensions()
+                                .iter()
+                                .map(|e| format!("{:?}", e.extension_type()))
+                                .collect::<Vec<_>>()
+                                .join("|")
+                        })
+                        .unwrap_or_default();
+                    let tree = format!(
+                        "{tree}; signer index {} device {signer_device} exts [{signer_exts}]; tree [{}]",
+                        staged.welcome_sender_index().u32(),
+                        welcome_tree_summary.join(" ")
+                    );
+                    self.event_refusal_detail = Some(crate::stamps::event_welcome_detail(
+                        &tree,
+                        meta,
+                        &welcome_signer,
+                        &joiner,
+                        if welcome_facts.leaf_keys.is_empty() {
+                            &welcome_tree_keys_seen
+                        } else {
+                            &welcome_facts.leaf_keys
+                        },
+                        signer_key.as_ref(),
+                    ));
+                }
+            }
             return Err(Error::PolicyRefused(reason));
+        }
+        // AN EVENT'S WELCOME AT THE HEAD NAMES THE HANDLE'S LIVE SET
+        // ([`Self::join_from_welcome_at_head_set`]). A guest's own-scope fork
+        // can stand as the head, and a copy no head confirmed yet is not
+        // judged against ([`Self::kept_judged_state`]), so without this a
+        // fork naming the guest a host replaced such a copy.
+        if let (Some(set), Some(meta), Some((head_epoch, _))) = (
+            self.live_stamp_set.as_deref(),
+            welcome_meta.as_deref(),
+            head,
+        ) {
+            if crate::event::carries_event_key(meta)
+                && staged.group_context().epoch().as_u64() == head_epoch
+                && !Self::names_live_set(meta, set)
+            {
+                log::warn!(
+                    "peachy-mls: refused an event Welcome whose hosts are not the head's stamp set"
+                );
+                return Err(Error::PolicyRefused(DenyReason::StampKeysInvalid));
+            }
         }
         // WHO SEATED THIS DEVICE: the GroupInfo's signer, the member whose
         // commit added it ([`Self::welcome_sender`]). Its credential was just
@@ -4179,6 +4559,7 @@ impl Client {
             welcome_sender_device,
             taken_key,
             gap_block,
+            welcome: seat_welcome,
         };
         if held_active {
             let Some((head_epoch, head_verifier)) = head else {
@@ -4240,6 +4621,14 @@ impl Client {
             _ => None,
         };
         self.take_seat(seat, judged, head.is_some(), placed, join_head)
+    }
+
+    /// WHAT THE HOST JUDGE SAW on the last event Welcome this device refused
+    /// (`crate::stamps::event_welcome_detail`), or `None`: for the device's
+    /// own log, so a refused seat can be traced to the key that did not
+    /// match. Cleared by the next Welcome.
+    pub fn event_refusal_detail(&self) -> Option<String> {
+        self.event_refusal_detail.clone()
     }
 
     /// The group id of the Welcome the last [`Self::join_from_welcome`]
@@ -4836,10 +5225,12 @@ impl Client {
             .is_some_and(|member| {
                 PeachyIdentityProvider::claimed_bot(&member.credential).is_some()
             });
+        let welcome_state = group_meta_from_context(seat.staged.group_context().extensions());
         let facts = crate::policy::RejoinFacts {
             kept: &kept,
             signer: seat.welcome_sender.as_deref().unwrap_or(""),
             signer_is_bot,
+            welcome: welcome_state.as_deref(),
         };
         if let PolicyDecision::Deny(reason) = crate::policy::judge_rejoin_welcome(&facts) {
             log::warn!(
@@ -5207,7 +5598,11 @@ impl Client {
             welcome_sender_device: _,
             taken_key,
             gap_block,
+            welcome: seat_welcome,
         } = seat;
+        // What a refusal after the group is built puts back in memory
+        // (below): the store's rollback restores everything else.
+        let refused_before = self.refused_commits.get(&group_id).cloned();
         // Only now, with the new group verified, does the old one go — all of
         // it, so no epoch secret of the branch this device fell off survives
         // under the id the new group is about to be stored at. Never one that
@@ -5245,9 +5640,114 @@ impl Client {
             storage.set_join_head(&group_id, epoch, &verifier)?;
         }
 
+        // The Welcome's signer's leaf, by index: read off the built group
+        // below for whether it is a bot's.
+        let signer_index = staged.welcome_sender_index();
         let group = staged.into_group(&self.provider).map_err(mls_err)?;
         let group_id = group.group_id().as_slice().to_vec();
         let seated_epoch = group.epoch().as_u64();
+        // AN EVENT'S WELCOME, JUDGED AGAIN OVER THE VERIFIED TREE
+        // (`crate::policy::judge_event_hosts`): the group exists now, so
+        // every leaf is one OpenMLS verified, and the host rule that was
+        // judged over the Welcome's own bytes before staging is held to
+        // them.
+        //
+        // A REFUSAL HERE KEEPS NOTHING THIS SEAT WROTE, AND LOSES NOTHING IT
+        // DELETED. The copy this Welcome would have replaced is already
+        // gone from the store's open transaction, with its records, and the
+        // new group is in it; a door flushes every outcome, so returning
+        // the refusal as it stands would leave the device holding nothing
+        // under the id on the word of a Welcome it refused, and anybody who
+        // can hand it a Welcome could take its event away. So the door's
+        // transaction is rolled back, the groups are read again from the
+        // store (the held copy, its marks and its records as they were),
+        // and the one thing a refused Welcome does cost is paid again: its
+        // key package, spent by opening it a second time, as a refused
+        // frame's is ([`Self::spend_refused_frame`]).
+        let seated_meta = group_meta_from_context(group.extensions());
+        let event_state = seated_meta.as_deref().and_then(|meta| {
+            serde_json::from_slice::<serde_json::Value>(meta)
+                .ok()
+                .and_then(|value| value.as_object().cloned())
+                .filter(|state| state.contains_key(crate::event::EVENT_STATE_KEY))
+                .map(|state| (state, meta))
+        });
+        if let Some((state, meta)) = event_state {
+            // The signer as the state names people: lowercase.
+            let signer = welcome_sender.as_deref().unwrap_or("").to_ascii_lowercase();
+            let joiner = self.identity.actor_id.to_ascii_lowercase();
+            // NEVER A BOT, held in this judge too, not only in the check
+            // before staging: the signer's leaf in the verified tree, as
+            // `welcome_sender` is read.
+            let signer_is_bot = group
+                .members()
+                .find(|member| member.index == signer_index)
+                .is_some_and(|member| {
+                    PeachyIdentityProvider::claimed_bot(&member.credential).is_some()
+                });
+            let decision = crate::policy::judge_event_hosts(
+                &state,
+                meta,
+                &signer,
+                signer_is_bot,
+                &joiner,
+                &Self::tree_leaf_keys(&group),
+            );
+            #[cfg(feature = "test-forgery")]
+            let decision = if self.refuses_event_seats {
+                PolicyDecision::Deny(DenyReason::StampKeysInvalid)
+            } else {
+                decision
+            };
+            if let PolicyDecision::Deny(reason) = decision {
+                log::warn!(
+                    "peachy-mls: refused an event Welcome over its verified tree ({reason:?})"
+                );
+                let signer_key = group
+                    .members()
+                    .find(|member| member.index == signer_index)
+                    .and_then(|member| group.public_group().leaf(member.index))
+                    .and_then(Self::leaf_key_of);
+                self.event_refusal_detail = Some(crate::stamps::event_welcome_detail(
+                    "over the verified tree",
+                    meta,
+                    &signer,
+                    &joiner,
+                    &Self::tree_leaf_keys(&group),
+                    signer_key.as_ref(),
+                ));
+                drop(group);
+                self.provider.peachy_storage().rollback()?;
+                self.provider.peachy_storage().begin_write()?;
+                self.reload_groups()?;
+                match refused_before {
+                    Some(refused) => {
+                        self.refused_commits.insert(group_id.clone(), refused);
+                    }
+                    None => {
+                        self.refused_commits.remove(&group_id);
+                    }
+                }
+                if let Err(err @ WelcomeError::StorageError(_)) = StagedWelcome::build_from_welcome(
+                    &self.provider,
+                    &Self::join_config(),
+                    seat_welcome,
+                ) {
+                    return Err(mls_err(err));
+                }
+                return Err(Error::PolicyRefused(reason));
+            }
+        }
+        // WHICH KEYPACKAGE THIS SEAT OPENED: the leaf a Welcome seats is its
+        // KeyPackage's, so the leaf's encryption key names the one package
+        // of this device's the adder built the Welcome from
+        // ([`Self::seat_opened_by`]).
+        if let Some(leaf) = group.own_leaf_node() {
+            let key = tls_codec::Serialize::tls_serialize_detached(leaf.encryption_key())?;
+            self.provider
+                .peachy_storage()
+                .set_seat_leaf(&group_id, &key)?;
+        }
         self.groups.insert(group_id.clone(), group);
         self.provider.peachy_storage().remember_group(&group_id)?;
         if let Some(block) = gap_block {
@@ -5418,6 +5918,30 @@ impl Client {
             .is_some_and(|leaf| !leaf.capabilities().extensions().contains(&bot_aware_type()))
     }
 
+    /// Whether every leaf `group` holds after a commit that takes out
+    /// `removed` and seats `joining` lists `peachy_bot_aware` (0xF1AB): the
+    /// leaves it keeps and the devices it seats. With
+    /// `bots.beside_old_devices` on, a commit that seats a bot requires it
+    /// only when this is true, and no commit may require it while this is
+    /// false ([`written_group_context_extensions`], [`requirement_unmet`]).
+    fn every_leaf_reads_bots(
+        group: &MlsGroup,
+        removed: &[LeafNodeIndex],
+        joining: &[&KeyPackage],
+    ) -> bool {
+        group
+            .members()
+            .filter(|member| !removed.contains(&member.index))
+            .all(|member| !Self::leaf_lags(group, member.index))
+            && joining.iter().all(|key_package| {
+                key_package
+                    .leaf_node()
+                    .capabilities()
+                    .extensions()
+                    .contains(&bot_aware_type())
+            })
+    }
+
     /// Whether the leaf at `leaf_index` advertises `peachy_bot_aware`
     /// (0xF1AB), which a group seating a bot requires of every leaf: false
     /// for a device whose build predates bots, which must update before a
@@ -5429,6 +5953,15 @@ impl Client {
             .leaf(LeafNodeIndex::new(leaf_index))
             .ok_or(Error::NoSuchMember)?;
         Ok(leaf.capabilities().extensions().contains(&bot_aware_type()))
+    }
+
+    /// Whether the group's context requires `peachy_bot_aware` (0xF1AB) of
+    /// every leaf: a key package without it can't be added to it (OpenMLS
+    /// judges an Add against the context before the commit), and once
+    /// required it is never dropped (crate::group_meta, §The bot capability).
+    pub fn group_requires_bot_aware(&self, group_id: &[u8]) -> Result<bool> {
+        let group = self.groups.get(group_id).ok_or(Error::NoSuchGroup)?;
+        Ok(crate::group_meta::requires_bot_aware(group.extensions()))
     }
 
     /// The one roster entry at `leaf_index`, `None` when the tree holds no
@@ -6237,6 +6770,120 @@ impl Client {
             .unwrap_or(true)
     }
 
+    /// The key packages this device saw seat a leaf in `group_id`, by
+    /// KeyPackageRef, with when (the store's `spent_key_packages`). Empty for
+    /// none, or a record that does not read.
+    fn spent_key_packages(&self, group_id: &[u8]) -> std::collections::BTreeMap<String, i64> {
+        self.provider
+            .peachy_storage()
+            .spent_key_packages(group_id)
+            .ok()
+            .flatten()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    /// The KeyPackageRefs of the one-time packages `staged` seats, hex: read
+    /// before it is merged, for [`Self::note_spent_key_packages`]. A
+    /// last-resort package (extension `last_resort`) is left out: RFC 9420
+    /// §16.8 lets it be used again, and a removed device is seated back
+    /// through it when it has published no other.
+    fn staged_key_package_refs(&self, staged: &openmls::prelude::StagedCommit) -> Vec<String> {
+        staged
+            .add_proposals()
+            .filter_map(|add| {
+                let key_package = add.add_proposal().key_package();
+                if key_package.last_resort() {
+                    return None;
+                }
+                key_package.hash_ref(self.provider.crypto()).ok()
+            })
+            .map(|reference| crate::keytrans::hex(reference.as_slice()))
+            .collect()
+    }
+
+    /// Note that `refs` seated leaves in `group_id` now, by a commit this
+    /// device merged, its own or anybody's, dropping entries older than
+    /// [`SPENT_KEY_PACKAGE_SECONDS`]. The commit is merged already: a store
+    /// that cannot take the note logs, and the commit stands.
+    fn note_spent_key_packages(&self, group_id: &[u8], refs: &[String]) {
+        if refs.is_empty() {
+            return;
+        }
+        let now = self.identity_provider.now_unix();
+        let mut spent = self.spent_key_packages(group_id);
+        spent.retain(|_, at| now.abs_diff(*at) < SPENT_KEY_PACKAGE_SECONDS.unsigned_abs());
+        for reference in refs {
+            spent.insert(reference.clone(), now);
+        }
+        let written = serde_json::to_vec(&spent)
+            .map_err(|err| Error::Storage(err.to_string()))
+            .and_then(|bytes| {
+                self.provider
+                    .peachy_storage()
+                    .set_spent_key_packages(group_id, &bytes)
+                    .map_err(Error::from)
+            });
+        if let Err(err) = written {
+            log::warn!("peachy-mls: could not note a seat's key package: {err}");
+        }
+    }
+
+    /// A KEY PACKAGE SEATS ONCE (RFC 9420 §16.8: a KeyPackage is used once):
+    /// refuse to seat `key_package` in `group_id` when this device saw it
+    /// seat a leaf there within [`SPENT_KEY_PACKAGE_SECONDS`]. Its device
+    /// forgot the package's private key when that seat's Welcome opened, so
+    /// a second seat from it is a leaf nobody holds. The case it closes: a
+    /// seat ask (a link's, an open group's, a rejoin's) replayed after its
+    /// asker left, to another member's device, which would otherwise seat
+    /// that ghost leaf, by itself where the group seats askers without a
+    /// tap. Judged at every door that seats a person's device. Never for a
+    /// last-resort package, which §16.8 lets be used again (an ask carries
+    /// a one-time package, `SealedEventAsked`).
+    fn refuse_spent_key_package(&self, group_id: &[u8], key_package: &KeyPackage) -> Result<()> {
+        if self.spent_key_package(group_id, key_package)? {
+            return Err(Error::invalid(
+                "that key package already seated a device in this group: a key package seats once",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Whether this device noted `key_package` seating a leaf in `group_id`
+    /// within [`SPENT_KEY_PACKAGE_SECONDS`]. Never a last-resort package.
+    fn spent_key_package(&self, group_id: &[u8], key_package: &KeyPackage) -> Result<bool> {
+        if key_package.last_resort() {
+            return Ok(false);
+        }
+        let reference = key_package
+            .hash_ref(self.provider.crypto())
+            .map_err(mls_err)?;
+        let now = self.identity_provider.now_unix();
+        Ok(self
+            .spent_key_packages(group_id)
+            .get(&crate::keytrans::hex(reference.as_slice()))
+            .is_some_and(|at| now.abs_diff(*at) < SPENT_KEY_PACKAGE_SECONDS.unsigned_abs()))
+    }
+
+    /// WHETHER AN ASK'S KEY PACKAGE IS SPENT HERE:
+    /// `key_package` (an MLS message, as an ask carries it) already seated a
+    /// device in `group_id` by this device's notes, so seating it would be
+    /// refused ([`Self::refuse_spent_key_package`]). An ask carrying one is
+    /// a replay: the host's device clears it without seating, claiming or
+    /// listing anything. False for bytes that are no key package.
+    pub fn key_package_spent(&self, group_id: &[u8], key_package: &[u8]) -> Result<bool> {
+        let Ok(message) = MlsMessageIn::tls_deserialize_exact(key_package) else {
+            return Ok(false);
+        };
+        let MlsMessageBodyIn::KeyPackage(incoming) = message.extract() else {
+            return Ok(false);
+        };
+        let Ok(package) = incoming.validate(self.provider.crypto(), ProtocolVersion::Mls10) else {
+            return Ok(false);
+        };
+        self.spent_key_package(group_id, &package)
+    }
+
     /// The actors of `leaves` in `group`, read with every credential check
     /// but the clock, this device's own person left out. Read BEFORE a commit
     /// that removes them is merged.
@@ -6832,6 +7479,8 @@ impl Client {
             .map_err(named)?;
             self.refuse_if_device_seated(group_id, &identity, None)
                 .map_err(named)?;
+            self.refuse_spent_key_package(group_id, &key_package)
+                .map_err(named)?;
             if devices.contains(&identity.device_id) {
                 return Err(named(Error::invalid(
                     "an earlier package of this add carries its device id",
@@ -6908,6 +7557,7 @@ impl Client {
             return Err(Error::NotAMember);
         }
         self.refuse_if_device_seated(group_id, &joining, None)?;
+        self.refuse_spent_key_package(group_id, &key_package)?;
         self.refuse_if_own_leaf_lapsed(group_id)?;
         self.refuse_if_commit_staged(group_id)?;
         // The proposal store is NOT consumed, by this or any commit this
@@ -7231,7 +7881,8 @@ impl Client {
     /// founding [`Self::seat_founding`] makes, its one commit also carrying a
     /// `GroupContextExtensions` proposal that sets `new_meta` (`dm: true`,
     /// `bot: "dm"`, the person its one admin, the bot's own `bots` entry `by`
-    /// itself, `bat` that entry's `at`) and requires `peachy_bot_aware`. The
+    /// itself, `bat` that entry's `at`), requiring `peachy_bot_aware` unless
+    /// [`crate::group_meta::BOTS_BESIDE_OLD_DEVICES_FLAG`] is on. The
     /// packages are the person's devices. Judged before anything is sent as
     /// every receiver and the joiners judge it (`crate::policy`, the bot
     /// rules); a refusal names its deny code and stages nothing. The same
@@ -7301,8 +7952,9 @@ impl Client {
             .evaluate(&self.own_context(ProposalKind::Add))
             .into_result()?;
         // A founding that also sets the state (`Self::found_bot_dm`): the
-        // state and `0xF1AB` in the same commit as the seats.
-        let extensions = match new_meta {
+        // state in the same commit as the seats, and `0xF1AB` required as
+        // `Self::bots_beside_old_devices` says, once the seats are known.
+        let meta_value: Option<Vec<u8>> = match new_meta {
             None => None,
             Some(value) => {
                 self.rules
@@ -7312,12 +7964,7 @@ impl Client {
                     })
                     .into_result()?;
                 crate::group_meta::check_directory_form(value)?;
-                let value = self.with_tree_stamp_keys(group_id, value)?;
-                let group = self.groups.get(group_id).ok_or(Error::NoSuchGroup)?;
-                Some(group_context_extensions_with_meta_and_bot_aware(
-                    group.extensions(),
-                    &value,
-                )?)
+                Some(self.with_tree_stamp_keys(group_id, value)?.into_owned())
             }
         };
         self.refuse_if_own_leaf_lapsed(group_id)?;
@@ -7353,6 +8000,33 @@ impl Client {
             .into_iter()
             .map(|(_, _, key_package)| key_package)
             .collect();
+        let extensions = match meta_value {
+            None => None,
+            Some(value) => {
+                let group = self.groups.get(group_id).ok_or(Error::NoSuchGroup)?;
+                let seated: Vec<&KeyPackage> = joining.iter().collect();
+                let every_leaf_reads_bots = Self::every_leaf_reads_bots(group, &[], &seated);
+                let extensions = written_group_context_extensions(
+                    group.extensions(),
+                    &value,
+                    true,
+                    self.bots_beside_old_devices(),
+                    every_leaf_reads_bots,
+                )?;
+                // A founding that requires `0xF1AB` in the same commit as its
+                // adds: OpenMLS checks the adds against the context before
+                // the commit, so it would seat a leaf without it, and every
+                // joiner then refuses the Welcome (its tree holds a leaf the
+                // group's requirement refuses). Refused here instead, as a
+                // member's lagging leaf is.
+                if requirement_unmet(&extensions, every_leaf_reads_bots) {
+                    return Err(unsupported_by_member(
+                        "a device this founding seats does not read bots yet",
+                    ));
+                }
+                Some(extensions)
+            }
+        };
         let proposals_len = joining
             .iter()
             .map(|key_package| CommitPlan::inline_proposal(key_package.tls_serialized_len()))
@@ -7752,6 +8426,59 @@ impl Client {
         })
     }
 
+    /// WHETHER THE WELCOME THAT SEATED THIS DEVICE IN `group_id` OPENED
+    /// `key_package` (a KeyPackage message, as [`Self::generate_key_package`]
+    /// returns it): true when the leaf that Welcome seated is that package's
+    /// leaf. How an app ties a Welcome to an ask of its own: it puts a
+    /// one-time KeyPackage it never published in the ask, and counts the
+    /// Welcome as asked for only when this answers true, since only somebody
+    /// who read the ask could have built a Welcome from that package. False
+    /// for a group this device founded or holds no seat record for, and for
+    /// bytes that are not a KeyPackage.
+    pub fn seat_opened_by(&self, group_id: &[u8], key_package: &[u8]) -> Result<bool> {
+        let Some(seated) = self.provider.peachy_storage().seat_leaf(group_id)? else {
+            return Ok(false);
+        };
+        let Ok(message) = MlsMessageIn::tls_deserialize_exact(key_package) else {
+            return Ok(false);
+        };
+        let MlsMessageBodyIn::KeyPackage(incoming) = message.extract() else {
+            return Ok(false);
+        };
+        let Ok(package) = incoming.validate(self.provider.crypto(), ProtocolVersion::Mls10) else {
+            return Ok(false);
+        };
+        let key =
+            tls_codec::Serialize::tls_serialize_detached(package.leaf_node().encryption_key())?;
+        Ok(key == seated)
+    }
+
+    /// THIS ADMIN'S ASK KEY for the governed inbox of `listing_id`
+    /// ([`crate::listing_inbox::ask_public_key`]; docs/protocol/
+    /// sealed-messages.md §A governed inbox): the public half, which the
+    /// admin writes as their `lk.ak` entry and an asker seals its ask to.
+    /// The same on every device of the account. Refused while this device
+    /// holds no account key.
+    pub fn ask_key(&self, listing_id: &[u8]) -> Result<[u8; 32]> {
+        let account_key = self
+            .account_key
+            .as_ref()
+            .ok_or_else(|| Error::invalid("this device holds no account key for an ask key"))?;
+        crate::listing_inbox::ask_public_key(&account_key[..], listing_id)
+    }
+
+    /// OPEN AN ASK sealed to this admin's ask key for `listing_id`
+    /// ([`crate::listing_inbox::open_ask`]): the signed seat ask inside, or
+    /// `None` when it was not sealed to this admin. Refused while this
+    /// device holds no account key.
+    pub fn open_ask(&self, listing_id: &[u8], sealed: &[u8]) -> Result<Option<Vec<u8>>> {
+        let account_key = self
+            .account_key
+            .as_ref()
+            .ok_or_else(|| Error::invalid("this device holds no account key to open an ask"))?;
+        crate::listing_inbox::open_ask(&account_key[..], listing_id, sealed)
+    }
+
     /// WHETHER THIS DEVICE COMMITS IN `group_id`: the
     /// group's state names no stamp key (any member commits, as before), or
     /// it names this device's account's. Otherwise the device PROPOSES
@@ -8036,6 +8763,11 @@ impl Client {
                 &Self::seat_of(self.identity.clone()),
             )
         {
+            // An event's host's device that cannot stamp (it holds no
+            // account key: an extension's process, a sign-in with no PIN)
+            // renews its own leaves unstamped, as in any governed group: the
+            // server takes own-scope commits on an event's handle too
+            // (docs/events.md §Governed by its hosts).
             return Ok(crate::stamps::CommitStamp {
                 stamp: None,
                 set: None,
@@ -8376,6 +9108,47 @@ impl Client {
         let epoch = group.epoch().as_u64();
         let message = crate::stamps::stamp_message(&handle, epoch, &statement, None);
         Ok(Some(crate::stamps::sign(&key, &message)))
+    }
+
+    /// AN ADMIN'S GOVERNOR PROOF FOR A CALL TO A GOVERNED INBOX
+    /// (docs/sealed-messages.md §A governed inbox; the proto's
+    /// `GovernorProof`), read at one epoch of the governing group
+    /// `group_id`: this device's account's stamp key for that group over
+    /// [`crate::listing_inbox::inbox_statement`]`(inbox, op)`, in a commit's
+    /// place with no set, at the group's current epoch, and the group's send
+    /// key at that same epoch ([`SEND_KEY_LABEL`]). The server takes the call
+    /// only under a key of the group handle's live set and with a send key
+    /// whose SHA-256 is the handle's verifier, as it takes a governed group's
+    /// link change ([`Self::link_stamp`]): the stamp says an admin made the
+    /// call, the send key that the caller holds the group's current epoch.
+    /// An admin removed from the tree computes no later epoch's send key, so
+    /// their removal ends their inbox powers in the Remove itself, whatever
+    /// the handle's stamp set still names. [`Error::PolicyRefused`]
+    /// ([`DenyReason::CommitNeedsAdmin`]) when this device does not commit
+    /// here: only an admin works the inbox.
+    pub fn inbox_proof(
+        &self,
+        group_id: &[u8],
+        inbox: &[u8; 32],
+        op: &[u8],
+    ) -> Result<([u8; 64], Zeroizing<[u8; 32]>)> {
+        let group = self.groups.get(group_id).ok_or(Error::NoSuchGroup)?;
+        if !self.commits_here(group_id)? {
+            return Err(Error::PolicyRefused(DenyReason::CommitNeedsAdmin));
+        }
+        let key = self.stamp_key_for(group_id)?;
+        let handle = crate::envelope::group_handle(group_id)?;
+        let epoch = group.epoch().as_u64();
+        let statement = crate::listing_inbox::inbox_statement(inbox, op);
+        let message = crate::stamps::stamp_message(&handle, epoch, &statement, None);
+        let exported = Zeroizing::new(
+            group
+                .export_secret(self.provider.crypto(), SEND_KEY_LABEL, group_id, 32)
+                .map_err(mls_err)?,
+        );
+        let mut send_key = Zeroizing::new([0u8; 32]);
+        send_key.copy_from_slice(&exported[..]);
+        Ok((crate::stamps::sign(&key, &message), send_key))
     }
 
     /// THE LINK'S REFUSAL LIST, after a ban (docs/sealed-messages.md §The
@@ -8801,6 +9574,7 @@ impl Client {
             return Err(Error::NotAMember);
         }
         self.refuse_if_device_seated(group_id, &joining, None)?;
+        self.refuse_spent_key_package(group_id, &key_package)?;
         self.refuse_if_own_leaf_lapsed(group_id)?;
         self.refuse_if_commit_staged(group_id)?;
         if !self.proposer_may_add(group_id, &self.identity.actor_id.clone(), false, &joining)? {
@@ -8839,7 +9613,7 @@ impl Client {
             sender_is_bot: proposer_is_bot,
             seated_bots,
             seated_people: Self::claimed_people(group.members()),
-            bot_aware_required: requires_bot_aware(group.extensions()),
+            events_required: requires_events(group.extensions()),
         };
         Ok(crate::policy::judge_commit(&facts).is_allowed())
     }
@@ -9093,6 +9867,14 @@ impl Client {
     /// its people and its schedule. A bot's device gets a record too, for the
     /// schedule, but never an unconfirmed seat.
     pub fn resync_want(&mut self, group_id: &[u8], people: &[String]) -> Result<bool> {
+        // No record for an id no copy may ever hold ([`is_canonical_group_id`]).
+        #[cfg(feature = "test-forgery")]
+        let checks_case = !self.founds_any_group_id;
+        #[cfg(not(feature = "test-forgery"))]
+        let checks_case = true;
+        if checks_case {
+            require_canonical_group_id(group_id)?;
+        }
         self.synced(|client| {
             let wanted = client.resync_want_inner(group_id, people);
             client.flushed_and_erased(())?;
@@ -9211,6 +9993,11 @@ impl Client {
         let mut asks: Vec<serde_json::Value> = Vec::new();
         let mut next: Option<u64> = None;
         for group_id in storage.resync_groups()? {
+            // No ask for an id no copy may hold: the open erases its record
+            // (`reopen_pass`); this skips one written since.
+            if !is_canonical_group_id(&group_id) {
+                continue;
+            }
             let Ok(Some(record)) = storage.resync_record(&group_id) else {
                 continue;
             };
@@ -9411,8 +10198,23 @@ impl Client {
                 }
             }
         }
-        let matters =
-            !held || (settled_claim && waits_claim) || (record.held_at.is_some() && settled_claim);
+        // An answer carrying `ee` while the copy held unconfirmed carries
+        // none says the group is an event's, which that copy can never be:
+        // kept, so the next join gives the copy up
+        // ([`Self::resync_join_set`]).
+        let event_against_copy = held
+            && record.seat.is_some()
+            && group_meta_from_context(opened.info.group_context().extensions())
+                .is_some_and(|meta| crate::event::carries_event_key(&meta))
+            && !self
+                .groups
+                .get(group_id)
+                .and_then(|g| group_meta_from_context(g.extensions()))
+                .is_some_and(|meta| crate::event::carries_event_key(&meta));
+        let matters = !held
+            || (settled_claim && waits_claim)
+            || (record.held_at.is_some() && settled_claim)
+            || event_against_copy;
         if !matters {
             return Ok(ignored);
         }
@@ -9504,7 +10306,41 @@ impl Client {
         now_ms: u64,
     ) -> Result<Option<ResyncJoin>> {
         self.synced(|client| {
-            let joined = client.resync_join_inner(group_id, head_epoch, head_verifier, now_ms);
+            let joined =
+                client.resync_join_inner(group_id, head_epoch, head_verifier, None, now_ms);
+            client.flushed_and_erased(())?;
+            joined
+        })
+    }
+
+    /// [`Self::resync_join`], told the handle's LIVE STAMP SET too:
+    /// `stamp_set`, the head's `stamp_set_digest` read with it (empty when the
+    /// head named none). FOR AN EVENT (docs/events.md §Governed by
+    /// its hosts, a person's new device), an answer counts only when its
+    /// state carries `ee` and names exactly that set: no own-scope commit
+    /// moves the set, so a guest's state naming the guest a host never
+    /// counts, and an event is never joined into a state that dropped `ee`.
+    /// A group is an event's here when any answer kept for it, at any epoch,
+    /// carries `ee`, or the state this device kept of it does; an
+    /// unconfirmed copy that dropped `ee` is then given up, and the device
+    /// waits. The set is data the device checks a state against: it only
+    /// ever refuses.
+    pub fn resync_join_set(
+        &mut self,
+        group_id: &[u8],
+        head_epoch: u64,
+        head_verifier: &[u8],
+        stamp_set: &[u8],
+        now_ms: u64,
+    ) -> Result<Option<ResyncJoin>> {
+        self.synced(|client| {
+            let joined = client.resync_join_inner(
+                group_id,
+                head_epoch,
+                head_verifier,
+                Some(stamp_set),
+                now_ms,
+            );
             client.flushed_and_erased(())?;
             joined
         })
@@ -9515,6 +10351,7 @@ impl Client {
         group_id: &[u8],
         head_epoch: u64,
         head_verifier: &[u8],
+        stamp_set: Option<&[u8]>,
         now_ms: u64,
     ) -> Result<Option<ResyncJoin>> {
         let storage = self.provider.peachy_storage();
@@ -9556,6 +10393,69 @@ impl Client {
                 _ => storage.forget_resync_answer(group_id, &kept.actor)?,
             }
         }
+        // AN EVENT'S ANSWERS (docs/events.md §Governed by its
+        // hosts). The group is an event's when the state this device kept of
+        // it carries `ee`, or an answer at or below the head does. An answer
+        // from above the head is a fork the server never logged, a member's
+        // own, so it says nothing about what the group is: one member's
+        // fork cannot turn a chat's resync into an event's. An event never
+        // drops `ee`, so an answer whose state lacks it is a guest's
+        // forgery, and so is one whose stamp keys are not the handle's live
+        // set (no own-scope commit moves the set). Neither counts, whatever
+        // else it agrees with. Only the device's own record of the event
+        // forgets them: on another answer's word they are set aside for this
+        // pass and judged again on the next.
+        let kept_event = self
+            .kept_judged_state(group_id)?
+            .is_some_and(|meta| crate::event::carries_event_key(&meta));
+        let event_group = kept_event
+            || answers
+                .iter()
+                .any(|a| a.kept.epoch <= head_epoch && Self::answer_carries_event(&a.kept.info));
+        if event_group {
+            let mut counted = Vec::with_capacity(answers.len());
+            for a in answers {
+                let meta = Self::group_info_of(&a.kept.info)
+                    .ok()
+                    .and_then(|info| group_meta_from_context(info.group_context().extensions()));
+                let counts = meta.as_deref().is_some_and(|meta| {
+                    crate::event::carries_event_key(meta)
+                        && stamp_set.is_none_or(|set| Self::names_live_set(meta, set))
+                });
+                if counts {
+                    counted.push(a);
+                } else if kept_event {
+                    storage.forget_resync_answer(group_id, &a.kept.actor)?;
+                }
+            }
+            answers = counted;
+        }
+        // AN UNCONFIRMED COPY THAT DROPPED `ee`, held while the group is an
+        // event's: taken on an answer before any answer said what the group
+        // is. It goes, the epoch mark back where it stood before its join,
+        // and the device waits for answers that count.
+        let (held, unconfirmed_held) = if event_group
+            && unconfirmed_held
+            && !self
+                .groups
+                .get(group_id)
+                .and_then(|g| group_meta_from_context(g.extensions()))
+                .is_some_and(|meta| crate::event::carries_event_key(&meta))
+        {
+            let mark = record.seat.as_ref().and_then(|s| s.mark_before);
+            self.forget_group_now(group_id)?;
+            self.provider
+                .peachy_storage()
+                .set_epoch_mark(group_id, mark)?;
+            record.seat = None;
+            self.provider
+                .peachy_storage()
+                .set_resync_record(group_id, &record)?;
+            (false, false)
+        } else {
+            (held, unconfirmed_held)
+        };
+        let storage = self.provider.peachy_storage();
         let same = |a: &Kept, b: &Kept| {
             a.kept.context == b.kept.context
                 && a.tree == b.tree
@@ -9617,7 +10517,26 @@ impl Client {
             }
         }
         // 3. A JOIN at the head, a settled answer first.
-        if chosen.is_none() && !held {
+        //
+        // AN EVENT IS JOINED ONLY ON NEED PEOPLE'S SETTLED WORD
+        // (docs/events.md §Governed by its hosts). A
+        // guest's modified app can land an own-scope commit rewriting `ee`
+        // that every honest member refuses, and the head then stays there
+        // until a host rewinds it. Taken on that guest's answer alone, a new
+        // device would draw a time and place no host wrote. Honest members
+        // wait below such a head, so they never agree with it: the device
+        // waits for the rewind instead.
+        let event_at_head = event_group;
+        if chosen.is_none() && !held && event_at_head {
+            let pool: Vec<&Kept> = answers
+                .iter()
+                .filter(|a| at_head(a) && settled_claim(a))
+                .collect();
+            if let Some((i, who)) = agreeing(&pool) {
+                chosen = Some((pool[i].kept.clone(), who, false));
+            }
+        }
+        if chosen.is_none() && !held && !event_at_head {
             let mut pool: Vec<&Kept> = answers.iter().filter(|a| at_head(a)).collect();
             pool.sort_by_key(|a| !settled_claim(a));
             if let Some(a) = pool.first() {
@@ -9688,6 +10607,15 @@ impl Client {
             return Err(Error::invalid("a resync answer carries a GroupInfo"));
         };
         Ok(info)
+    }
+
+    /// Whether the state a kept answer's GroupInfo carries is an event's
+    /// (it carries `ee`, read or not).
+    fn answer_carries_event(info: &[u8]) -> bool {
+        Self::group_info_of(info)
+            .ok()
+            .and_then(|info| group_meta_from_context(info.group_context().extensions()))
+            .is_some_and(|meta| crate::event::carries_event_key(&meta))
     }
 
     /// Whether this account's stamp key for `group_id` is in the set the
@@ -9980,6 +10908,7 @@ impl Client {
         send_key: Zeroizing<Vec<u8>>,
         rewind: bool,
     ) -> Result<ResyncJoin> {
+        require_canonical_group_id(group_id)?;
         if self.groups.contains_key(group_id) {
             return Err(Error::invalid("this device holds that group already"));
         }
@@ -10581,8 +11510,16 @@ impl Client {
                         // a member asks nobody to add anyone.
                         let own_device = !joining.is_bot()
                             && joining.actor_id.eq_ignore_ascii_case(&proposer.actor_id);
+                        // A KEY PACKAGE SEATS ONCE here too: a proposal of
+                        // a package this device saw seat a leaf is left out,
+                        // as every other door that seats a device refuses it.
+                        // Judged by the committer only, never on merge.
+                        let spent = self
+                            .refuse_spent_key_package(group_id, key_package)
+                            .is_err();
                         if seated
                             || twice
+                            || spent
                             || !own_device
                             || oversized(key_package.leaf_node())
                             || !self.proposer_may_add(
@@ -10945,6 +11882,7 @@ impl Client {
             ));
         }
         self.refuse_if_device_seated(group_id, &joining, Some(leaf_index))?;
+        self.refuse_spent_key_package(group_id, &key_package)?;
 
         // The proposal store is NOT consumed. A replace is a repair, and
         // sweeping up whatever proposals happened to be queued would make the
@@ -11156,6 +12094,7 @@ impl Client {
             }
         }
         self.refuse_if_device_seated(group_id, &joining, None)?;
+        self.refuse_spent_key_package(group_id, &key_package)?;
         self.refuse_if_own_leaf_lapsed(group_id)?;
         self.refuse_if_commit_staged(group_id)?;
 
@@ -12313,6 +13252,42 @@ impl Client {
         self.skips_resync_judge = true;
     }
 
+    /// Make the host rule an event's seat is judged by over its verified
+    /// tree ([`Self::take_seat`]) answer no, whatever the tree holds. An
+    /// honest core's Welcome that fails that rule fails the same rule over
+    /// the Welcome's own bytes first, before anything is deleted, so no
+    /// honest pair of clients reaches the later refusal; this is how a test
+    /// does, to hold what it must leave behind. See `test-forgery` in
+    /// Cargo.toml.
+    #[cfg(feature = "test-forgery")]
+    #[doc(hidden)]
+    pub fn act_as_reader_refusing_event_seats(&mut self, on: bool) {
+        self.refuses_event_seats = on;
+    }
+
+    /// Stand in for a build whose check before staging
+    /// ([`crate::policy::judge_welcome`]) lets every Welcome through, so
+    /// only the judgement over the verified tree ([`Self::take_seat`])
+    /// decides an event's seat: how a test holds that judgement to the
+    /// event rules on its own, a bot signer included. See `test-forgery` in
+    /// Cargo.toml.
+    #[cfg(feature = "test-forgery")]
+    #[doc(hidden)]
+    pub fn act_as_reader_skipping_welcome_rules(&mut self, on: bool) {
+        self.skips_welcome_rules = on;
+    }
+
+    /// Stand in for a core before 0.3.0, which founds a group under any id,
+    /// an uppercase one included, and keeps a resync record under one
+    /// ([`Client::resync_want`]): what a test hands a founder whose Welcome
+    /// every member of this build refuses, or a store such a core wrote. See
+    /// `test-forgery` in Cargo.toml.
+    #[cfg(feature = "test-forgery")]
+    #[doc(hidden)]
+    pub fn act_as_build_founding_any_group_id(&mut self) {
+        self.founds_any_group_id = true;
+    }
+
     /// The raw Welcome length the last framed add or reseat was padded to
     /// (before the frame's header and block): the bound no member's Welcome
     /// exceeds. See `test-forgery` in Cargo.toml.
@@ -12827,7 +13802,20 @@ impl Client {
             if !group.is_active() {
                 return Err(Error::NotAMember);
             }
-            group_context_extensions_with_meta(group.extensions(), value)?
+            let every_leaf_reads_bots = Self::every_leaf_reads_bots(group, &[], &[]);
+            let extensions = written_group_context_extensions(
+                group.extensions(),
+                value,
+                false,
+                self.bots_beside_old_devices(),
+                every_leaf_reads_bots,
+            )?;
+            if requirement_unmet(&extensions, every_leaf_reads_bots) {
+                return Err(unsupported_by_member(
+                    "a leaf this commit keeps or seats does not read bots yet",
+                ));
+            }
+            extensions
         };
         self.refuse_if_own_leaf_lapsed(group_id)?;
 
@@ -12871,15 +13859,17 @@ impl Client {
     /// Seat a bot that reads everything: ONE commit carrying a
     /// `GroupContextExtensions` proposal that sets `new_meta` (the bot's
     /// `bots` entry appended with `by` this device's person; on the group's
-    /// first bot also `bot: "member"`) and requires `peachy_bot_aware`, and
-    /// the Add of the bot's key package (docs/mls-core.md §Bot
+    /// first bot also `bot: "member"`), requiring `peachy_bot_aware` of every
+    /// leaf unless [`crate::group_meta::BOTS_BESIDE_OLD_DEVICES_FLAG`] is on
+    /// (then dropping it), and the Add of the bot's key package (docs/mls-core.md §Bot
     /// doors). The package's credential must be a bot's `pdc3`.
     ///
     /// Judged as every receiver judges it before anything is sent
     /// (`crate::policy` §Bots): a meta that does not append exactly this
     /// bot's entry, a committer `pol.bot` does not allow, or a state that
     /// does not seat bots is refused here with its deny code, nothing
-    /// staged. A member whose leaf lacks `0xF1AB` refuses it as
+    /// staged. With the flag off, a member whose leaf lacks `0xF1AB` refuses
+    /// it as
     /// [`Error::ExtensionUnsupportedByMember`]. **Staged, not merged.**
     pub fn add_bot_with_meta(
         &mut self,
@@ -12925,7 +13915,20 @@ impl Client {
             if !group.is_active() {
                 return Err(Error::NotAMember);
             }
-            group_context_extensions_with_meta_and_bot_aware(group.extensions(), &new_meta)?
+            let every_leaf_reads_bots = Self::every_leaf_reads_bots(group, &[], &[&key_package]);
+            let extensions = written_group_context_extensions(
+                group.extensions(),
+                &new_meta,
+                true,
+                self.bots_beside_old_devices(),
+                every_leaf_reads_bots,
+            )?;
+            if requirement_unmet(&extensions, every_leaf_reads_bots) {
+                return Err(unsupported_by_member(
+                    "a leaf this commit keeps or seats does not read bots yet",
+                ));
+            }
+            extensions
         };
         self.refuse_if_device_seated(group_id, &joining, None)?;
         self.refuse_if_own_leaf_lapsed(group_id)?;
@@ -13040,7 +14043,24 @@ impl Client {
                 group_id,
                 crate::stamps::stk_from_leaves(new_meta, &Self::tree_leaf_keys(group)),
             )?;
-            group_context_extensions_with_meta(group.extensions(), &new_meta)?
+            let removed: Vec<LeafNodeIndex> = leaves
+                .iter()
+                .map(|(leaf_index, _)| LeafNodeIndex::new(*leaf_index))
+                .collect();
+            let every_leaf_reads_bots = Self::every_leaf_reads_bots(group, &removed, &[]);
+            let extensions = written_group_context_extensions(
+                group.extensions(),
+                &new_meta,
+                false,
+                self.bots_beside_old_devices(),
+                every_leaf_reads_bots,
+            )?;
+            if requirement_unmet(&extensions, every_leaf_reads_bots) {
+                return Err(unsupported_by_member(
+                    "a leaf this commit keeps or seats does not read bots yet",
+                ));
+            }
+            extensions
         };
         self.refuse_if_own_leaf_lapsed(group_id)?;
         self.refuse_if_commit_staged(group_id)?;
@@ -13178,7 +14198,24 @@ impl Client {
                 group_id,
                 crate::stamps::stk_from_leaves(&new_meta, &Self::tree_leaf_keys(group)),
             )?;
-            group_context_extensions_with_meta(group.extensions(), &new_meta)?
+            let removed: Vec<LeafNodeIndex> = leaves
+                .iter()
+                .map(|(leaf_index, _)| LeafNodeIndex::new(*leaf_index))
+                .collect();
+            let every_leaf_reads_bots = Self::every_leaf_reads_bots(group, &removed, &[]);
+            let extensions = written_group_context_extensions(
+                group.extensions(),
+                &new_meta,
+                false,
+                self.bots_beside_old_devices(),
+                every_leaf_reads_bots,
+            )?;
+            if requirement_unmet(&extensions, every_leaf_reads_bots) {
+                return Err(unsupported_by_member(
+                    "a leaf this commit keeps or seats does not read bots yet",
+                ));
+            }
+            extensions
         };
         self.refuse_if_own_leaf_lapsed(group_id)?;
         self.refuse_if_commit_staged(group_id)?;
@@ -13265,6 +14302,14 @@ impl Client {
             || self.own_stamp_key_due(group_id)?)
     }
 
+    /// Whether `group_id`'s context requires `peachy_events` of every leaf
+    /// (docs/events.md §The capability): true for an event's group
+    /// from its founding on.
+    pub fn group_requires_events(&self, group_id: &[u8]) -> Result<bool> {
+        let group = self.groups.get(group_id).ok_or(Error::NoSuchGroup)?;
+        Ok(requires_events(group.extensions()))
+    }
+
     /// Whether this device's own leaf in `group_id` lacks the stamp key it
     /// would carry ([`Self::own_leaf_extensions`]) where the group's state
     /// names stamp keys. False for a device that holds no account key, for
@@ -13290,11 +14335,33 @@ impl Client {
 
     /// The extensions this device's leaves in `group_id` carry:
     /// its person's public stamp key for the group
-    /// ([`crate::stamps::PEACHY_STAMP_KEY`]), signed with the leaf; none
-    /// while it holds no account key.
+    /// ([`crate::stamps::PEACHY_STAMP_KEY`]), signed with the leaf.
+    ///
+    /// A PROCESS THAT HOLDS NO ACCOUNT KEY (an app extension, a sign-in with
+    /// no PIN yet) derives no key, so it carries over the one this device's
+    /// current leaf in the group already carries: a public key, the same one
+    /// a keyed renewal would put there. Dropping it took this person's key
+    /// out of the group's `stk` at the next state commit
+    /// ([`crate::stamps::keys_from_leaves`]), and with it an admin out of the
+    /// group's committers until a keyed process renewed again. A leaf that
+    /// carries none (no group yet, or seated from a key package) still gets
+    /// none.
     fn own_leaf_extensions(&self, group_id: &[u8]) -> Result<Extensions<LeafNode>> {
         let Some(account_key) = self.account_key.as_ref() else {
-            return Ok(Extensions::default());
+            let carried = self
+                .groups
+                .get(group_id)
+                .filter(|group| group.is_active())
+                .and_then(|group| group.own_leaf_node())
+                .and_then(Self::leaf_stamp_key);
+            return match carried {
+                Some(key) => Extensions::single(Extension::Unknown(
+                    crate::stamps::PEACHY_STAMP_KEY,
+                    UnknownExtension(key.to_vec()),
+                ))
+                .map_err(mls_err),
+                None => Ok(Extensions::default()),
+            };
         };
         let key = crate::stamps::stamp_public_key(&account_key[..], group_id)?;
         Extensions::single(Extension::Unknown(
@@ -13364,6 +14431,36 @@ impl Client {
             actor: actor.to_ascii_lowercase(),
             issued_at: PeachyIdentityProvider::claimed_issued_at(credential)?,
             key: Self::leaf_stamp_key(leaf)?,
+        })
+    }
+
+    /// [`Self::leaf_key_of`] for a leaf of a tree not staged yet (a
+    /// Welcome's, as its GroupInfo carries it). OpenMLS gives such a leaf no
+    /// accessor for its extensions, so the stamp key is read from the leaf's
+    /// own TLS bytes (`bytes`): it serializes as the leaf it will be, and the
+    /// extension is found as RFC 9420 writes one, its type then its
+    /// length-prefixed data, of exactly the stamp key's length. `None` for a
+    /// bot's leaf, a leaf naming nobody, or one that carries no usable key.
+    fn unverified_leaf_key(
+        credential: &Credential,
+        bytes: &[u8],
+    ) -> Option<crate::stamps::LeafKey> {
+        if PeachyIdentityProvider::claimed_bot(credential).is_some() {
+            return None;
+        }
+        let (actor, _, _) = PeachyIdentityProvider::claimed_person(credential)?;
+        let issued_at = PeachyIdentityProvider::claimed_issued_at(credential)?;
+        // `extension_type (u16) ‖ length (varint: 32 fits one byte) ‖ data`.
+        let [high, low] = crate::stamps::PEACHY_STAMP_KEY.to_be_bytes();
+        let marker = [high, low, 32u8];
+        let key = bytes
+            .windows(marker.len() + 32)
+            .filter(|window| window[..marker.len()] == marker)
+            .find_map(|window| crate::stamps::leaf_key_bytes(&window[marker.len()..]))?;
+        Some(crate::stamps::LeafKey {
+            actor: actor.to_ascii_lowercase(),
+            issued_at,
+            key,
         })
     }
 
@@ -13576,6 +14673,14 @@ impl Client {
         // leaves this device would trust (`own_devices.rs` §A seat this
         // device made on no verdict).
         let (seated_siblings, seated_on_no_verdict) = self.split_own_adds(seated_siblings);
+        // The key packages it seats, spent once it is merged.
+        let spent = {
+            let group = self.groups.get(group_id).ok_or(Error::NoSuchGroup)?;
+            group
+                .pending_commit()
+                .map(|staged| self.staged_key_package_refs(staged))
+                .unwrap_or_default()
+        };
         // The epoch this commit leaves: an envelope sealed in it, and the
         // commit's own envelope, are sealed under it after the merge.
         if let Err(err) = self.note_envelope_epoch(group_id, added_next) {
@@ -13597,6 +14702,7 @@ impl Client {
             log::warn!("peachy-mls: could not drop a merged commit's digest: {err}");
         }
         let departed = Self::without_a_leaf(&self.identity_provider, group, removed_actors);
+        self.note_spent_key_packages(group_id, &spent);
         self.note_departed(group_id, &departed)?;
         for actor in &returned {
             self.provider
@@ -14634,7 +15740,34 @@ impl Client {
         // The index entry goes AFTER the state, so a crash between the two
         // leaves an id pointing at nothing — which `reopen_groups` cleans up —
         // rather than state nothing points at, which nothing would ever find.
-        self.provider.peachy_storage().forget_group(group_id)?;
+        self.forget_copy_index_and_records(group_id)?;
+        // WHO ITS DEVICE KEYS BELONGED TO stays 30 days past the copy, so a
+        // seal for this group still names its sender while this device holds
+        // no copy ([`Self::next_reopenable`]).
+        // A copy never past its founding (one given up for another member's
+        // founding of the same id) held nobody but this device: it names
+        // nobody, so it keeps nothing.
+        let storage = self.provider.peachy_storage();
+        if founding_only {
+            storage.forget_leaf_people(group_id)?;
+        } else if let Some(mut people) = storage.leaf_people(group_id)? {
+            people.forgotten_at_ms = u64::try_from(self.identity_provider.now_unix_ms())
+                .unwrap_or(0)
+                .max(1);
+            storage.set_leaf_people(group_id, &people)?;
+        }
+        self.reopen_anew();
+        self.flushed_and_erased(())
+    }
+
+    /// The records a held copy of `group_id` leaves beside its group state,
+    /// deleted, then the index entry: the head state, the account keys seen,
+    /// the leaf rotation, the Welcome's sender, the founder, the per-copy
+    /// records ([`crate::storage::PeachyStorage::forget_copy_records`]), key
+    /// transparency's, the carried leaves and the leave. What
+    /// [`Self::forget_group`] keeps for a rejoin (the roster, the epoch
+    /// mark, the people of its leaves) is not touched.
+    fn forget_copy_index_and_records(&mut self, group_id: &[u8]) -> Result<()> {
         self.provider
             .peachy_storage()
             .set_head_state(group_id, HeadState::Unrecorded)?;
@@ -14658,23 +15791,55 @@ impl Client {
             .peachy_storage()
             .forget_carried_leaves(group_id)?;
         self.provider.peachy_storage().forget_leaving(group_id)?;
-        // WHO ITS DEVICE KEYS BELONGED TO stays 30 days past the copy, so a
-        // seal for this group still names its sender while this device holds
-        // no copy ([`Self::next_reopenable`]).
-        // A copy never past its founding (one given up for another member's
-        // founding of the same id) held nobody but this device: it names
-        // nobody, so it keeps nothing.
-        let storage = self.provider.peachy_storage();
-        if founding_only {
-            storage.forget_leaf_people(group_id)?;
-        } else if let Some(mut people) = storage.leaf_people(group_id)? {
-            people.forgotten_at_ms = u64::try_from(self.identity_provider.now_unix_ms())
-                .unwrap_or(0)
-                .max(1);
-            storage.set_leaf_people(group_id, &people)?;
+        // The index entry last, after the state and every record.
+        self.provider.peachy_storage().forget_group(group_id)?;
+        Ok(())
+    }
+
+    /// ERASE a group an older core stored under an id
+    /// [`is_canonical_group_id`] refuses, at open ([`Self::reopen_groups`]),
+    /// without ever loading it as a live group: its OpenMLS state (the epoch
+    /// and message secrets, the leaf's private keys), its staged commit,
+    /// every record [`Self::forget_group`] deletes, and what that door keeps
+    /// for a rejoin as well (the remembered roster, the people of its
+    /// leaves, the epoch mark, the rejoin report and its draw floor, the
+    /// resync record and its kept answers, the account-key leaf records),
+    /// since no copy may come back under the id. The open reaches an id in
+    /// the group index or one with a resync record. Records not keyed by the
+    /// group id (opened plaintext, held envelopes, the seen digests) age out
+    /// as usual. What an older core kept for a twin it had already forgotten
+    /// with no resync record (an epoch mark, a roster, people of its leaves)
+    /// is not reached: with no copy, no resync record and every entry door
+    /// refusing the id, it seats nobody and asks for nothing, and the people
+    /// of its leaves age out 30 days after the forget. The open's flush
+    /// erases what this frees.
+    fn erase_noncanonical_group(&mut self, group_id: &[u8]) -> Result<()> {
+        self.provider
+            .peachy_storage()
+            .forget_staged_commit(group_id)?;
+        match MlsGroup::load(self.provider.storage(), &GroupId::from_slice(group_id)) {
+            Ok(Some(mut group)) => group
+                .delete(self.provider.storage())
+                .map_err(|err| Error::Mls(format!("could not delete the group state: {err}")))?,
+            Ok(None) => {}
+            // State that will not load cannot be deleted through OpenMLS;
+            // its records still go, and nothing points at it after.
+            Err(_) => log::warn!(
+                "peachy-mls: a stored group under a refused id would not load; its records are \
+                 erased, its state is left unreachable"
+            ),
         }
-        self.reopen_anew();
-        self.flushed_and_erased(())
+        let storage = self.provider.peachy_storage();
+        storage.forget_leaf_people(group_id)?;
+        storage.forget_remembered_roster(group_id)?;
+        storage.forget_rejoin_report(group_id)?;
+        storage.forget_rejoin_draw_floor(group_id)?;
+        storage.forget_resync(group_id)?;
+        storage.set_epoch_mark(group_id, None)?;
+        storage.forget_departed(group_id)?;
+        storage.forget_account_leaf_records(group_id)?;
+        // The index entry goes last, as in `forget_group_now`.
+        self.forget_copy_index_and_records(group_id)
     }
 
     /// Keep what the copy of `group_id` held now says of the group, before
@@ -14737,8 +15902,9 @@ impl Client {
     /// Welcome: the Welcome's GroupInfo signer, always (no name the signer
     /// writes stands in for it); read from the verified tree at the join and
     /// kept with the group's state (so it survives a restart and is the same answer in every process that opens
-    /// this store). `None` for a group this device founded, one it joined on
-    /// a build before this was kept, or one it does not hold (forgetting a
+    /// this store). `None` for a group this device founded, one it joined by
+    /// a resync (no Welcome), one it joined on a build before this was kept,
+    /// or one it does not hold (so `None` never says "founded here"; forgetting a
     /// group forgets this too). Read from storage, not the open groups, so a
     /// process whose open map has not caught up with a join another process
     /// made over the same store (a notification process, say) still
@@ -16074,18 +17240,26 @@ impl Client {
     /// grace less a day) on the new clock and can renew, so the group always
     /// keeps a member who can renew.
     ///
+    /// AND NO LEAF A COMMIT BRINGS IN MAY CLAIM AN `iat` MORE THAN
+    /// [`MAX_RECEIVED_IAT_LEAD_SECONDS`](crate::identity::MAX_RECEIVED_IAT_LEAD_SECONDS)
+    /// PAST `wall`, this device's own clock: refused as `NotYetValid`. The
+    /// bound above caps the step and not where the clock may go, so a leaf an
+    /// issuer dated weeks ahead could lapse every other leaf in one commit;
+    /// held to the wall, an honest issuer (who never signs past its now) only
+    /// trips it on a receiver more than two days slow.
+    ///
     /// Run by every receiver and, identically, by the committer on the commit
     /// it just staged, so the two cannot disagree.
     fn refuse_tree_clock_jump(
         clock_before: i64,
+        wall: i64,
         staged: &openmls::prelude::StagedCommit,
     ) -> Result<()> {
-        if clock_before == i64::MIN {
-            // A tree with no person leaf has no clock to jump from, and no
-            // member who could have built this commit.
-            return Ok(());
-        }
-        let ceiling = clock_before.saturating_add(crate::identity::MAX_TREE_CLOCK_JUMP_SECONDS);
+        // A tree with no person leaf has no clock to jump from, and no member
+        // who could have built this commit: only the wall bound applies.
+        let ceiling = (clock_before != i64::MIN)
+            .then(|| clock_before.saturating_add(crate::identity::MAX_TREE_CLOCK_JUMP_SECONDS));
+        let wall_ceiling = wall.saturating_add(crate::identity::MAX_RECEIVED_IAT_LEAD_SECONDS);
         for credential in Self::introduced_credentials(staged) {
             let Ok(basic) = BasicCredential::try_from(credential) else {
                 continue;
@@ -16094,8 +17268,12 @@ impl Client {
                 // Refused whole by its own verification a few lines later.
                 continue;
             };
-            if token.payload().iat >= ceiling {
+            let iat = token.payload().iat;
+            if ceiling.is_some_and(|ceiling| iat >= ceiling) {
                 return Err(CredentialRejection::Expired.into());
+            }
+            if iat > wall_ceiling {
+                return Err(CredentialRejection::NotYetValid.into());
             }
         }
         Ok(())
@@ -16342,20 +17520,24 @@ impl Client {
         // A group with no state and no bot leaf, before or after: not judged
         // by the policy. The state its founding writes still names the keys
         // its leaves carry.
-        if prior.is_none() && tree_bots.is_empty() && !adds_bot {
-            return Self::refuse_unkeyed_state(group, staged, committer, None);
-        }
-        // The required capabilities after the commit: its own proposal's, or
-        // the group's.
-        let bot_aware_required = staged
+        // The state the commit sets, if it sets one, and the required
+        // capabilities after it: its own proposal's, or the group's.
+        let proposed = staged
             .queued_proposals()
             .find_map(|queued| match queued.proposal() {
-                openmls::prelude::Proposal::GroupContextExtensions(gce) => {
-                    Some(requires_bot_aware(gce.extensions()))
-                }
+                openmls::prelude::Proposal::GroupContextExtensions(gce) => Some(gce.extensions()),
                 _ => None,
-            })
-            .unwrap_or_else(|| requires_bot_aware(group.extensions()));
+            });
+        // The founding of an event is judged (docs/events.md §The
+        // rules), like the founding of a group that seats a bot.
+        let founds_event = proposed
+            .and_then(group_meta_from_context)
+            .is_some_and(|meta| crate::event::carries_event_key(&meta));
+        if prior.is_none() && tree_bots.is_empty() && !adds_bot && !founds_event {
+            return Self::refuse_unkeyed_state(group, staged, committer, None);
+        }
+        let events_required =
+            proposed.map_or_else(|| requires_events(group.extensions()), requires_events);
         // Who a seated leaf's credential names, with the grace, at the tree
         // clock, or `None` when it identifies nobody.
         let identity_at = |index: LeafNodeIndex| -> Option<PeachyIdentity> {
@@ -16561,7 +17743,7 @@ impl Client {
                 sender_is_bot: share.proposer_is_bot,
                 seated_bots,
                 seated_people,
-                bot_aware_required,
+                events_required,
             };
             let decision = crate::policy::judge_commit(&facts);
             if let PolicyDecision::Deny(reason) = decision {
@@ -16880,56 +18062,65 @@ impl Client {
     /// A refused commit is cleared, so nothing is left pending.
     fn refuse_own_commit_receivers_would_refuse(&mut self, group_id: &[u8]) -> Result<()> {
         let exp = self.own_leaf_credential(group_id)?.payload().exp;
+        let wall = self.identity_provider.now_unix();
         let large_trees_flag =
             self.remote_flags.value(crate::policy::LARGE_TREES_FLAG) == Some(true);
         let group = self.groups.get_mut(group_id).ok_or(Error::NoSuchGroup)?;
         let verdict = match group.pending_commit() {
-            Some(staged) => Self::refuse_tree_clock_jump(Self::tree_clock(group, None), staged)
-                .and_then(|()| {
-                    let clock = Self::tree_clock(group, Some(staged));
-                    // The receivers' first test: the committer's grace, on
-                    // the clock this commit leaves the tree at.
-                    if clock >= exp.saturating_add(crate::identity::EXPIRED_LEAF_GRACE_SECONDS) {
-                        return Err(CredentialRejection::Expired.into());
-                    }
-                    Self::refuse_lapsed_committer(exp, clock, staged)
-                })
-                .and_then(|()| {
-                    // The proposal rules, as a receiver runs them.
-                    let contexts: Vec<ProposalContext> = staged
-                        .queued_proposals()
-                        .map(|queued| {
-                            Self::proposal_context(&self.identity_provider, group, queued)
-                        })
-                        .collect();
-                    self.rules.evaluate_all(contexts.iter()).into_result()
-                })
-                .and_then(|()| {
-                    let clock = Self::tree_clock(group, Some(staged));
-                    Self::refuse_by_group_policy(
-                        &self.identity_provider,
-                        group,
-                        staged,
-                        group.own_leaf_index(),
-                        Self::policy_actor(&self.identity.actor_id, exp, clock),
-                        clock,
-                    )
-                })
-                .and_then(|()| {
-                    Self::refuse_account_key_conflict(
-                        &self.identity_provider,
-                        group,
-                        staged,
-                        &self.identity,
-                    )
-                })
-                .and_then(|()| {
-                    let caps = Self::committer_size_caps(large_trees_flag, group, staged);
-                    match Self::commit_size_refusal(&self.identity_provider, group, staged, caps) {
-                        Some(reason) => Err(Error::invalid(reason)),
-                        None => Ok(()),
-                    }
-                }),
+            Some(staged) => {
+                Self::refuse_tree_clock_jump(Self::tree_clock(group, None), wall, staged)
+                    .and_then(|()| {
+                        let clock = Self::tree_clock(group, Some(staged));
+                        // The receivers' first test: the committer's grace, on
+                        // the clock this commit leaves the tree at.
+                        if clock >= exp.saturating_add(crate::identity::EXPIRED_LEAF_GRACE_SECONDS)
+                        {
+                            return Err(CredentialRejection::Expired.into());
+                        }
+                        Self::refuse_lapsed_committer(exp, clock, staged)
+                    })
+                    .and_then(|()| {
+                        // The proposal rules, as a receiver runs them.
+                        let contexts: Vec<ProposalContext> = staged
+                            .queued_proposals()
+                            .map(|queued| {
+                                Self::proposal_context(&self.identity_provider, group, queued)
+                            })
+                            .collect();
+                        self.rules.evaluate_all(contexts.iter()).into_result()
+                    })
+                    .and_then(|()| {
+                        let clock = Self::tree_clock(group, Some(staged));
+                        Self::refuse_by_group_policy(
+                            &self.identity_provider,
+                            group,
+                            staged,
+                            group.own_leaf_index(),
+                            Self::policy_actor(&self.identity.actor_id, exp, clock),
+                            clock,
+                        )
+                    })
+                    .and_then(|()| {
+                        Self::refuse_account_key_conflict(
+                            &self.identity_provider,
+                            group,
+                            staged,
+                            &self.identity,
+                        )
+                    })
+                    .and_then(|()| {
+                        let caps = Self::committer_size_caps(large_trees_flag, group, staged);
+                        match Self::commit_size_refusal(
+                            &self.identity_provider,
+                            group,
+                            staged,
+                            caps,
+                        ) {
+                            Some(reason) => Err(Error::invalid(reason)),
+                            None => Ok(()),
+                        }
+                    })
+            }
             None => Ok(()),
         };
         if verdict.is_err() {
@@ -17861,7 +19052,11 @@ impl Client {
                 // same fork as the one above, fifty-six days further out.
                 // First, the ceiling on how far this commit may move the
                 // clock everything below is judged on.
-                Self::refuse_tree_clock_jump(Self::tree_clock(group, None), &staged)?;
+                Self::refuse_tree_clock_jump(
+                    Self::tree_clock(group, None),
+                    self.identity_provider.now_unix(),
+                    &staged,
+                )?;
                 let tree_clock = Self::tree_clock(group, Some(&staged));
                 if tree_clock
                     >= sender_identity
@@ -18064,6 +19259,8 @@ impl Client {
                     .iter()
                     .map(|identity| device_key_digest(&identity.device_key))
                     .collect();
+                // The key packages it seats, spent once it is merged.
+                let spent = self.staged_key_package_refs(&staged);
                 if let Err(err) = self.note_envelope_epoch(group_id, Some(added_next)) {
                     log::warn!("peachy-mls: could not keep the epoch's envelope secret: {err}");
                 }
@@ -18088,6 +19285,7 @@ impl Client {
                 }
                 // The commit is merged: a store that cannot take the note
                 // must not make it look refused.
+                self.note_spent_key_packages(group_id, &spent);
                 if let Err(err) = self.note_seats_outside_the_gate(&outside_the_gate) {
                     log::warn!("peachy-mls: could not record an untrusted seat: {err}");
                 }

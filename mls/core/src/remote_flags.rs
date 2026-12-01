@@ -895,6 +895,16 @@ impl crate::Client {
         self.remote_flags.value(name)
     }
 
+    /// Whether this device's meta changes stop requiring `peachy_bot_aware`
+    /// of every leaf, so a bot is added beside a device that hasn't updated
+    /// ([`crate::group_meta::BOTS_BESIDE_OLD_DEVICES_FLAG`]). Off until the
+    /// app hands it in on.
+    pub(crate) fn bots_beside_old_devices(&self) -> bool {
+        self.remote_flags
+            .value(crate::group_meta::BOTS_BESIDE_OLD_DEVICES_FLAG)
+            == Some(true)
+    }
+
     /// The capability floors this core holds, ascending.
     pub fn capability_floors(&self) -> Vec<u16> {
         self.remote_flags.floors()

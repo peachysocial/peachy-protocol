@@ -77,7 +77,7 @@ This document describes the MLS profile every Peachy client speaks
 (ciphersuite 0x004F, extensions, group policy, key packages) and the `mls/`
 workspace that implements it.
 
-### [Metadata](docs/metadata.md) (Revision 3, 2026-11-26)
+### [Metadata](docs/metadata.md) (Revision 5, 2026-11-29)
 
 This document describes what the Peachy server holds about private
 conversations, for how long, and what it never holds.
@@ -85,8 +85,15 @@ conversations, for how long, and what it never holds.
 ### [Bots](docs/bots.md) (Revision 2, 2026-11-26)
 
 This document describes bots: the bot credential, the chat's bot keys, how
-members address a bot leaf, the read notice, throttling, and the rules the
+members address a bot leaf, the OK in a chat a bot founded, throttling, and the rules the
 core judges.
+
+### [Encrypted events](docs/events.md) (Revision 5, 2026-11-29)
+
+This document describes an event held as a private group that only its
+hosts change: the event's key of the group's state and the rules every
+device judges it by, answers, the invitation a link holder reads, the event
+link and the governed inbox behind it, and what the server learns.
 
 What changed on the wire, and what a client of your own must do about it, is
 in the [changelog](docs/CHANGELOG.md).
@@ -134,14 +141,17 @@ under [SECURITY.md](SECURITY.md).
 
 - Peachy's server, its apps (iOS, macOS, Android, web) and its other services.
   They are not open source.
-- Features outside private messaging: the Feed, events, stories, group
-  links and join inboxes beyond a community's, the call signaling rpcs (not
-  the call-token doors), the media server and push, contact discovery, the
-  PIN and registration lock unlock, making and testing bots and minting
-  their connect codes, organizations, and anything for operators. Their rpcs
-  are not in the proto subset, nor are communities' (links, join inboxes,
-  the group-handle claim, rosters); a community's sealed formats are
-  specified ([Sealed messages](docs/sealed-messages.md#admin-orders)).
+- Features outside private messaging: the Feed, events the server holds,
+  stories, group links and join inboxes beyond a community's, the call
+  signaling rpcs (not the call-token doors), the media server and push,
+  contact discovery, the PIN and registration lock unlock, making and
+  testing bots and minting their connect codes, organizations, and anything
+  for operators. Their rpcs are not in the proto subset, nor are
+  communities' (links, join inboxes, the group-handle claim, rosters) or
+  the governed inbox's; a community's sealed formats are specified
+  ([Sealed messages](docs/sealed-messages.md#admin-orders)), and so is an
+  encrypted event, which is a private group
+  ([Encrypted events](docs/events.md)).
 - The Android binding of the MLS core.
 - Golden tables for link previews and history hand-off requests; the prose is
   the reference ([docs/formats.md](docs/formats.md#what-is-not-here)).

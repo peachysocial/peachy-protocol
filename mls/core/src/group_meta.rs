@@ -59,13 +59,30 @@
 //!
 //! `0xF1AB` (`peachy_bot_aware`, [`PEACHY_BOT_AWARE`]) is a leaf-only
 //! capability, modeled on `0xF1AA`: no group or package ever carries it as
-//! an extension. Every leaf a 0.3.0 core makes advertises it, and a group
-//! that seats a bot leaf requires it (docs/bots.md §The chat's bot
-//! keys), so a build that would draw a bot as a person can never be in such
-//! a group: OpenMLS refuses both the requirement while a leaf lacks it and
-//! the Add of a leaf that lacks it. [`group_meta_change`] lets a meta change
-//! also add it to `required_capabilities`, and never remove it.
+//! an extension. Every leaf a 0.3.0 core makes advertises it. A commit
+//! that seats a bot adds it to the group's `required_capabilities`, and once
+//! required it is never dropped: OpenMLS refuses the requirement while a
+//! leaf lacks it and the Add of a leaf that lacks it, so a group that
+//! requires it holds no leaf without it. [`group_meta_change`] lets a meta
+//! change add it, and never remove it.
 //!
+//! Since 2026-11-30 the add is the remote flag
+//! [`BOTS_BESIDE_OLD_DEVICES_FLAG`]'s ([`written_group_context_extensions`];
+//! docs/bots.md §A leaf that doesn't read bots): off, a seating
+//! commit requires it, as every core before the flag wrote, and the core
+//! refuses to write a commit that requires it while a leaf after the commit
+//! lacks it (the bot's own included); on, a seating beside a leaf that lacks
+//! it leaves the group without the requirement, and every core from
+//! 2026-11-30 takes a bot seat in a group that does not require it. A seating
+//! where every leaf after the commit lists it requires it with the flag on
+//! too.
+//!
+//! A leaf lacks it when its device runs a build from before bots, or runs a
+//! current one whose leaf has not renewed yet (the leaf self-update). The
+//! first kind is below the served minimum once the flag is on, and the
+//! server serves it nothing until it updates; it then drains every commit
+//! with a core that reads bots.
+
 //! ## Retired code points
 //!
 //! `0xF1A7` and `0xF1A8` belonged to a retired feature. Nothing reads,
@@ -94,10 +111,41 @@ pub const PEACHY_GROUP_META_EXTENSION_TYPE: u16 = 0xF1A9;
 /// `0xF1AA`.
 pub const PEACHY_BOT_AWARE: u16 = 0xF1AB;
 
+/// `peachy_events`: the leaf capability that says a device's app draws an
+/// encrypted event as an event (docs/events.md §The capability,
+/// [`crate::event`]). An APP capability: an app that renders events declares
+/// it at open ([`crate::Client::declare_app_capabilities`]); the core lists
+/// it on no leaf by itself, since a client that links this core without the
+/// screens (a bot, a client that has not built them) would draw an event as
+/// a chat. A group whose state carries `ee` requires it, which the core
+/// adds itself ([`group_context_extensions_with_meta`]), so such a client
+/// is never seated in one.
+pub const PEACHY_EVENTS: u16 = 0xF1B9;
+
+/// [`PEACHY_EVENTS`], as OpenMLS names it.
+pub fn events_type() -> ExtensionType {
+    ExtensionType::Unknown(PEACHY_EVENTS)
+}
+
+/// Whether a group context requires [`PEACHY_EVENTS`] of every leaf.
+pub fn requires_events(extensions: &Extensions<GroupContext>) -> bool {
+    extensions
+        .required_capabilities()
+        .is_some_and(|required| required.extension_types().contains(&events_type()))
+}
+
 /// [`PEACHY_BOT_AWARE`], as OpenMLS names it.
 pub fn bot_aware_type() -> ExtensionType {
     ExtensionType::Unknown(PEACHY_BOT_AWARE)
 }
+
+/// The remote flag that lets this device seat a bot without requiring
+/// [`PEACHY_BOT_AWARE`] where some leaf lacks it (the module header, §The
+/// bot capability). Off, or never handed in, the seating commit requires
+/// it. The server turns it on only once every build it serves reads the
+/// form it writes: a core from before 2026-11-30 refuses a bot seat without
+/// the requirement (code 28) and forks itself off the group.
+pub const BOTS_BESIDE_OLD_DEVICES_FLAG: &str = "bots.beside_old_devices";
 
 /// Whether a group context requires [`PEACHY_BOT_AWARE`] of every leaf.
 pub fn requires_bot_aware(extensions: &Extensions<GroupContext>) -> bool {
@@ -278,6 +326,13 @@ pub fn group_context_extensions_with_meta(
     if !extension_types.contains(&group_meta_extension_type()) {
         extension_types.push(group_meta_extension_type());
     }
+    // AN EVENT REQUIRES `peachy_events` (docs/events.md §The
+    // capability): a state carrying `ee` adds it, whoever builds the
+    // commit, so no caller can found an event a build that draws it as a
+    // chat could be seated in. Never removed: what is there is kept.
+    if crate::event::carries_event_key(value) && !extension_types.contains(&events_type()) {
+        extension_types.push(events_type());
+    }
     next.add_or_replace(Extension::RequiredCapabilities(
         RequiredCapabilitiesExtension::new(&extension_types, &proposal_types, &credential_types),
     ))
@@ -289,16 +344,40 @@ pub fn group_context_extensions_with_meta(
     Ok(next)
 }
 
-/// [`group_context_extensions_with_meta`], also requiring
-/// [`PEACHY_BOT_AWARE`]: the set a commit that seats a group's first bot
-/// proposes (`Client::add_bot_with_meta`).
-pub fn group_context_extensions_with_meta_and_bot_aware(
+/// The set a commit that sets the state to `value` proposes, as this device
+/// writes it: [`group_context_extensions_with_meta`], and also requiring
+/// [`PEACHY_BOT_AWARE`] when the commit `seats_bot`, unless
+/// [`BOTS_BESIDE_OLD_DEVICES_FLAG`] is on (`beside_old_devices`) and some
+/// leaf after the commit lacks it (`every_leaf_reads_bots` false: the leaves
+/// the commit keeps and the devices it seats). A commit that seats no bot
+/// keeps the requirement as the group has it. It is never dropped (the
+/// module header, §The bot capability).
+///
+/// The caller refuses to stage the result when it requires
+/// [`PEACHY_BOT_AWARE`] while some leaf after the commit lacks it
+/// ([`requirement_unmet`]): OpenMLS judges an Add's leaf against the context
+/// BEFORE the commit, so a bot whose package lacks it would otherwise be
+/// seated by the very commit that starts requiring it, and every later meta
+/// change of the group refused.
+pub fn written_group_context_extensions(
     current: &Extensions<GroupContext>,
     value: &[u8],
+    seats_bot: bool,
+    beside_old_devices: bool,
+    every_leaf_reads_bots: bool,
 ) -> Result<Extensions<GroupContext>> {
     let mut next = group_context_extensions_with_meta(current, value)?;
-    with_bot_aware(&mut next)?;
+    if seats_bot && !(beside_old_devices && !every_leaf_reads_bots) {
+        with_bot_aware(&mut next)?;
+    }
     Ok(next)
+}
+
+/// Whether `next` requires [`PEACHY_BOT_AWARE`] while some leaf after the
+/// commit lacks it: a commit no core may write (see
+/// [`written_group_context_extensions`]).
+pub fn requirement_unmet(next: &Extensions<GroupContext>, every_leaf_reads_bots: bool) -> bool {
+    requires_bot_aware(next) && !every_leaf_reads_bots
 }
 
 /// Add [`PEACHY_BOT_AWARE`] to `extensions`' required capabilities.
@@ -340,7 +419,20 @@ pub fn required_capabilities_change_allowed(prior: &[u16], next: &[u16]) -> bool
     if !with_bot_aware.contains(&PEACHY_BOT_AWARE) {
         with_bot_aware.push(PEACHY_BOT_AWARE);
     }
-    same_set(&expected, next) || same_set(&with_bot_aware, next)
+    // A state that carries `ee` also adds `0xF1B9` (the founding of an
+    // event); whether the state does is the caller's to hold, here it is
+    // one more set the change may land on.
+    let with_events = |set: &[u16]| {
+        let mut set = set.to_vec();
+        if !set.contains(&PEACHY_EVENTS) {
+            set.push(PEACHY_EVENTS);
+        }
+        set
+    };
+    same_set(&expected, next)
+        || same_set(&with_bot_aware, next)
+        || same_set(&with_events(&expected), next)
+        || same_set(&with_events(&with_bot_aware), next)
 }
 
 /// Whether `proposed` differs from `current` in the group meta and nothing

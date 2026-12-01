@@ -760,7 +760,18 @@ empty. Each key MUST be a valid Ed25519 point that is not of small order.
 **Who enrolls.** Only a handle's founding commit enrolls a set, signed in,
 from a session that the roster of the community `enroll_community_id` or the
 organization `enroll_organization_id` (one of the two) names owner or admin;
-never on a call link's handle. A group founded ungoverned comes under the
+never on a call link's handle. **A founding with no roster.** With
+`enroll_founding` set instead, a handle's founding commit enrolls its set
+with or without a session, and no roster, while the remote flag
+`events.sealed` is on
+(`failed_precondition` otherwise): the founder holds the whole
+group at epoch 0, so nobody else need vouch for its admins, and the server
+learns no account for them. Any group may be founded governed this way; an
+encrypted event's founding is ([Governed by its hosts](events.md#governed-by-its-hosts)).
+The stamp, the epoch-0 rule and the call-link refusal are as above. So the
+roster rule does not decide who may found a governed group: any founder
+may. What a community's or an organization's roster still decides is who
+may enroll a group in its name. A group founded ungoverned comes under the
 rule only by being founded again
 ([A commit the policy refuses](#a-commit-the-policy-refuses)).
 
@@ -1065,7 +1076,8 @@ listing inbox is closed and its link turned off.
 A member follows a re-founding only when the core honors it
 (`honor_refounding`): its state names the old group as `prev`, is governed,
 and names as an admin the person whose Welcome seated the device, who was in
-`adm` of the old state, by account. The old state is the one a settled copy
+`adm` of the old state, by account, and the old state carries no `ee`: an
+event is never re-founded ([Governed by its hosts](events.md#governed-by-its-hosts)). The old state is the one a settled copy
 of the old group holds (`refounding_facts`). Any other group naming the old
 one is ignored. The device that follows writes the move into the account
 store, so every device of the account follows it too
@@ -1782,8 +1794,10 @@ That ref is the one the joiner's device published beside the package
 (`PublishKeyPackages` `key_package_ref`). The server reads the refs of each
 framed Welcome a `SubmitCommit` carries, and checks that at least one
 is a package of the Welcome's recipient device that the directory handed
-out: consumed, or that device's last-resort package. The server counts a
-Welcome that names no such package, and still places it.
+out: consumed, or that device's last-resort package, or a ref that device
+reserved ([A reserved package](#a-reserved-package)). A `SubmitCommit`
+carrying a Welcome that names no such package is refused, `invalid_argument`
+with `peachy-welcome-refused` ([A refused add](#submitcommit)).
 
 A taken package is deleted minutes after its take; in its place the server
 keeps SHA-256 of the device id and the ref, with the hour, for one to two
@@ -1791,6 +1805,41 @@ hours, so a Welcome submitted late still binds.
 
 It does not bind a Welcome to its commit, nor a package to whoever fetched
 it, and records no ref a Welcome names.
+
+### A reserved package
+
+An ask to join an encrypted event ([Encrypted events](events.md)) carries a
+KeyPackage its device made for that one ask and never published, so that a
+Welcome built from it can only be an answer to that ask. The binding above
+knows only packages the directory handed out, so before it sends the ask the
+device reserves the package:
+
+- It sends the directory the package's ref alone,
+  `PublishKeyPackagesRequest.reserved_refs` (1 to 128 bytes each, at most 4
+  a call; a call may carry nothing else), under its own session, as for any
+  publish. The directory never hands a reserved ref out and holds no package
+  for it.
+- The binding takes a Welcome to that device that names a ref it reserved,
+  once: the commit that places it spends the ref in the same transaction,
+  and a commit refused leaves it. The spend takes the ref's row, so of two
+  commits to two different groups that both passed the binding, the second
+  finds the row spent and is refused. So an ask the server hands a second host's
+  device seats nobody, Approve Guests on or off: its Welcome names a spent
+  ref and is refused.
+  The device would refuse a second one anyway: the package's private half
+  was spent by the first.
+- A device keeps at most 16 reserved refs; a 17th drops its oldest. Each is
+  deleted 7 days after the hour it was reserved, which covers an ask's 24
+  hours, its renewals every 12 (each with a fresh package, reserved again)
+  and a host who approves late.
+- A device that cannot reserve (the call fails) does not send the ask, and
+  says so as any failed ask does.
+
+What the server learns: that a device reserved a ref, in which hour, and
+later that a Welcome for it named that ref. With the ask that follows the
+reservation, that ties the device to an inbox by time, as its ask and its
+status polls already do ([Metadata](metadata.md#encrypted-events)). It
+learns nothing about the package, the event or the hosts.
 
 ### Welcomes are metered per person
 
@@ -2070,7 +2119,7 @@ Publish, consume, replenish, with one standing fallback.
 
 ### Publish
 
-`PublishKeyPackages { device_id, key_packages }` needs a session.
+`PublishKeyPackages { device_id, key_packages, reserved_refs }` needs a session.
 `device_id` must be the caller's own unrevoked MLS device, registered under
 the calling session (`permission_denied` from any other session of the
 account), and approved for the account (`failed_precondition` while it is
@@ -2084,7 +2133,9 @@ pending). Each
 | `key_package_ref` | the RFC 9420 KeyPackageRef, at most 128 bytes, computed by the client (`generate_key_package_with_ref` in the core, `peachy_mls_key_package_with_ref` in the C ABI) |
 | `last_resort` | at most one per call |
 
-1 to 100 packages per call. Anything else is `invalid_argument`. Publishing
+0 to 100 packages per call; a call with none carries reserved refs
+([A reserved package](#a-reserved-package)) or a transparency proof.
+Anything else is `invalid_argument`. Publishing
 is idempotent on `key_package_ref`. A new last-resort package retires the
 previous one. The response is `{ published, available, has_last_resort,
 replaced }`, counting only live packages. A device's mailbox exists from its
@@ -2110,6 +2161,13 @@ was minted under MUST publish a full ordinary pool with `replace_pool` and a
 new last-resort package (`last_resort_rotation_due` answers true for a
 last-resort package that lists a different set). It keeps the set it
 published under, and asks again on every launch.
+
+Builds that predate `replace_pool` never ask, so the server does it for
+the one capability groups require: a call without `replace_pool` that
+carries an ordinary package advertising `0xF1AB` (`peachy_bot_aware`)
+deletes the device's unconsumed ordinary packages that don't, read off
+each package's leaf capabilities; a package whose bytes don't read is
+kept.
 
 **Liveness.** A package is live while its credential's `exp` is more than 5
 days away; a package whose credential carries no readable `exp` is live for 25
@@ -2474,10 +2532,36 @@ User-Agent. On every rpc that needs a session, a call naming a build below
 its platform's minimum (the last component of the version
 `GetMinSupportedVersion` answers: `1.0.100` is build number 100) is refused
 before its handler runs: `failed_precondition`, `peachy-refusal:
-update-required`.
+update-required`. A call with a Peachy app's User-Agent and no build header
+at all comes from an app older than any minimum, and is refused the same way
+wherever its platform has a minimum.
 Build numbers only rise. A build at the minimum is served, and so is a build
 an app store is still reviewing, which the operator may exempt; it runs an
 older core that differs from these documents.
+
+**The web names its bundle.** The web client names its bundle's build stamp,
+the UTC minute it was built as `YYYYMMDD.HHMM`, in the
+`x-peachy-web-build` header of its authenticated calls (never on the
+sessionless door). A browser's call naming a stamp below the web minimum
+(compared as dotted numbers, so `20261130` turns away every bundle built
+before that day) is refused the same way, `failed_precondition`,
+`peachy-refusal: update-required`; a tab kept open without a break learns it
+there, not only from its own minimum check. Once the web minimum is at or
+past the first bundle that names itself, a browser's call naming no stamp
+comes from an older bundle and is refused too; until then it is served. A
+refused tab's devices are not marked retired (below): a reload is its whole
+update.
+
+**A client of your own names itself.** A client that is not one of Peachy's
+apps or its web client, such as a page built on the published core, sends
+`x-peachy-client` on its authenticated calls: a short name of its choosing,
+for example `my-client/1.2`. Peachy's own clients never send it. A
+browser's call naming a client is not judged by the web minimum, which
+belongs to Peachy's web client: it is served whether it names a stamp or
+none. Such a client has no minimum of its own; the envelope rules below and
+the protocol floor ([The protocol floor](#the-protocol-floor)) are what it
+keeps up with. Without the header, a browser's call is judged as Peachy's
+web client.
 
 **The sessionless door.** Sessionless sends and commits carry no build, so
 this door judges the envelope's clear version byte. The server refuses a
@@ -2513,17 +2597,20 @@ keeps every name it knows and ignores the rest. The names are listed in
 [Client refusals](CHANGELOG.md#client-refusals).
 
 **It fails open.** Only a request positively identified as a retired build is
-refused. A request with no build header, a header that is not a number, an
-app or script that is not Peachy's, a platform with no minimum, or a minimum
-that does not end in a number is served. A minimum is raised only once each
-platform's store serves a build at or above it. The web sends no build and
-is never refused. The operator can turn the session's door off, which also
+refused, a Peachy app naming no build among them (above). A header that is
+not a number (on the web, not a stamp), an app or script that is not
+Peachy's, a platform with no minimum, or a minimum that does not end in a
+number (on the web, that is not a stamp) is served. A minimum is raised only once each
+platform's store serves a build at or above it. The operator can turn the
+session's door off, for the web as for the apps, which also
 releases every retired device (below); the envelope refusal stays.
 
 **The build refuses itself too.** A build that learns it is retired (its own
 minimum check, its build expiry, or any `peachy-refusal: update-required`)
 stops sealed sends, commits, join asks and other group writes on both doors;
-reads stay open.
+reads stay open. The web goes further: a tab that learns it is retired draws
+its update screen, whose only way out is a reload, and makes no call but
+`GetMinSupportedVersion` until then.
 
 ### Retired devices
 

@@ -49,6 +49,12 @@ insecure-plaintext-store = ["sqlite"]
 # it on; unlike `test-issuer` and `fixture`, no binding build script names it,
 # so nothing that ships can forge one.
 test-forgery = []
+# `Client::act_as_build_without` / `act_as_build_with` / `act_as_this_build` alone:
+# a client that leaves a capability off its leaves and key packages, standing
+# in for a device that has not updated. `fixture` and `test-forgery` carry it
+# too; `peachy-mls-wasm`'s `capability-stand-in` turns on just this, for
+# end-to-end harness bundles. No shipped bundle turns it on.
+capability-stand-in = []
 # The `development` set of carried server keys (src/server_key_pins.rs): the
 # fixed key every local and test server signs with, whose seed is public in
 # this repository. OFF by default, like `test-issuer`: a build without it
@@ -81,7 +87,9 @@ getrandom = { workspace = true }
 base64 = { workspace = true }
 log = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
-serde_json = { workspace = true }
+# `raw_value`: an event's `ee` is bounded by the bytes its writer wrote
+# (src/event.rs), never by a re-serialization.
+serde_json = { workspace = true, features = ["raw_value"] }
 thiserror = { workspace = true }
 # NOT optional, since `src/device_link.rs` landed: the device link code is a
 # SHA-256 over two public keys and it is product code on every client, not

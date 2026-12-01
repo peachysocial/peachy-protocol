@@ -8,7 +8,7 @@
     "`receive`: what a person's device does with a frame from a bot leaf (`take` or `drop`), given the chat's grants for that bot (`grants`) and whether the chat is the bot's own person-to-bot chat (`botDm`). A transcript frame is the bot posting: in a group it needs `post`, as any frame of its own does, except its reply to a message that mentioned it (`replyToMention`, missing is false: its `r` names a message that mentions the bot, by entity or typed @handle, or the root of a thread holding one), which is always taken, so `post` off blocks only what the bot posts unprompted; in its own person-to-bot chat it is always taken. A typing frame from a seated bot is taken whatever `grants` and `botDm` say, and drawn as a person's typing. Edits and deletes of the bot's own frames are taken; of anyone else's, dropped. A bot never sends history, seat answers, invitation answers for others, directory relists, resend bundles or group events.",
     "`dmFile`: where a person's device files a bot's own transcript frame in their person-to-bot chat, the first rule that holds: `drop` when the person blocked the bot (`blocked`, missing is false: a blocked bot can't message you); `chat` once the person has ever written there or accepted this bot's request (`lastPersonAt`, unix milliseconds, when they last did; null when never): no window, so a bot the person has written to is never a request again; `drop` when the person's Messages from bots setting (`requests`, the `account` record's `botRequests`: null when missing, which is anyone; \"verified\"; \"none\"; anything else does not read and is \"none\") is \"none\", or is \"verified\" and the bot's owner is not (`ownerVerified`); otherwise `request`: an ordinary message request, shown and answered as a stranger's is.",
     "`personToBot`: whether a chat is a person-to-bot chat, whose bot is its other party (`botDm` above). Only when its `bot` reads \"dm\" (`mode`, as bot-meta.json `parse` reads it; \"dm\" only in a direct chat) AND its tree holds exactly one person, on any number of devices, and at most one bot leaf: `people` the actor of every person leaf (null for one whose credential does not verify, which is nobody known), `bots` the actor of every bot leaf. A chat whose state says \"dm\" over two people or two bots is not one, and its bots are addressed as in any chat a bot reads. The core seats a bot in no other shape, and a joiner refuses a Welcome into one (rosters.json, `bot/dm-` and `welcome/` cases).",
-    "`tagWrite`: whether a device may commit a write of `bot` (`key`; \"off\" included), the bot key an old core judges as an admin's change, into a group now (\"write\") or must wait (\"wait\"). A core before 0.3.0 reads a plain member's write of it under `pol.meta: \"adm\"` as an admin's change (even under `pol.acp: \"any\"`) and forks off. So the write goes only when both hold: every leaf advertises 0xF1AB (`allBotAware`: groupMemberSupportsBot true for every roster position), or `pol.meta` is \"any\" or absent (`polMeta` null), or the writer is in `adm` (`writerIsAdmin`); and GetMe.feature_gates lists `bots.read` (`readGate`).",
+    "`tagWrite`: whether a device may commit a write of `bot` (`key`; \"off\" included), the bot key an old core judges as an admin's change, into a group now (\"write\") or must wait (\"wait\"). A core before 0.3.0 reads a plain member's write of it under `pol.meta: \"adm\"` as an admin's change (even under `pol.acp: \"any\"`) and forks off. So the write goes only when both hold: every leaf advertises 0xF1AB (`allBotAware`: groupMemberSupportsBot true for every roster position), or `pol.meta` is \"any\" or absent (`polMeta` null), or the writer is in `adm` (`writerIsAdmin`); and GetMe.feature_gates lists `bots.read` (`readGate`). Except while bots.beside_old_devices is on (`besideOldDevices`, missing is false): the server turns it on only once every build it serves runs a core from 2026-11-30 or later, so no core left reads such a write as an admin's change, and the write needs only `readGate`.",
     "`leafUpdate`: what a device on a build that reads bots does in a group on an event (`trigger`): \"firstLaunch\" (the first launch of that build), \"join\" (it joined the group), \"memberLeaf\" (another member's leaf changed: an update, a rotation), \"roster\" (a member was added or removed), or \"open\" (the person opened the chat). `selfUpdate`: it sends one ordinary MLS self-update commit, at the time `leafUpdateDue` gives, so its own leaf comes to advertise 0xF1AB: only when its own leaf does not (`ownLeafAware` false) and the trigger is \"firstLaunch\" or \"join\". `recheck`: it re-checks its deferred `tagWrite` writes against the new tree: on \"join\", \"memberLeaf\" and \"roster\". Opening a chat does neither, since acting on open would tell the server who opened which chat. No new wire format: the commit is the core's ordinary self-update.",
     "`ownerChange`: a seated bot's owner as a device sees it, from its hourly GetBot cache: `owner` is Bot's owner, `pendingOwner` Bot.pending_owner's id (null when none waits) and `effectiveAt` Bot.effective_at in unix seconds (null when unset): while a transfer waits, when it takes effect; after it took effect, when the current owner took over. From `effectiveAt` on, a waiting `pendingOwner` is the owner, with no fetch, so every phone pauses at the same moment. `paused`: the entry's `o` (`entryOwner`) is not that owner. `removeDue`: paused, and `unkeptRemoveSeconds` have passed since `effectiveAt` with no Keep; an admin's device then commits the removal. A pause with no `effectiveAt` is never due. TransferBot takes effect `transferDelaySeconds` after it is made.",
     "Ids, handles, names and keys in these cases are test values; nothing here is, or could be mistaken for, a real one.",
@@ -1149,6 +1149,30 @@
       "polMeta": "adm",
       "writerIsAdmin": true,
       "readGate": false,
+      "expect": "wait"
+    },
+    {
+      "id": "tagWrite/beside-old-devices-old-leaf",
+      "why": "`bot: \"off\"` by a plain member beside a leaf without 0xF1AB under admin-only meta, with bots.beside_old_devices on: every core served reads it, so it goes.",
+      "call": "tagWrite",
+      "key": "bot",
+      "allBotAware": false,
+      "polMeta": "adm",
+      "writerIsAdmin": false,
+      "readGate": true,
+      "besideOldDevices": true,
+      "expect": "write"
+    },
+    {
+      "id": "tagWrite/beside-old-devices-no-read-gate",
+      "why": "bots.beside_old_devices on leaves the read gate in place.",
+      "call": "tagWrite",
+      "key": "bot",
+      "allBotAware": false,
+      "polMeta": "adm",
+      "writerIsAdmin": false,
+      "readGate": false,
+      "besideOldDevices": true,
       "expect": "wait"
     },
     {

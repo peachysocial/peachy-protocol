@@ -12,7 +12,18 @@
     "Without readerKey (an asker's call) the answer has no sendKey, verifier or readerKeyHash.",
     "Every case carries exactly one of expect and expectError (a substring of the refusal).",
     "Replayed by mls/core/tests/listing_inbox_fixture.rs and mls/wasm/tests/node/listing-inbox.test.mjs;",
-    "Swift and Kotlin reach the same door across C."
+    "Swift and Kotlin reach the same door across C.",
+    "governed: A GOVERNED INBOX (docs/sealed-messages.md, A governed inbox), kind governed_inbox,",
+    "replayed through the fixture door and through the governed inbox codec the apps call",
+    "(peachy_mls_governed_inbox_codec, GovernedInboxCodec.call, Envelope.governedInboxCodec, governedInboxCodec).",
+    "Each case is a request and expect.response, or expect.error for a refusal. link/: the governed link's",
+    "fragment, version byte 2 and the join key. ask-keys/: a state's lk.ak cut to its admins. ask-key/ and open-:",
+    "asked as an admin (accountKey, hex; actor): the admin's ask key for a listing id (askKey) and an ask opened",
+    "(openAsk), which apps ask through a client (askKey, openAsk). seal/: asks sealed to the admins (sealWith:",
+    "recipients' account keys, the content key and the ephemeral secrets, so the bytes are pinned; openAs: who",
+    "then opens it). Ask key: X25519 of HKDF-SHA256(store key, info = 'peachy admin ask key v1' || 0x00 ||",
+    "listing id); a sealed ask is 0x02 || n || n x (R || E || w) || c, each slot naming its ask key R, w wrapped under HKDF-SHA256(X25519(e, R),",
+    "info = 'peachy admin ask v1' || 0x00 || E || R). askFate/: what an admin's device does with an ask from the keys its slots name (mine, others, nobody)."
   ],
   "cases": [
     {
@@ -141,6 +152,676 @@
       "joinKey": "AAECAwQFBgcICQoLDA0ODw",
       "readerKey": "AAECAwQFBgcICQoLDA0ODw",
       "expectError": "reader key is not the join key"
+    }
+  ],
+  "governed": [
+    {
+      "id": "link/encode",
+      "kind": "governed_inbox",
+      "why": "Version byte 2 and the 16-byte join key, nothing else: 17 bytes, 23 characters. No group id.",
+      "request": {
+        "op": "encodeLink",
+        "k": "AAECAwQFBgcICQoLDA0ODw"
+      },
+      "expect": {
+        "response": {
+          "fragment": "AgABAgMEBQYHCAkKCwwNDg8"
+        }
+      }
+    },
+    {
+      "id": "link/decode",
+      "kind": "governed_inbox",
+      "why": "The fragment alone gives the join key as lk.k writes it.",
+      "request": {
+        "op": "decodeLink",
+        "fragment": "AgABAgMEBQYHCAkKCwwNDg8"
+      },
+      "expect": {
+        "response": {
+          "link": {
+            "k": "AAECAwQFBgcICQoLDA0ODw"
+          }
+        }
+      }
+    },
+    {
+      "id": "link/decode-whole-link",
+      "kind": "governed_inbox",
+      "why": "A whole link: everything up to the # is skipped.",
+      "request": {
+        "op": "decodeLink",
+        "fragment": "https://pchy.app/g/#AgABAgMEBQYHCAkKCwwNDg8"
+      },
+      "expect": {
+        "response": {
+          "link": {
+            "k": "AAECAwQFBgcICQoLDA0ODw"
+          }
+        }
+      }
+    },
+    {
+      "id": "link/refused/group-link-version",
+      "kind": "governed_inbox",
+      "why": "Version byte 1 is a group link's, refused here.",
+      "request": {
+        "op": "decodeLink",
+        "fragment": "AQABAgMEBQYHCAkKCwwNDg8"
+      },
+      "expect": {
+        "response": {
+          "link": null
+        }
+      }
+    },
+    {
+      "id": "link/refused/version-3",
+      "kind": "governed_inbox",
+      "why": "A version this build does not know.",
+      "request": {
+        "op": "decodeLink",
+        "fragment": "AwABAgMEBQYHCAkKCwwNDg8"
+      },
+      "expect": {
+        "response": {
+          "link": null
+        }
+      }
+    },
+    {
+      "id": "link/refused/short-key",
+      "kind": "governed_inbox",
+      "why": "A key of 15 bytes.",
+      "request": {
+        "op": "decodeLink",
+        "fragment": "AgABAgMEBQYHCAkKCwwNDg"
+      },
+      "expect": {
+        "response": {
+          "link": null
+        }
+      }
+    },
+    {
+      "id": "link/refused/long-key",
+      "kind": "governed_inbox",
+      "why": "A key of 17 bytes.",
+      "request": {
+        "op": "decodeLink",
+        "fragment": "AgABAgMEBQYHCAkKCwwNDg8A"
+      },
+      "expect": {
+        "response": {
+          "link": null
+        }
+      }
+    },
+    {
+      "id": "link/refused/group-link",
+      "kind": "governed_inbox",
+      "why": "A whole group link's fragment (version 1, a group id, a key).",
+      "request": {
+        "op": "decodeLink",
+        "fragment": "ASQwZTBlMGUwZS0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEAAQIDBAUGBwgJCgsMDQ4P"
+      },
+      "expect": {
+        "response": {
+          "link": null
+        }
+      }
+    },
+    {
+      "id": "link/refused/padded",
+      "kind": "governed_inbox",
+      "why": "Padded base64url.",
+      "request": {
+        "op": "decodeLink",
+        "fragment": "AgABAgMEBQYHCAkKCwwNDg8="
+      },
+      "expect": {
+        "response": {
+          "link": null
+        }
+      }
+    },
+    {
+      "id": "link/refused/not-base64url",
+      "kind": "governed_inbox",
+      "why": "Characters outside base64url.",
+      "request": {
+        "op": "decodeLink",
+        "fragment": "AgABAgMEBQYHCAkKCwwND+/"
+      },
+      "expect": {
+        "response": {
+          "link": null
+        }
+      }
+    },
+    {
+      "id": "link/refused/not-canonical",
+      "kind": "governed_inbox",
+      "why": "A last character whose spare bits are set.",
+      "request": {
+        "op": "decodeLink",
+        "fragment": "AgABAgMEBQYHCAkKCwwNDgx"
+      },
+      "expect": {
+        "response": {
+          "link": null
+        }
+      }
+    },
+    {
+      "id": "link/refused/empty",
+      "kind": "governed_inbox",
+      "why": "Nothing.",
+      "request": {
+        "op": "decodeLink",
+        "fragment": ""
+      },
+      "expect": {
+        "response": {
+          "link": null
+        }
+      }
+    },
+    {
+      "id": "link/encode-refused/short",
+      "kind": "governed_inbox",
+      "why": "A join key that is not 16 bytes is not written.",
+      "request": {
+        "op": "encodeLink",
+        "k": "AAECAwQFBgc"
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "id": "link/encode-refused/padded",
+      "kind": "governed_inbox",
+      "why": "A join key is 22 unpadded characters.",
+      "request": {
+        "op": "encodeLink",
+        "k": "AAECAwQFBgcICQoLDA0ODw=="
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "id": "ask-key",
+      "kind": "governed_inbox",
+      "why": "An admin's ask key for a governed inbox, derived from their account's store key and the listing id: the ask key (X25519). The same on all their devices.",
+      "accountKey": "1111111111111111111111111111111111111111111111111111111111111111",
+      "actor": "aaaaaaaa-0000-4000-8000-000000000000",
+      "request": {
+        "op": "askKey",
+        "listingId": "b1b1b1b1-0000-4000-8000-00000000000a"
+      },
+      "expect": {
+        "response": {
+          "entry": {
+            "a": "aaaaaaaa-0000-4000-8000-000000000000",
+            "e": "zqugzI5BRWoJZSmxu8L1E2mMSeLhLX15u3dNiWDjW3M"
+          }
+        }
+      }
+    },
+    {
+      "id": "ask-key-another-listing",
+      "kind": "governed_inbox",
+      "why": "Another listing, other keys: nothing ties one inbox's ask key to another's.",
+      "accountKey": "1111111111111111111111111111111111111111111111111111111111111111",
+      "actor": "aaaaaaaa-0000-4000-8000-000000000000",
+      "request": {
+        "op": "askKey",
+        "listingId": "b1b1b1b1-0000-4000-8000-00000000000b"
+      },
+      "expect": {
+        "response": {
+          "entry": {
+            "a": "aaaaaaaa-0000-4000-8000-000000000000",
+            "e": "PEX6MgnI0dYegi8tw2mGr9EqxszXQcqItABSVztXr2o"
+          }
+        }
+      }
+    },
+    {
+      "id": "ask-key-another-admin",
+      "kind": "governed_inbox",
+      "why": "Another admin, other keys.",
+      "accountKey": "2222222222222222222222222222222222222222222222222222222222222222",
+      "actor": "bbbbbbbb-0000-4000-8000-000000000000",
+      "request": {
+        "op": "askKey",
+        "listingId": "b1b1b1b1-0000-4000-8000-00000000000a"
+      },
+      "expect": {
+        "response": {
+          "entry": {
+            "a": "bbbbbbbb-0000-4000-8000-000000000000",
+            "e": "3tUGkoPQXJP5BT5dywCPiKkPLROgX9L0WXbNgM5zlRM"
+          }
+        }
+      }
+    },
+    {
+      "id": "open-refused-nothing",
+      "kind": "governed_inbox",
+      "why": "Bytes that are no sealed ask open as nothing.",
+      "accountKey": "1111111111111111111111111111111111111111111111111111111111111111",
+      "actor": "aaaaaaaa-0000-4000-8000-000000000000",
+      "request": {
+        "op": "openAsk",
+        "listingId": "b1b1b1b1-0000-4000-8000-00000000000a",
+        "sealed": "bm90IGFuIGFzaw"
+      },
+      "expect": {
+        "response": {
+          "ask": null
+        }
+      }
+    },
+    {
+      "id": "seal/one-host",
+      "kind": "governed_inbox",
+      "why": "An ask sealed to the one admin: 0x02, n, then per admin the ask key R it is sealed to, E and the wrapped content key, then the ask under the content key. The admin opens it.",
+      "sealWith": {
+        "listingId": "b1b1b1b1-0000-4000-8000-00000000000a",
+        "recipients": [
+          "1111111111111111111111111111111111111111111111111111111111111111"
+        ],
+        "ask": "a signed seat ask",
+        "contentKey": "4444444444444444444444444444444444444444444444444444444444444444",
+        "ephemerals": [
+          "5050505050505050505050505050505050505050505050505050505050505050"
+        ]
+      },
+      "openAs": "1111111111111111111111111111111111111111111111111111111111111111",
+      "expect": {
+        "response": {
+          "opened": "a signed seat ask",
+          "sealedHex": "0201ceaba0cc8e41456a096529b1bbc2f513698c49e2e12d7d79bb774d8960e35b73ef38b4abd14b0a919cbe6839f6185b97d32607bee359c6c53c12cc7597867d5923c826515ea0183ec01ad838e66cf19fe7f54fd6e5267ec0f0204c0b9c0fb01652c05afcaf51b3db98aa1bbec8a8da24031219fc95202d60d9a13249a7c2152f3abd15f166e26108338275ec1bb17e8c47"
+        }
+      }
+    },
+    {
+      "id": "seal/two-hosts-first",
+      "kind": "governed_inbox",
+      "why": "Sealed to two admins: the first opens it.",
+      "sealWith": {
+        "listingId": "b1b1b1b1-0000-4000-8000-00000000000a",
+        "recipients": [
+          "1111111111111111111111111111111111111111111111111111111111111111",
+          "2222222222222222222222222222222222222222222222222222222222222222"
+        ],
+        "ask": "a signed seat ask",
+        "contentKey": "4444444444444444444444444444444444444444444444444444444444444444",
+        "ephemerals": [
+          "5050505050505050505050505050505050505050505050505050505050505050",
+          "5151515151515151515151515151515151515151515151515151515151515151"
+        ]
+      },
+      "openAs": "1111111111111111111111111111111111111111111111111111111111111111",
+      "expect": {
+        "response": {
+          "opened": "a signed seat ask",
+          "sealedHex": "0202ceaba0cc8e41456a096529b1bbc2f513698c49e2e12d7d79bb774d8960e35b73ef38b4abd14b0a919cbe6839f6185b97d32607bee359c6c53c12cc7597867d5923c826515ea0183ec01ad838e66cf19fe7f54fd6e5267ec0f0204c0b9c0fb01652c05afcaf51b3db98aa1bbec8a8da24ded5069283d05c93f9053e5dcb008f88a90f2d13a05fd2f45976cd80ce739513ad908a8a708aca07588cda7c4ed3e44d4966a80a9abb2f1e4bbac53c67414e34b3409124a5fc76bc538bbe8ab821b0b226de99f0d216a6c61d2b9181d086f60e7cdfc18f2832a36b0de0a7d4b961ec9d031219fc95202d60d9a13249a7c2152f3abd15f166e26108338275ec1bb17e8c47"
+        }
+      }
+    },
+    {
+      "id": "seal/two-hosts-second",
+      "kind": "governed_inbox",
+      "why": "And the second.",
+      "sealWith": {
+        "listingId": "b1b1b1b1-0000-4000-8000-00000000000a",
+        "recipients": [
+          "1111111111111111111111111111111111111111111111111111111111111111",
+          "2222222222222222222222222222222222222222222222222222222222222222"
+        ],
+        "ask": "a signed seat ask",
+        "contentKey": "4444444444444444444444444444444444444444444444444444444444444444",
+        "ephemerals": [
+          "5050505050505050505050505050505050505050505050505050505050505050",
+          "5151515151515151515151515151515151515151515151515151515151515151"
+        ]
+      },
+      "openAs": "2222222222222222222222222222222222222222222222222222222222222222",
+      "expect": {
+        "response": {
+          "opened": "a signed seat ask",
+          "sealedHex": "0202ceaba0cc8e41456a096529b1bbc2f513698c49e2e12d7d79bb774d8960e35b73ef38b4abd14b0a919cbe6839f6185b97d32607bee359c6c53c12cc7597867d5923c826515ea0183ec01ad838e66cf19fe7f54fd6e5267ec0f0204c0b9c0fb01652c05afcaf51b3db98aa1bbec8a8da24ded5069283d05c93f9053e5dcb008f88a90f2d13a05fd2f45976cd80ce739513ad908a8a708aca07588cda7c4ed3e44d4966a80a9abb2f1e4bbac53c67414e34b3409124a5fc76bc538bbe8ab821b0b226de99f0d216a6c61d2b9181d086f60e7cdfc18f2832a36b0de0a7d4b961ec9d031219fc95202d60d9a13249a7c2152f3abd15f166e26108338275ec1bb17e8c47"
+        }
+      }
+    },
+    {
+      "id": "seal/not-for-a-guest",
+      "kind": "governed_inbox",
+      "why": "A guest, who holds no admin's key, opens nothing: an ask fetched from the server or handed over stays sealed.",
+      "sealWith": {
+        "listingId": "b1b1b1b1-0000-4000-8000-00000000000a",
+        "recipients": [
+          "1111111111111111111111111111111111111111111111111111111111111111",
+          "2222222222222222222222222222222222222222222222222222222222222222"
+        ],
+        "ask": "a signed seat ask",
+        "contentKey": "4444444444444444444444444444444444444444444444444444444444444444",
+        "ephemerals": [
+          "5050505050505050505050505050505050505050505050505050505050505050",
+          "5151515151515151515151515151515151515151515151515151515151515151"
+        ]
+      },
+      "openAs": "3333333333333333333333333333333333333333333333333333333333333333",
+      "expect": {
+        "response": {
+          "opened": null,
+          "sealedHex": "0202ceaba0cc8e41456a096529b1bbc2f513698c49e2e12d7d79bb774d8960e35b73ef38b4abd14b0a919cbe6839f6185b97d32607bee359c6c53c12cc7597867d5923c826515ea0183ec01ad838e66cf19fe7f54fd6e5267ec0f0204c0b9c0fb01652c05afcaf51b3db98aa1bbec8a8da24ded5069283d05c93f9053e5dcb008f88a90f2d13a05fd2f45976cd80ce739513ad908a8a708aca07588cda7c4ed3e44d4966a80a9abb2f1e4bbac53c67414e34b3409124a5fc76bc538bbe8ab821b0b226de99f0d216a6c61d2b9181d086f60e7cdfc18f2832a36b0de0a7d4b961ec9d031219fc95202d60d9a13249a7c2152f3abd15f166e26108338275ec1bb17e8c47"
+        }
+      }
+    },
+    {
+      "id": "ask-key-a-guest",
+      "kind": "governed_inbox",
+      "why": "A guest's key for the listing, which no admin's entry names.",
+      "accountKey": "3333333333333333333333333333333333333333333333333333333333333333",
+      "actor": "cccccccc-0000-4000-8000-000000000000",
+      "request": {
+        "op": "askKey",
+        "listingId": "b1b1b1b1-0000-4000-8000-00000000000a"
+      },
+      "expect": {
+        "response": {
+          "entry": {
+            "a": "cccccccc-0000-4000-8000-000000000000",
+            "e": "odtBCuLxfQs4P7mQ4xxbwolNO4L-VGFjEqHG8dpTlGY"
+          }
+        }
+      }
+    },
+    {
+      "id": "ask-fate/mine",
+      "kind": "governed_inbox",
+      "why": "A slot names this admin's ask key: the device opens it, and clears it at once when it does not open.",
+      "request": {
+        "op": "askFate",
+        "sealed": "AgLOq6DMjkFFagllKbG7wvUTaYxJ4uEtfXm7d02JYONbc-84tKvRSwqRnL5oOfYYW5fTJge-41nGxTwSzHWXhn1ZI8gmUV6gGD7AGtg45mzxn-f1T9blJn7A8CBMC5wPsBZSwFr8r1Gz25iqG77IqNok3tUGkoPQXJP5BT5dywCPiKkPLROgX9L0WXbNgM5zlROtkIqKcIrKB1iM2nxO0-RNSWaoCpq7Lx5LusU8Z0FONLNAkSSl_Ha8U4u-irghsLIm3pnw0hamxh0rkYHQhvYOfN_Bjygyo2sN4KfUuWHsnQMSGfyVIC1g2aEySafCFS86vRXxZuJhCDOCdewbsX6MRw",
+        "mine": "zqugzI5BRWoJZSmxu8L1E2mMSeLhLX15u3dNiWDjW3M",
+        "keys": [
+          "zqugzI5BRWoJZSmxu8L1E2mMSeLhLX15u3dNiWDjW3M",
+          "3tUGkoPQXJP5BT5dywCPiKkPLROgX9L0WXbNgM5zlRM"
+        ]
+      },
+      "expect": {
+        "response": {
+          "fate": "mine"
+        }
+      }
+    },
+    {
+      "id": "ask-fate/mine-second",
+      "kind": "governed_inbox",
+      "why": "The second admin's slot names theirs.",
+      "request": {
+        "op": "askFate",
+        "sealed": "AgLOq6DMjkFFagllKbG7wvUTaYxJ4uEtfXm7d02JYONbc-84tKvRSwqRnL5oOfYYW5fTJge-41nGxTwSzHWXhn1ZI8gmUV6gGD7AGtg45mzxn-f1T9blJn7A8CBMC5wPsBZSwFr8r1Gz25iqG77IqNok3tUGkoPQXJP5BT5dywCPiKkPLROgX9L0WXbNgM5zlROtkIqKcIrKB1iM2nxO0-RNSWaoCpq7Lx5LusU8Z0FONLNAkSSl_Ha8U4u-irghsLIm3pnw0hamxh0rkYHQhvYOfN_Bjygyo2sN4KfUuWHsnQMSGfyVIC1g2aEySafCFS86vRXxZuJhCDOCdewbsX6MRw",
+        "mine": "3tUGkoPQXJP5BT5dywCPiKkPLROgX9L0WXbNgM5zlRM",
+        "keys": [
+          "zqugzI5BRWoJZSmxu8L1E2mMSeLhLX15u3dNiWDjW3M",
+          "3tUGkoPQXJP5BT5dywCPiKkPLROgX9L0WXbNgM5zlRM"
+        ]
+      },
+      "expect": {
+        "response": {
+          "fate": "mine"
+        }
+      }
+    },
+    {
+      "id": "ask-fate/others",
+      "kind": "governed_inbox",
+      "why": "No slot names this admin's key, one names another admin's key the state lists now: left for them.",
+      "request": {
+        "op": "askFate",
+        "sealed": "AgHOq6DMjkFFagllKbG7wvUTaYxJ4uEtfXm7d02JYONbc-84tKvRSwqRnL5oOfYYW5fTJge-41nGxTwSzHWXhn1ZI8gmUV6gGD7AGtg45mzxn-f1T9blJn7A8CBMC5wPsBZSwFr8r1Gz25iqG77IqNokAxIZ_JUgLWDZoTJJp8IVLzq9FfFm4mEIM4J17BuxfoxH",
+        "mine": "3tUGkoPQXJP5BT5dywCPiKkPLROgX9L0WXbNgM5zlRM",
+        "keys": [
+          "zqugzI5BRWoJZSmxu8L1E2mMSeLhLX15u3dNiWDjW3M",
+          "3tUGkoPQXJP5BT5dywCPiKkPLROgX9L0WXbNgM5zlRM"
+        ]
+      },
+      "expect": {
+        "response": {
+          "fate": "others"
+        }
+      }
+    },
+    {
+      "id": "ask-fate/nobody-former-admin",
+      "kind": "governed_inbox",
+      "why": "Sealed only to a key the state no longer lists (a former admin, an old listing): nobody can open it, cleared at once.",
+      "request": {
+        "op": "askFate",
+        "sealed": "AgHOq6DMjkFFagllKbG7wvUTaYxJ4uEtfXm7d02JYONbc-84tKvRSwqRnL5oOfYYW5fTJge-41nGxTwSzHWXhn1ZI8gmUV6gGD7AGtg45mzxn-f1T9blJn7A8CBMC5wPsBZSwFr8r1Gz25iqG77IqNokAxIZ_JUgLWDZoTJJp8IVLzq9FfFm4mEIM4J17BuxfoxH",
+        "mine": "3tUGkoPQXJP5BT5dywCPiKkPLROgX9L0WXbNgM5zlRM",
+        "keys": [
+          "3tUGkoPQXJP5BT5dywCPiKkPLROgX9L0WXbNgM5zlRM"
+        ]
+      },
+      "expect": {
+        "response": {
+          "fate": "nobody"
+        }
+      }
+    },
+    {
+      "id": "ask-fate/nobody-guest-key",
+      "kind": "governed_inbox",
+      "why": "Sealed only to a key that was never an admin's: cleared at once.",
+      "request": {
+        "op": "askFate",
+        "sealed": "AgGh20EK4vF9Czg_uZDjHFvCiU07gv5UYWMSocbx2lOUZvaLBboD9xheG6iIeGgvjdCxUVj2BQiJyUgdecLX0voH2gRbb3nwJFBKAz-9wu4mt5KN3-sVyDv9IdTt7FMGb_2IVZuf8ZM1AHxlKd3v3B7rAxIZ_JUgLWDZoTJJp8IVLzq9FfFm4mEIM4J17BuxfoxH",
+        "mine": "zqugzI5BRWoJZSmxu8L1E2mMSeLhLX15u3dNiWDjW3M",
+        "keys": [
+          "zqugzI5BRWoJZSmxu8L1E2mMSeLhLX15u3dNiWDjW3M",
+          "3tUGkoPQXJP5BT5dywCPiKkPLROgX9L0WXbNgM5zlRM"
+        ]
+      },
+      "expect": {
+        "response": {
+          "fate": "nobody"
+        }
+      }
+    },
+    {
+      "id": "ask-fate/nobody-not-an-ask",
+      "kind": "governed_inbox",
+      "why": "Bytes that are no sealed ask: cleared at once.",
+      "request": {
+        "op": "askFate",
+        "sealed": "bm90IGFuIGFzaw",
+        "mine": "zqugzI5BRWoJZSmxu8L1E2mMSeLhLX15u3dNiWDjW3M",
+        "keys": [
+          "zqugzI5BRWoJZSmxu8L1E2mMSeLhLX15u3dNiWDjW3M",
+          "3tUGkoPQXJP5BT5dywCPiKkPLROgX9L0WXbNgM5zlRM"
+        ]
+      },
+      "expect": {
+        "response": {
+          "fate": "nobody"
+        }
+      }
+    },
+    {
+      "id": "ask-fate/nobody-version-1",
+      "kind": "governed_inbox",
+      "why": "A version-1 ask (no key named in its slots) is no sealed ask.",
+      "request": {
+        "op": "askFate",
+        "sealed": "AQHvOLSr0UsKkZy-aDn2GFuX0yYHvuNZxsU8Esx1l4Z9WSPIJlFeoBg-wBrYOOZs8Z_n9U_W5SZ-wPAgTAucD7AWUsBa_K9Rs9uYqhu-yKjaJAMSGfyVIC1g2aEySafCFS86vRXxZuJhCDOCdewbsX6MRw",
+        "mine": "zqugzI5BRWoJZSmxu8L1E2mMSeLhLX15u3dNiWDjW3M",
+        "keys": [
+          "zqugzI5BRWoJZSmxu8L1E2mMSeLhLX15u3dNiWDjW3M"
+        ]
+      },
+      "expect": {
+        "response": {
+          "fate": "nobody"
+        }
+      }
+    },
+    {
+      "id": "ask-fate/refused/no-mine",
+      "kind": "governed_inbox",
+      "why": "The admin's own ask key is 32 bytes.",
+      "request": {
+        "op": "askFate",
+        "sealed": "bm90IGFuIGFzaw",
+        "mine": "short",
+        "keys": [
+          "zqugzI5BRWoJZSmxu8L1E2mMSeLhLX15u3dNiWDjW3M"
+        ]
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "id": "ask-fate/refused/keys-not-a-list",
+      "kind": "governed_inbox",
+      "why": "`keys` is a list.",
+      "request": {
+        "op": "askFate",
+        "sealed": "bm90IGFuIGFzaw",
+        "mine": "zqugzI5BRWoJZSmxu8L1E2mMSeLhLX15u3dNiWDjW3M",
+        "keys": "zqugzI5BRWoJZSmxu8L1E2mMSeLhLX15u3dNiWDjW3M"
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "id": "open-refused-version-1",
+      "kind": "governed_inbox",
+      "why": "A version-1 ask, sealed to this admin as builds before version 2 sealed it, opens as nothing.",
+      "accountKey": "1111111111111111111111111111111111111111111111111111111111111111",
+      "actor": "aaaaaaaa-0000-4000-8000-000000000000",
+      "request": {
+        "op": "openAsk",
+        "listingId": "b1b1b1b1-0000-4000-8000-00000000000a",
+        "sealed": "AQHvOLSr0UsKkZy-aDn2GFuX0yYHvuNZxsU8Esx1l4Z9WSPIJlFeoBg-wBrYOOZs8Z_n9U_W5SZ-wPAgTAucD7AWUsBa_K9Rs9uYqhu-yKjaJAMSGfyVIC1g2aEySafCFS86vRXxZuJhCDOCdewbsX6MRw"
+      },
+      "expect": {
+        "response": {
+          "ask": null
+        }
+      }
+    },
+    {
+      "id": "seal/not-for-a-guest-whose-key-is-named",
+      "kind": "governed_inbox",
+      "why": "Sealed to a guest's key too, the slot is the guest's alone: an admin it does not name opens nothing from it.",
+      "sealWith": {
+        "listingId": "b1b1b1b1-0000-4000-8000-00000000000a",
+        "recipients": [
+          "3333333333333333333333333333333333333333333333333333333333333333"
+        ],
+        "ask": "a signed seat ask",
+        "contentKey": "4444444444444444444444444444444444444444444444444444444444444444",
+        "ephemerals": [
+          "5252525252525252525252525252525252525252525252525252525252525252"
+        ]
+      },
+      "openAs": "1111111111111111111111111111111111111111111111111111111111111111",
+      "expect": {
+        "response": {
+          "opened": null,
+          "sealedHex": "0201a1db410ae2f17d0b383fb990e31c5bc2894d3b82fe54616312a1c6f1da539466f68b05ba03f7185e1ba88878682f8dd0b15158f6050889c9481d79c2d7d2fa07da045b6f79f024504a033fbdc2ee26b7928ddfeb15c83bfd21d4edec53066ffd88559b9ff19335007c6529ddefdc1eeb031219fc95202d60d9a13249a7c2152f3abd15f166e26108338275ec1bb17e8c47"
+        }
+      }
+    },
+    {
+      "id": "ask-keys-of-admins",
+      "kind": "governed_inbox",
+      "why": "lk.ak lists the admins' ask keys; an entry for somebody the state's adm does not name is ignored.",
+      "request": {
+        "op": "askKeys",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1},\"lk\":{\"k\":\"AAECAwQFBgcICQoLDA0ODw\",\"r\":\"EBESExQVFhcYGRobHB0eHw\",\"a\":\"adm\",\"ak\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"e\":\"5NaJ-nwnouE7eUINEIOLUVFNLbIDsx6Lx08ydAwhPn4\"},{\"a\":\"bbbbbbbb-0000-4000-8000-000000000000\",\"e\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}]}}"
+      },
+      "expect": {
+        "response": {
+          "keys": [
+            {
+              "a": "aaaaaaaa-0000-4000-8000-000000000000",
+              "e": "5NaJ-nwnouE7eUINEIOLUVFNLbIDsx6Lx08ydAwhPn4"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "ask-keys-bad-entry",
+      "kind": "governed_inbox",
+      "why": "An lk.ak entry entry that does not read is left out; the rest stay.",
+      "request": {
+        "op": "askKeys",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1},\"lk\":{\"k\":\"AAECAwQFBgcICQoLDA0ODw\",\"r\":\"EBESExQVFhcYGRobHB0eHw\",\"a\":\"adm\",\"ak\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"e\":\"short\"},{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"e\":\"5NaJ-nwnouE7eUINEIOLUVFNLbIDsx6Lx08ydAwhPn4\"},{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"e\":\"5NaJ-nwnouE7eUINEIOLUVFNLbIDsx6Lx08ydAwhPn4\"}]}}"
+      },
+      "expect": {
+        "response": {
+          "keys": [
+            {
+              "a": "aaaaaaaa-0000-4000-8000-000000000000",
+              "e": "5NaJ-nwnouE7eUINEIOLUVFNLbIDsx6Lx08ydAwhPn4"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "ask-keys-not-a-list",
+      "kind": "governed_inbox",
+      "why": "An lk.ak that is not a list reads as absent.",
+      "request": {
+        "op": "askKeys",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1},\"lk\":{\"k\":\"AAECAwQFBgcICQoLDA0ODw\",\"r\":\"EBESExQVFhcYGRobHB0eHw\",\"a\":\"adm\",\"ak\":\"keys\"}}"
+      },
+      "expect": {
+        "response": {
+          "keys": []
+        }
+      }
+    },
+    {
+      "id": "seal/refused/no-keys",
+      "kind": "governed_inbox",
+      "why": "An ask is sealed to at least one ask key.",
+      "request": {
+        "op": "sealAsk",
+        "keys": [],
+        "ask": "YSBzaWduZWQgc2VhdCBhc2s"
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "id": "seal/refused/bad-key",
+      "kind": "governed_inbox",
+      "why": "An ask key is 32 bytes.",
+      "request": {
+        "op": "sealAsk",
+        "keys": [
+          "short"
+        ],
+        "ask": "YSBzaWduZWQgc2VhdCBhc2s"
+      },
+      "expect": {
+        "error": true
+      }
     }
   ]
 }

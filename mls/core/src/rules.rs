@@ -312,8 +312,8 @@ pub enum DenyReason {
     MemberSetNotOwn = 27,
     /// The tree the commit leaves seats a bot leaf where the state does not
     /// let one sit: `acp` on, `bot` not `"member"` (or `"dm"` in a direct
-    /// chat), `0xF1AB` not required, more than eight bot leaves, or a bot
-    /// leaf `bots` does not name.
+    /// chat), more than eight bot leaves, or a bot leaf `bots` does not
+    /// name. (Until 2026-11-30 also `0xF1AB` not required.)
     BotSeatedWhenDisallowed = 28,
     /// The commit leaves a governed group (`pol.meta: "adm"`) with no admin
     /// who holds a leaf, where one did before: the last admin chooses a
@@ -338,11 +338,18 @@ pub enum DenyReason {
     /// renewed in the group since a key package seated it, or none on a
     /// build that puts keys on leaves (`crate::stamps::judge_leaf_keys`).
     AdminNeedsStampKey = 34,
+    /// An encrypted event's state breaks its rules (docs/events.md
+    /// §The rules, `crate::event`): `ee` written by a commit other than the
+    /// founding, removed or unreadable where one stood, beside a state an
+    /// event may not keep (no `acp`, a policy other than admins', a
+    /// chat-only key), a removed `x`, or a group that does not require
+    /// `peachy_events`.
+    EventStateInvalid = 35,
 }
 
 impl DenyReason {
     /// Every variant, in discriminant order. See [`ProposalKind::ALL`].
-    pub const ALL: [DenyReason; 27] = [
+    pub const ALL: [DenyReason; 28] = [
         Self::ExternalJoin,
         Self::ExternalSender,
         Self::NonMemberProposal,
@@ -370,6 +377,7 @@ impl DenyReason {
         Self::CommitNeedsAdmin,
         Self::StampKeysInvalid,
         Self::AdminNeedsStampKey,
+        Self::EventStateInvalid,
     ];
 
     pub fn code(self) -> u32 {
@@ -410,6 +418,7 @@ impl DenyReason {
             Self::CommitNeedsAdmin => "commit_needs_admin",
             Self::StampKeysInvalid => "stamp_keys_invalid",
             Self::AdminNeedsStampKey => "admin_needs_stamp_key",
+            Self::EventStateInvalid => "event_state_invalid",
         }
     }
 }

@@ -120,6 +120,7 @@ fn joined(participant: &str, session: &str, leaf: u32) -> CallSignalBody {
         started_at_ms: 0,
         media_key_pq: Vec::new(),
         participation: None,
+        bot_seat: Vec::new(),
     }
 }
 

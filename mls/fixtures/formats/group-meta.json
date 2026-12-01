@@ -16,7 +16,7 @@
     "Cases whose value carries `acp` or the community and event keys (`cg`, `cm`, `dir`, `jk`, `ev`) are left out: those features are not specified here. A writer still MUST carry those keys through unchanged.",
     "To replay: run each case through your own implementation of the format and compare the result with the case's expectation, field by field."
   ],
-  "version": 17,
+  "version": 18,
   "maxNameScalars": 100,
   "maxTopicScalars": 1000,
   "maxTopicBytes": 4000,
@@ -1841,6 +1841,98 @@
           "tag": "urFD9pdR5vfDEWO8btnXbg",
           "answer": "no",
           "shareDone": true
+        }
+      }
+    },
+    {
+      "id": "encode/invite-event",
+      "why": "An encrypted event's invitation carries `ee: true` inside `inv` (version 18).",
+      "call": "encode",
+      "meta": {
+        "name": "Rooftop",
+        "topic": "",
+        "avatar": null,
+        "admins": [
+          "aaaaaaaa-0000-4000-8000-000000000000"
+        ],
+        "invite": {
+          "tag": "urFD9pdR5vfDEWO8btnXbg",
+          "count": 3,
+          "event": true
+        }
+      },
+      "keys": [
+        "adm",
+        "inv",
+        "n",
+        "v"
+      ],
+      "expect": {
+        "name": "Rooftop",
+        "topic": "",
+        "avatar": null,
+        "admins": [
+          "aaaaaaaa-0000-4000-8000-000000000000"
+        ],
+        "invite": {
+          "tag": "urFD9pdR5vfDEWO8btnXbg",
+          "count": 3,
+          "event": true
+        }
+      }
+    },
+    {
+      "id": "parse/invite-event",
+      "why": "`inv.ee` reads as the literal true.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Rooftop\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"inv\":{\"t\":\"urFD9pdR5vfDEWO8btnXbg\",\"c\":3,\"ee\":true}}",
+      "expect": {
+        "name": "Rooftop",
+        "topic": "",
+        "avatar": null,
+        "admins": [
+          "aaaaaaaa-0000-4000-8000-000000000000"
+        ],
+        "invite": {
+          "tag": "urFD9pdR5vfDEWO8btnXbg",
+          "count": 3,
+          "event": true
+        }
+      }
+    },
+    {
+      "id": "parse/invite-event-not-true",
+      "why": "Any other `ee` reads as absent, and the invitation stays readable.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Rooftop\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"inv\":{\"t\":\"urFD9pdR5vfDEWO8btnXbg\",\"ee\":1}}",
+      "expect": {
+        "name": "Rooftop",
+        "topic": "",
+        "avatar": null,
+        "admins": [
+          "aaaaaaaa-0000-4000-8000-000000000000"
+        ],
+        "invite": {
+          "tag": "urFD9pdR5vfDEWO8btnXbg"
+        }
+      }
+    },
+    {
+      "id": "parse/invite-event-joined",
+      "why": "The invitee's Join keeps `ee`, as every rewrite carries `inv`'s keys.",
+      "call": "parse",
+      "wire": "{\"v\":1,\"n\":\"Rooftop\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"inv\":{\"t\":\"urFD9pdR5vfDEWO8btnXbg\",\"r\":\"join\",\"ee\":true}}",
+      "expect": {
+        "name": "Rooftop",
+        "topic": "",
+        "avatar": null,
+        "admins": [
+          "aaaaaaaa-0000-4000-8000-000000000000"
+        ],
+        "invite": {
+          "tag": "urFD9pdR5vfDEWO8btnXbg",
+          "answer": "join",
+          "event": true
         }
       }
     },

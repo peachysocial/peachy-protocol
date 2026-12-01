@@ -24,6 +24,8 @@
 //! - [`ring`] — a pure reducer from (state, event) to (state, effects) for
 //!   ringing, busy, "answered, declined or busy elsewhere", hangup reasons and
 //!   the 16-person ring cap.
+//! - [`seat`] — a bot's seat: the server's signature that a participant row
+//!   is that bot's, which a member's core asks of a bot's signed `Joined`.
 //! - [`session`] — the [`crate::Client`] doors that tie them to a real group:
 //!   the epoch's key ring, and sealing and opening a call envelope.
 //!
@@ -35,6 +37,7 @@ pub mod keys;
 pub mod media;
 pub mod replay;
 pub mod ring;
+pub mod seat;
 pub mod session;
 pub mod signal;
 
@@ -68,6 +71,12 @@ pub use ring::{
     offer_is_fresh, ring_step, ring_step_json, should_ring, RingEffect, RingEvent, RingGate,
     RingOutcome, RingState, RingStep, RingTarget, CALL_OFFER_MAX_AGE_MS, CALL_OFFER_MAX_SKEW_MS,
     CALL_RING_CAP, CALL_RING_TIMEOUT_MS,
+};
+#[cfg(any(test, feature = "test-issuer", feature = "fixture"))]
+pub use seat::sign_bot_call_seat;
+pub use seat::{
+    bot_call_seat_holds, bot_call_seat_statement, split_bot_call_seat, BOT_CALL_SEAT_CONTEXT,
+    BOT_CALL_SEAT_SIGNATURE_BYTES, MAX_BOT_CALL_SEAT_BYTES, MAX_BOT_CALL_SEAT_KID_BYTES,
 };
 pub use session::{call_signal_is_urgent_json, CallKeys, CallSenderKey, OpenedCallSignal};
 pub use signal::{

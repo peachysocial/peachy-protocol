@@ -72,7 +72,7 @@ workspace that implements it.
 
 ## [Metadata](metadata.md)
 
-Revision 4, 2026-11-26.
+Revision 5, 2026-11-29.
 
 This document describes what the Peachy server holds about private
 conversations, for how long, and what it never holds.
@@ -99,8 +99,17 @@ required.
 Revision 2, 2026-11-26.
 
 This document describes bots: the bot credential, the chat's bot keys, how
-members address a bot leaf, the read notice, throttling, and the rules the
+members address a bot leaf, the OK in a chat a bot founded, throttling, and the rules the
 core judges.
+
+## [Encrypted events](events.md)
+
+Revision 5, 2026-11-29.
+
+This document describes an event held as a private group that only its
+hosts change: the event's key of the group's state and the rules every
+device judges it by, answers, the invitation a link holder reads, the event
+link and the governed inbox behind it, and what the server learns.
 
 ## [Changelog](CHANGELOG.md)
 

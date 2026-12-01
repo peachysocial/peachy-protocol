@@ -37,11 +37,15 @@ fn holds(f: &Value, key: &str, id: &str) -> bool {
     f.get(key).and_then(Value::as_array).is_some_and(|ids| {
         ids.iter()
             .filter_map(Value::as_str)
-            .any(|m| m.to_lowercase() == id)
+            .any(|m| m.to_ascii_lowercase() == id)
     })
 }
 
 /// The adder (lowercased), or `None` when this seat is no add.
+///
+/// Actor ids are folded ASCII-only, as the credential defines them
+/// ([`crate::is_canonical_credential_id`]): an id read off a verified tree
+/// is `[a-z0-9._-]` already, and no Unicode rule may make two ids equal.
 ///
 /// `facts` holds `dm`, `noMeta`, `invite`, `community` (the `cm`, else `cg`,
 /// else `lst.c` the state names, or null), `event`, `link`, `welcomeSender`
@@ -60,16 +64,16 @@ pub fn seat_adder(facts: &Value) -> Option<String> {
         return None;
     }
     let text = |key: &str| facts.get(key).and_then(Value::as_str).unwrap_or("");
-    let sender = text("welcomeSender").to_lowercase();
-    if sender.is_empty() || sender == text("me").to_lowercase() {
+    let sender = text("welcomeSender").to_ascii_lowercase();
+    if sender.is_empty() || sender == text("me").to_ascii_lowercase() {
         return None;
     }
     if flag(facts, "invite") {
         return Some(sender);
     }
     if flag(facts, "honoredPredecessor") {
-        let me = text("me").to_lowercase();
-        let before = text("predecessorAdder").to_lowercase();
+        let me = text("me").to_ascii_lowercase();
+        let before = text("predecessorAdder").to_ascii_lowercase();
         return (!before.is_empty() && before != me).then_some(before);
     }
     let asked = flag(facts, "askedToJoin");

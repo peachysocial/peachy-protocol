@@ -15,12 +15,17 @@
 //! 4. an R1 group holding an old device reads its leaf as lacking the
 //!    capability, and never seats a bot;
 //! 5. under `pol.meta: "adm"` and `pol.acp: "any"` a released core refuses
-//!    a plain member's `bot` (`"off"` included), which R1 allows her: so an
-//!    R1 client writes it only where every leaf carries the capability.
+//!    a plain member's `bot` (`"off"` included), which R1 allows her: so
+//!    builds up to 2026-11-30 wrote it only where every leaf carried the
+//!    capability. Since then a client writes it whatever the leaves say: no
+//!    core before 0.3.0 is served (docs/bots.md §A leaf that
+//!    doesn't read bots).
 //!
 //! `old` is whichever released core `build/old-core` holds (see Cargo.toml):
 //! the `old-cores` CI job runs this once per core still on people's devices,
-//! and once against 0.2.0.
+//! and once against 0.2.0. Tests 4 and 5 are about a core from before bots
+//! and pass trivially against one that lists 0xF1AB (a core at today's
+//! minimum), whose own cases are `tests/bots_beside_old_cores.rs`.
 
 /// A client of either core, over a store that dies with it, on a credential
 /// its own crate's test issuer minted from the same seed (so both cores
@@ -157,6 +162,10 @@ fn an_r1_group_holding_an_old_device_never_seats_a_bot() {
         .unwrap();
     ada.merge_pending_commit(group).unwrap();
     bo.join_from_welcome(&add.welcome.unwrap()).unwrap();
+    if released_core_lists_bot_aware(&ada, group) {
+        println!("the old core lists 0xF1AB: tests/bots_beside_old_cores.rs covers it");
+        return;
+    }
 
     // The leaf a released core made reads as one that cannot sit beside a
     // bot; the current core's own reads as one that can.
@@ -202,8 +211,19 @@ fn an_r1_group_holding_an_old_device_never_seats_a_bot() {
     assert!(!ada.has_pending_commit(group).unwrap());
 }
 
+/// Whether the released core's leaf (`device-bo`) lists 0xF1AB: a core at
+/// or after 0.3.0, for which tests 4 and 5 say nothing.
+fn released_core_lists_bot_aware(client: &new::Client, group: &[u8]) -> bool {
+    client
+        .roster(group)
+        .unwrap()
+        .iter()
+        .find(|entry| entry.identity.as_ref().unwrap().device_id == "device-bo")
+        .is_some_and(|entry| client.member_supports_bot(group, entry.leaf_index).unwrap())
+}
+
 /// Whether every leaf of `group` advertises `peachy_bot_aware` (0xF1AB), as
-/// an R1 client asks before it writes the chat's `bot` key.
+/// an R1 client asked before it wrote the chat's `bot` key.
 fn all_leaves_bot_aware(client: &new::Client, group: &[u8]) -> bool {
     client
         .roster(group)
@@ -238,6 +258,14 @@ fn held_back_beside_a_released_leaf(group: &[u8], base: &str, write: &str) {
     cy.join_from_welcome(&add_cy.welcome.unwrap()).unwrap();
 
     let next = format!("{{{base},{write}}}");
+    if released_core_lists_bot_aware(&ada, group) {
+        // A core at 0.3.0 or later takes it, which is why a client no longer
+        // holds the write back beside any leaf.
+        let commit = cy.set_group_meta(group, next.as_bytes()).unwrap();
+        bo.process_commit(group, &commit.commit)
+            .unwrap_or_else(|err| panic!("a 0.3.0 core refused a plain member's {write}: {err}"));
+        return;
+    }
 
     // Bo's leaf lacks the capability, so Cy's client holds the write back.
     assert!(!all_leaves_bot_aware(&cy, group));

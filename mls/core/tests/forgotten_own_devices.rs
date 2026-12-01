@@ -14,9 +14,10 @@
 //! - **Forgetting is by key as well as id.** The account's certificate covers
 //!   a device key, never the id the server files it under, so a removed
 //!   device's key listed again under a fresh id is the same removed device.
-//! - **Ids are 1-64 bytes of `[A-Za-z0-9._-]`.** A credential naming any
-//!   other id is malformed, so no id can carry a list separator or the `#`
-//!   of the long form the new-device notice is told.
+//! - **A credential's ids are 1-64 bytes of `[a-z0-9._-]`.** A credential
+//!   naming any other id is malformed, so no id can carry a list separator
+//!   or the `#` of the long form the new-device notice is told, and no id
+//!   has an uppercase twin that a comparison without case would take for it.
 //! - **A seat this device made on no verdict is no anchor.** An own add on
 //!   a verdict that does not seat is not evidence.
 //! - **A forgotten device's seat ask is not a member's.**
@@ -32,11 +33,11 @@ use support::RemoveLeaf;
 
 use peachy_mls_core::issuer::device_key_pair;
 use peachy_mls_core::{
-    is_valid_id, sign_device_approval, Client, CredentialRejection, DeviceCredential, Error,
-    Incoming, JoinRequestVerdict, OwnDeviceVerdict, SEND_KEY_LABEL,
+    is_canonical_credential_id, is_valid_id, sign_device_approval, Client, CredentialRejection,
+    DeviceCredential, Error, Incoming, JoinRequestVerdict, OwnDeviceVerdict, SEND_KEY_LABEL,
 };
 use sha2::{Digest, Sha256};
-use support::{client, credential_token, device_seed, issuer, past_the_mark};
+use support::{client, credential_token, device_seed, issuer, past_the_mark, DAY, HOUR, NOW};
 
 const G: &[u8] = b"66666666-6666-4666-8666-666666666666";
 const H: &[u8] = b"77777777-7777-4777-8777-777777777777";
@@ -389,6 +390,8 @@ fn ids_outside_the_charset_are_malformed() {
         ("actor-ada", "device-ada-phone\ndevice-ada-tablet"),
         ("actor-bo\nactor-zed", "device-bo"),
         ("actor-ada", &"x".repeat(65)),
+        ("actor-ada", "a.b_c-D9"),
+        ("Actor-ada", "device-ada-phone"),
     ] {
         let token = credential_token(&server, 6, actor, device);
         assert!(
@@ -402,13 +405,64 @@ fn ids_outside_the_charset_are_malformed() {
     for good in [
         "0f1e2d3c-4b5a-4968-8776-655443322110",
         "device-ada-laptop",
-        "a.b_c-D9",
+        "a.b_c-d9",
         &"x".repeat(64),
     ] {
         assert!(is_valid_id(good), "{good:?}");
+        assert!(is_canonical_credential_id(good), "{good:?}");
         let token = credential_token(&server, 6, "actor-ada", good);
         assert!(DeviceCredential::parse(&token).is_ok(), "{good:?}");
     }
+    // An id a door takes may hold A-Z; an id a credential names may not.
+    assert!(is_valid_id("a.b_c-D9"));
+    assert!(!is_canonical_credential_id("a.b_c-D9"));
+}
+
+/// An uppercase twin of a person's id is no id at all: the server's own
+/// signature over it is malformed, in a person's `pdc1` and a bot's `pdc3`
+/// alike, for the actor and the device. Its lowercase self still parses, so
+/// the refusal is about the case and nothing else.
+#[test]
+fn an_uppercase_id_is_malformed_in_either_credential() {
+    const ADMIN: &str = "aaaaaaaa-0000-4000-8000-000000000000";
+    const ADMIN_TWIN: &str = "AAAAAAAA-0000-4000-8000-000000000000";
+    const DEVICE: &str = "dddddddd-0000-4000-8000-000000000001";
+    const DEVICE_TWIN: &str = "DDDDDDDD-0000-4000-8000-000000000001";
+    let server = issuer();
+    let (_, public) = device_key_pair(&device_seed(7));
+    let (iat, exp) = (NOW - HOUR, NOW + 30 * DAY);
+    let person = |actor: &str, device: &str| {
+        server
+            .issue(actor, device, &public, iat, exp)
+            .expect("the test issuer mints whatever it is given")
+    };
+    let bot = |actor: &str, device: &str| {
+        server
+            .issue_bot(actor, device, &public, iat, exp)
+            .expect("the test issuer mints whatever it is given")
+    };
+    let malformed = |token: &[u8]| {
+        matches!(
+            DeviceCredential::parse(token),
+            Err(Error::CredentialRejected(CredentialRejection::Malformed))
+        )
+    };
+
+    for mint in [&person as &dyn Fn(&str, &str) -> Vec<u8>, &bot] {
+        let fine = DeviceCredential::parse(&mint(ADMIN, DEVICE)).expect("the lowercase ids parse");
+        assert_eq!(fine.payload().actor_id, ADMIN);
+        assert_eq!(fine.payload().device_id, DEVICE);
+        assert!(malformed(&mint(ADMIN_TWIN, DEVICE)), "an uppercase actor");
+        assert!(malformed(&mint(ADMIN, DEVICE_TWIN)), "an uppercase device");
+        assert!(
+            malformed(&mint("aaaaaaaa-0000-4000-8000-00000000000A", DEVICE)),
+            "one uppercase letter is enough"
+        );
+    }
+    assert!(DeviceCredential::parse(&bot(ADMIN, DEVICE))
+        .expect("a bot's lowercase ids parse")
+        .bot()
+        .is_some());
 }
 
 #[test]

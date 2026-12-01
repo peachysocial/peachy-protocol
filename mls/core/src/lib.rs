@@ -79,6 +79,7 @@ pub mod device_link;
 pub mod device_seal;
 pub mod envelope;
 pub mod error;
+pub mod event;
 pub mod founding;
 pub mod group;
 pub mod group_meta;
@@ -156,7 +157,9 @@ pub use account_store::{
 };
 pub use capabilities::{key_packages_support, CapabilityDrift};
 pub use client_refusals::{ClientRefusal, ClientRefusals, CLIENT_REFUSALS};
-pub use credential::{is_valid_id, CredentialPayload, DeviceCredential, MAX_ID_BYTES};
+pub use credential::{
+    is_canonical_credential_id, is_valid_id, CredentialPayload, DeviceCredential, MAX_ID_BYTES,
+};
 pub use device_link::{
     device_approval_statement, device_link_approver_number, device_link_approver_step,
     device_link_commitment, device_link_commitment_statement, device_link_kem_public_key,
@@ -179,9 +182,9 @@ pub use device_seal::{
 };
 pub use error::{CredentialRejection, Error, Result};
 pub use group::{
-    leaf_extension_types, Client, ClientConfig, CommitBundle, CommitOutcome, HeldDisposition,
-    HeldFate, HoldAnswer, Incoming, RefusedCommitter, RejoinReport, ResyncJoin, RosterEntry,
-    SavedCommit, APPLICATION_PADDING_BLOCK, ENVELOPE_PAST_EPOCHS, HELD_ENVELOPES_KEPT,
+    is_canonical_group_id, leaf_extension_types, Client, ClientConfig, CommitBundle, CommitOutcome,
+    HeldDisposition, HeldFate, HoldAnswer, Incoming, RefusedCommitter, RejoinReport, ResyncJoin,
+    RosterEntry, SavedCommit, APPLICATION_PADDING_BLOCK, ENVELOPE_PAST_EPOCHS, HELD_ENVELOPES_KEPT,
     HELD_ENVELOPE_MAX_AGE_MS, LAST_RESORT_ARCHIVE_AGE_SECONDS,
     LAST_RESORT_ROTATION_INTERVAL_SECONDS, LEAF_ROTATION_FRAME_BUDGET,
     LEAF_ROTATION_INTERVAL_SECONDS, MAXIMUM_FORWARD_DISTANCE, OUT_OF_ORDER_TOLERANCE,
@@ -199,7 +202,8 @@ pub use identity::{
     set_server_clock_offset_ms, signing_key_public_key, Clock, FixedClock, MessageSenderVerdict,
     PeachyIdentity, PeachyIdentityProvider, SystemClock, TrustedServerKeys,
     CREDENTIAL_REFRESH_WINDOW_SECONDS, ED25519_SEED_BYTES, EXPIRED_LEAF_GRACE_SECONDS,
-    MAX_TREE_CLOCK_JUMP_SECONDS, RENEWAL_CUTOFF_MARGIN_SECONDS, SERVER_CLOCK_OFFSET_MAX_MS,
+    MAX_RECEIVED_IAT_LEAD_SECONDS, MAX_TREE_CLOCK_JUMP_SECONDS, RENEWAL_CUTOFF_MARGIN_SECONDS,
+    SERVER_CLOCK_OFFSET_MAX_MS,
 };
 pub use join_request::{
     check_join_request, join_request_nonce, join_request_statement, sign_join_request,
@@ -275,6 +279,7 @@ mod derivation_labels {
                     ACCOUNT_KEY_BOX_HYBRID_DOMAIN.as_bytes(),
                     TRANSFER_KEY_DOMAIN.as_bytes(),
                     crate::stamps::STAMP_KEY_DOMAIN.as_bytes(),
+                    crate::listing_inbox::ASK_KEY_DOMAIN.as_bytes(),
                     // The registration lock's token, which the clients derive
                     // themselves (docs/account-store.md §Key
                     // derivation domains).

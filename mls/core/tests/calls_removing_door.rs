@@ -92,6 +92,7 @@ fn joined(member: &Client, participant: &str, session: &str) -> CallSignal {
             started_at_ms: 0,
             media_key_pq: Vec::new(),
             participation: None,
+            bot_seat: Vec::new(),
         },
     )
 }

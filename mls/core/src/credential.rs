@@ -129,12 +129,35 @@ pub const MAX_ID_BYTES: usize = 64;
 /// unexpected key), `/` (the device-link QR's separator), whitespace and
 /// every other byte. An id is a name for a row, never free text, so a
 /// credential naming any other id is [`CredentialRejection::Malformed`],
-/// however well signed.
+/// however well signed. A credential's ids are held to the narrower
+/// [`is_canonical_credential_id`], which refuses `A-Z` as well.
 pub fn is_valid_id(id: &str) -> bool {
     (1..=MAX_ID_BYTES).contains(&id.len())
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// Whether `id` is an actor or device id a credential may name: an
+/// [`is_valid_id`] with no `A-Z`, so each byte is one of `a-z`, `0-9`, `.`,
+/// `_` or `-`.
+///
+/// One id, one spelling. The core compares actor ids without case in a few
+/// places where authority is decided (who may give an order, whose stamp key
+/// proves a restore, whose re-founding is honored), while the checks that
+/// seat people compare exactly. Were an actor id's uppercase spelling a
+/// second person beside its lowercase one, a server that issued it could
+/// have it seated as a new person and then counted as the other. With every
+/// leaf's actor and device id canonical, those folds can only meet the one
+/// spelling a leaf carries. Group ids are held to the same rule where they
+/// enter the core ([`crate::group::is_canonical_group_id`]).
+///
+/// The server issues only lowercase UUIDs, so no honest credential ever
+/// named an uppercase id; this refuses the rest as
+/// [`CredentialRejection::Malformed`]. Narrower than [`is_valid_id`], which
+/// also checks the ids a client passes to the core's doors.
+pub fn is_canonical_credential_id(id: &str) -> bool {
+    is_valid_id(id) && !id.bytes().any(|b| b.is_ascii_uppercase())
 }
 
 /// [`is_valid_id`], as an argument check for a door that takes an id: an
@@ -366,12 +389,15 @@ impl DeviceCredential {
                 .map_err(|_| CredentialRejection::Malformed)?;
             (payload, None)
         };
-        // The ids are names for rows, held to one shape ([`is_valid_id`]):
-        // the server chooses them, and an id that carries a separator or a
-        // marker could stand for something else wherever ids are listed.
+        // The ids are names for rows, held to one shape
+        // ([`is_canonical_credential_id`]): the server chooses them, an id
+        // that carries a separator or a marker could stand for something else
+        // wherever ids are listed, and an uppercase id could pass for its
+        // lowercase twin wherever ids are compared without case. Both
+        // prefixes, `pdc1` and `pdc3`, are read here.
         if !is_key_id(&payload.kid)
-            || !is_valid_id(&payload.actor_id)
-            || !is_valid_id(&payload.device_id)
+            || !is_canonical_credential_id(&payload.actor_id)
+            || !is_canonical_credential_id(&payload.device_id)
         {
             return Err(CredentialRejection::Malformed.into());
         }

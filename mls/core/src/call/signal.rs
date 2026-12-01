@@ -37,7 +37,8 @@
 //!                      bytes media_key = 5;    // v2: the participant's X25519 call public key (32)
 //!                      uint64 started_at_ms = 6;    // v2: when its participation started
 //!                      bytes media_key_pq = 7;      // v2: its X-Wing call public key (1216), signed Joined only
-//!                      bytes participation = 8; }   // v2: id (16) ‖ u64be counter: which participation
+//!                      bytes participation = 8;     // v2: id (16) ‖ u64be counter: which participation
+//!                      bytes bot_seat = 9; }        // a bot's signed Joined only: the server's seat (super::seat)
 //! message Left       { string participant_id = 1; }
 //! message RaiseHand  { bool up = 1; }
 //! message React      { string emoji = 1; }
@@ -77,7 +78,8 @@
 //! UTF-8, a group wire type (deprecated in proto3), a `Direct` with an empty
 //! SDP, a `Joined` media key that is neither empty nor 32 bytes, a post-quantum
 //! media key that is neither empty nor 1216 bytes or that comes without the
-//! X25519 one, a grant in `grants` whose `enc` is not 32 bytes or one in
+//! X25519 one, a `Joined` bot seat that is neither empty nor shaped as one
+//! ([`super::seat`]), a grant in `grants` whose `enc` is not 32 bytes or one in
 //! `pq_grants` whose `enc` is not 1120, a grant whose ciphertext is empty,
 //! and anything past the
 //! size bounds below (an encoded signal of [`MAX_CALL_SIGNAL_BYTES`], 16 384
@@ -303,6 +305,12 @@ pub enum CallSignalBody {
     /// participation of the device it has bound at that leaf, so a `Joined`
     /// the server held back cannot re-bind the leaf to a call key that died
     /// with the participation.
+    ///
+    /// `bot_seat` is a bot's seat ([`super::seat`]): the server's signature
+    /// that `participant_id` is that bot's row in this call. A bot's core
+    /// fills it in on every signed `Joined` from what `start` was given; a
+    /// member's core binds a bot leaf's signed `Joined` only when it holds.
+    /// Empty from a person's device.
     Joined {
         participant_id: String,
         session_id: String,
@@ -312,6 +320,7 @@ pub enum CallSignalBody {
         started_at_ms: u64,
         media_key_pq: Vec<u8>,
         participation: Option<Participation>,
+        bot_seat: Vec<u8>,
     },
     /// This participant left.
     Left {
@@ -524,11 +533,13 @@ pub fn encode_call_signal(signal: &CallSignal) -> Result<Vec<u8>> {
             started_at_ms,
             media_key_pq,
             participation,
+            bot_seat,
         } => {
             check_started_at(*started_at_ms)?;
             if let Some(participation) = participation {
                 participation.check()?;
             }
+            super::seat::check_bot_call_seat_shape(bot_seat)?;
             check_len(participant_id, MAX_ID_BYTES, "participant id")?;
             check_len(session_id, MAX_ID_BYTES, "session id")?;
             if track_names.len() > MAX_TRACKS {
@@ -554,6 +565,9 @@ pub fn encode_call_signal(signal: &CallSignal) -> Result<Vec<u8>> {
             }
             if let Some(participation) = participation {
                 put_bytes(&mut body, 8, &participation.to_bytes());
+            }
+            if !bot_seat.is_empty() {
+                put_bytes(&mut body, 9, bot_seat);
             }
             6
         }
@@ -985,6 +999,7 @@ fn decode_body(field: u64, bytes: &[u8]) -> Result<CallSignalBody> {
             let (mut media_key, mut started_at_ms) = (Vec::new(), 0u64);
             let mut media_key_pq = Vec::new();
             let mut participation = None;
+            let mut bot_seat = Vec::new();
             each_field(bytes, |n, v| {
                 match n {
                     1 => participant_id = want_string(v, "participant id", MAX_ID_BYTES)?,
@@ -1005,12 +1020,14 @@ fn decode_body(field: u64, bytes: &[u8]) -> Result<CallSignalBody> {
                         participation =
                             Some(Participation::from_bytes(want_bytes(v, "participation")?)?)
                     }
+                    9 => bot_seat = want_bytes(v, "bot seat")?.to_vec(),
                     _ => return Ok(false),
                 }
                 Ok(true)
             })?;
             check_media_key(&media_key, &media_key_pq)?;
             check_started_at(started_at_ms)?;
+            super::seat::check_bot_call_seat_shape(&bot_seat)?;
             CallSignalBody::Joined {
                 participant_id,
                 session_id,
@@ -1020,6 +1037,7 @@ fn decode_body(field: u64, bytes: &[u8]) -> Result<CallSignalBody> {
                 started_at_ms,
                 media_key_pq,
                 participation,
+                bot_seat,
             }
         }
         7 | 10 | 11 => {
@@ -1341,6 +1359,10 @@ pub enum CallSignalBodyJson {
         /// it in.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         participation_hex: String,
+        /// A bot's seat ([`super::seat`]), hex; the bot's core fills it in
+        /// from `start`, whatever a client passes. A person's has none.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        bot_seat_hex: String,
     },
     #[serde(rename_all = "camelCase")]
     Left {
@@ -1423,6 +1445,7 @@ impl From<&CallSignal> for CallSignalJson {
                 started_at_ms,
                 media_key_pq,
                 participation,
+                bot_seat,
             } => CallSignalBodyJson::Joined {
                 participant_id: participant_id.clone(),
                 session_id: session_id.clone(),
@@ -1432,6 +1455,7 @@ impl From<&CallSignal> for CallSignalJson {
                 started_at_ms: *started_at_ms,
                 media_key_pq_hex: to_hex(media_key_pq),
                 participation_hex: participation_hex(participation),
+                bot_seat_hex: to_hex(bot_seat),
             },
             CallSignalBody::Left { participant_id } => CallSignalBodyJson::Left {
                 participant_id: participant_id.clone(),
@@ -1527,12 +1551,15 @@ impl TryFrom<&CallSignalJson> for CallSignal {
                 started_at_ms,
                 media_key_pq_hex,
                 participation_hex,
+                bot_seat_hex,
             } => {
                 let participation = participation_from_hex(participation_hex)?;
                 let media_key = from_hex(media_key_hex, "mediaKeyHex")?;
                 let media_key_pq = from_hex(media_key_pq_hex, "mediaKeyPqHex")?;
                 check_media_key(&media_key, &media_key_pq)?;
                 check_started_at(*started_at_ms)?;
+                let bot_seat = from_hex(bot_seat_hex, "botSeatHex")?;
+                super::seat::check_bot_call_seat_shape(&bot_seat)?;
                 CallSignalBody::Joined {
                     participant_id: participant_id.clone(),
                     session_id: session_id.clone(),
@@ -1542,6 +1569,7 @@ impl TryFrom<&CallSignalJson> for CallSignal {
                     started_at_ms: *started_at_ms,
                     media_key_pq,
                     participation,
+                    bot_seat,
                 }
             }
             CallSignalBodyJson::Left { participant_id } => CallSignalBody::Left {
@@ -1672,6 +1700,7 @@ mod tests {
                 started_at_ms: 0,
                 media_key_pq: Vec::new(),
                 participation: None,
+                bot_seat: Vec::new(),
             },
             CallSignalBody::Joined {
                 participant_id: "p1".into(),
@@ -1682,6 +1711,7 @@ mod tests {
                 started_at_ms: 1_789_516_800_123,
                 media_key_pq: Vec::new(),
                 participation: None,
+                bot_seat: Vec::new(),
             },
             CallSignalBody::MediaKey {
                 generation: 3,
@@ -1844,6 +1874,7 @@ mod tests {
             started_at_ms: 0,
             media_key_pq: Vec::new(),
             participation: None,
+            bot_seat: Vec::new(),
         };
         assert!(encode_call_signal(&CallSignal::new(ID, short_key)).is_err());
     }
@@ -1875,6 +1906,7 @@ mod tests {
                 started_at_ms: 5,
                 media_key_pq: Vec::new(),
                 participation: Some(mark),
+                bot_seat: Vec::new(),
             },
             CallSignalBody::MediaKey {
                 generation: 1,

@@ -149,6 +149,7 @@ fn join(all: &mut [Client], i: usize) {
             started_at_ms: 0,
             media_key_pq: Vec::new(),
             participation: None,
+            bot_seat: Vec::new(),
         },
     );
     let envelope = all[i].seal_call_signal_on_mls_lane(GROUP, &signal).unwrap();

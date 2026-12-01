@@ -14,6 +14,180 @@ with the platform `protocol`
 ([The protocol floor](delivery.md#the-protocol-floor)). Ask it at start-up:
 that answer, not this file, is the live source.
 
+## 2026-12-01: the flag document is resolved per account when fetched signed in
+
+Additive; nothing is refused. Specified in
+[Remote flags](mls-core.md#remote-flags).
+
+- **`GetRemoteConfig` fetched with a session** answers the document resolved
+  for that account, naming it in the new `RemoteConfig.account_id`: each
+  share is already decided, and a flag turned on for that account by name is
+  served with a share of everyone. Fetched without one, it answers the shared
+  document as before, `account_id` empty. **Do:** fetch it signed in whenever
+  you hold a session, again on sign-in, sign-out and an account switch, and
+  keep a signed-in document for the account it names only. A client that
+  keeps fetching without a session keeps working, and sees only the shared
+  document.
+
+## 2026-12-01: encrypted events check the head's stamp set, and asks name their keys
+
+Encrypted events only; nothing else on the wire changed. Specified in
+[Governed by its hosts](events.md#governed-by-its-hosts) and
+[A governed inbox](sealed-messages.md#a-governed-inbox). Encrypted events
+are on for every account since 2026-12-01 (`events.sealed`).
+
+- **An ask sealed to the admins is version 2**: `0x02 ‖ n ‖ n × (R ‖ E ‖ w)
+  ‖ c`, each slot naming the ask key `R` it is for (`ASK_SEAL_VERSION`, 2).
+  Version 1 is refused. A new op of the governed inbox codec, `askFate`,
+  answers `mine`, `others` or `nobody` from the slots alone. **Do:** seal
+  and read asks through the codec; clear a `nobody` ask, and junk in your
+  own slot, at once; leave an `others` ask for 24 hours.
+- **A device checks an event's state against the head's stamp set**
+  (`ConversationHead.stamp_set_digest`), as data, never authority: a
+  Welcome into an event at the head's epoch whose `stk` is not that set is
+  refused (`stamp_keys_invalid`), and a resync answer counts only when its
+  state carries `ee` and names that set. The core's join and resync join
+  doors take the set. **Do:** pass the digest you read with the head to
+  every join and resync join.
+- **A Welcome back into a group this device kept with no `ee`, whose state
+  carries `ee`,** is refused (`event_state_invalid`). **Do:** nothing, if
+  you judge Welcomes with the core.
+- **No two hosts of an event share a stamp key**: a Welcome into an event
+  whose admins' leaves carry the same key is refused
+  (`stamp_keys_invalid`), since a leaf's key comes with no proof that its
+  device holds the private half. **Do:** nothing, if you judge Welcomes
+  with the core.
+- **`inv` in an event's own state** is refused (`event_state_invalid`), as
+  the other chat-only keys are: an invitation is a two-person group of its
+  own ([The rules](events.md#the-rules), rule 3). **Do:** nothing, if you
+  judge with the core.
+- **A resync answer from above the head never makes a group an event's**:
+  only the device's own kept state, or an answer at or below the head,
+  says the group carries `ee`, and answers set aside on another answer's
+  word are kept for the next pass. **Do:** nothing, if you join with the
+  core.
+
+## 2026-11-30: members are not asked before their devices send to a bot
+
+Nothing on the wire changed, and nothing is refused that was accepted
+before. A member of a chat somebody else added a bot to is told as of a
+person's add, by the add's event and chat info, and asked nothing: their
+devices address the seated bot from its seating on, in its calls too. The
+read notice, its first-mention sheet and its call card are gone, and the
+one chat that still holds a bot is a person-to-bot chat the bot founded,
+until Accept or the person's first message there
+([The OK in a chat the bot founded](bots.md#the-ok-in-a-chat-the-bot-founded)).
+`okChats` entries for groups and `okCalls`, which revision 3 wrote, are
+kept and required by nothing. **Do:** address a seated bot under
+[Addressing bot leaves](bots.md#addressing-bot-leaves) alone; a bot reads a
+member's frames as soon as it is seated, whether or not the member has sent
+it anything.
+
+## 2026-11-30: a bot may sit beside a leaf that doesn't read bots
+
+Nothing refused that was accepted before, except one commit no honest
+client writes; the core takes one form it refused. A group that seats a bot
+need not require `peachy_bot_aware` (`0xF1AB`) of every leaf: the core
+takes such a seat and a Welcome into such a group
+([A leaf that doesn't read bots](bots.md#a-leaf-that-doesnt-read-bots)).
+Peachy's apps write the new form only behind the `bots.beside_old_devices`
+remote flag, which turns on after every served minimum carries this core,
+and only beside a leaf without `0xF1AB`: a group where every leaf lists it
+keeps requiring it, and once required it is never dropped. The core no
+longer writes a commit that starts requiring `0xF1AB` while a leaf after it
+lacks it, the bot's own included; MLS judged the bot's Add against the
+context before the commit, so such a commit seated the bot and then refused
+every later change of the group's state. A new door,
+`groupRequiresBotAware`, says whether a group requires it.
+**Do:** take a bot seat whether or not `0xF1AB` is required; never remove a
+leaf because it lacks `0xF1AB`; don't add a key package without `0xF1AB` to
+a group that requires it, and treat its person as pending. A core that
+refuses a seat without the requirement forks itself off any group whose bot
+is added beside an old device, so update before the flag turns on.
+
+## 2026-11-29: a bot's messages reach every member of its group
+
+Nothing refused that was accepted before; the server leaves fewer devices
+out. A seated bot's roster is now every account a person's commit in the
+chat names or welcomes, so the bot's sends reach the members who were there
+before it, not only its adder, those who said OK to its read notice and
+those who joined later ([Throttling](bots.md#throttling), "The roster").
+The read notice still holds back what a member's own devices send the bot
+(revision 3's read notice, since removed:
+[The OK in a chat the bot founded](bots.md#the-ok-in-a-chat-the-bot-founded)). **Do:** take a seated bot's
+frames under its grants whether or not this person has said OK there, as
+before; a bot's `throttled_device_ids` no longer names a member who hasn't.
+
+## 2026-11-29: encrypted events
+
+Keys, a capability, a refusal, a proto field and two core formats added;
+nothing refused that was accepted before. Specified in
+[Encrypted events](events.md). The server takes an event's founding and
+opens its inbox only while the remote flag `events.sealed` is on
+([Switching events on](events.md#switching-events-on)), which it is for
+every account since 2026-12-01.
+
+- **A leaf capability, `0xF1B9` (`peachy_events`), of the `app` layer.**
+  An app that draws events declares it; the core does not list it by
+  itself. A group whose state carries `ee` requires it. **Do:** declare it
+  only once your client draws an event and holds the rules below.
+- **A key of the group's state, `ee`**, and a refusal,
+  `event_state_invalid` (35): `ee` is written only by the founding commit,
+  never removed, changed only by an admin, and only beside `acp: true`, a
+  `stk`, `pol.add` and `pol.meta` of `"adm"`, and none of the chat-only
+  keys (the group description `d` among them: an event's is its topic);
+  in such a group only an admin adds anyone else. **Do:** judge
+  commits and Welcomes with the core, or implement
+  [The rules](events.md#the-rules) and replay the `judge-event-*` cases.
+- **`SubmitCommitRequest.enroll_founding`**, added to the published
+  proto: a handle's founding commit enrolls its stamp set with no session
+  and no roster ([Commit stamps](delivery.md#commit-stamps)); an encrypted
+  event's founding does. Refused with `failed_precondition` while
+  `events.sealed` is off. **Do:** nothing, unless you found events.
+- **A key of an invitation, `inv.ee`**: `true` on the invitation into an
+  encrypted event ([Invited on Peachy](events.md#invited-on-peachy)).
+  **Do:** write it when you invite somebody into a group carrying `ee`;
+  notify an invitation carrying it as an event invitation.
+- **A key of the hello, `rs`**: a person's answer. **Do:** keep the `rs`
+  with the greatest `n` per sender; put your own in every hello you send in
+  an event.
+- **A key of the `receipts` self-note, `rs`**: the answers a device holds in
+  an event, handed to a device of its own account that is newly in the
+  event's tree, which no hello reached ([Answers](events.md#answers)).
+  **Do:** send it when you see such a device; keep each entry as you keep
+  a hello's `rs`.
+- **A governed inbox** ([A governed inbox](sealed-messages.md#a-governed-inbox)),
+  a group feature an encrypted event is the first to use: a listing's
+  inbox that answers to a governed group's handle
+  (`CreateHandleRequest.governed_by`), takes every call under a
+  `GovernorProof` (a stamp over `"peachy governed inbox v1" ‖ inbox ‖ op`
+  and the group's send key), and takes asks for the admins alone, sealed
+  to their ask keys in `lk.ak` and listed in the preview's `ak`. Its link
+  is `/g/#` with version byte `0x02` and the link key alone. **Do:**
+  refuse version 2 where you read a group link; carry `lk.ak` through
+  every state you write; use the core's governed inbox codec and doors.
+- **An `ei` block in an event's preview**: the invitation
+  ([The invitation](events.md#the-invitation)), padded with the rest of
+  the preview to exactly 2,048 bytes sealed. **Do:** read a preview with
+  no readable `ei` as no event.
+- **Two format versions in the core**, both new: the governed link's
+  version byte (`GOVERNED_LINK_VERSION`, 2) and an ask sealed to the
+  admins' ask keys (`ASK_SEAL_VERSION`, 1; 2 since 2026-12-01, above), written and read by
+  `peachy_mls_governed_inbox_codec` and opened by
+  `peachy_mls_client_open_ask`. **Do:** use those doors rather than
+  writing either form yourself.
+- **`PublishKeyPackagesRequest.reserved_refs`**, added to the published
+  proto: the refs of packages a device made for one ask each and
+  publishes nowhere ([A reserved package](delivery.md#a-reserved-package)).
+  The Welcome binding takes one landed Welcome naming each, and the commit
+  that places it spends the ref. The ask carries that package as `kp` in
+  the seat ask's JSON ([The invitation](events.md#the-invitation)).
+  **Do:** reserve the ref of the KeyPackage an ask into a governed inbox
+  carries before you send the ask.
+- **`CreateHandleRequest.governed_by` with `events.sealed` off** is taken
+  for a group that already governs an inbox, so an event moves its link on
+  a removal after the flag is turned off. **Do:** nothing.
+
 ## 2026-11-28: a group may carry a description
 
 A key added to the group's state, nothing refused that was accepted before.
@@ -438,6 +612,13 @@ function, are walked through in
   send marked `peachy-refusal: challenge`: back off.
 - **The bot refusals**, each a `peachy-refusal` mark, are in
   [Versions and refusals](bots.md#versions-and-refusals).
+- **A credential naming an uppercase actor or device id is `malformed`**, a
+  `pdc1` and a `pdc3` alike ([Ids](identity.md#ids)), and **a group id
+  holding `A-Z` is refused** at founding, a Welcome and a resync's external
+  join ([Conventions](sealed-messages.md#conventions)). Every id Peachy's
+  server and clients make is lowercase, so nothing honest changes. A 0.3.0
+  core erases, at open, a group an older core stored under such an id.
+  Refuse both too.
 
 ## 2026-11-19: peachy-protocol 0.2.0
 

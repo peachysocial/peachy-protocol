@@ -53,7 +53,7 @@ const {
 } = require(entry);
 
 const fixture = JSON.parse(readFileSync(resolve(here, '../../../fixtures/calls.json'), 'utf8'));
-const CALLS = ['constants', 'senderKey', 'encode', 'decode', 'sealLive', 'openLive', 'liveReplay', 'envelope', 'ring', 'selfUpdateOffset', 'senderKeyV2', 'mediaAdvance', 'mediaKeyPair', 'openMediaGrant'];
+const CALLS = ['constants', 'senderKey', 'encode', 'decode', 'sealLive', 'openLive', 'liveReplay', 'envelope', 'ring', 'selfUpdateOffset', 'senderKeyV2', 'mediaAdvance', 'mediaKeyPair', 'openMediaGrant', 'botSeat'];
 
 const hex = (bytes) => Buffer.from(bytes).toString('hex');
 const unhex = (text) => new Uint8Array(Buffer.from(text, 'hex'));

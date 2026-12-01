@@ -13,8 +13,8 @@
     "A reseat compares actor, device and account key; the same device under another deviceKey is still a reseat to the policy, and the adder and every receiver refuse it on their own.",
     "A judge case judges the commit as its committer and every receiver do. A meta that names no readable policy is a group with no admin, each unreadable part closed. No meta at all (a call link's group) is not judged.",
     "Bot rules (the `bot/` and `capabilities/` cases): deny 25, 26 and 28 (27, member_set_not_own, is retired with the member sets) and every allowed case. Normative: docs/bots.md §The core's bot rules. They fire only when the state before or after a commit holds a bot leaf or a bot key; every other judge case here is a group with neither, judged as before.",
-    "Bot rules: a `judge` leaf, the sender included, may be `{actor, device, kind: \"bot\"}`, a leaf whose credential is a pdc3 (credentials.json, the `pdc3/` cases); a plain actor id is a person's leaf. `seatedBots` lists the bot leaves in the tree before the commit, those it removes included; `seatedPeople`, where a case gives it, the person leaves likewise, by actor (one entry per leaf, so a person on two devices is named twice; `null` for a leaf whose credential names nobody), read only in a person-to-bot chat. `requiredCapabilities` is the group's required capabilities after the commit, as lowercase hex extension types (f1a9 the group meta, f1ab peachy_bot_aware); absent, none.",
-    "Bot rules, as the core judges them for the committer and every receiver: `bot` changes as `acp` does (pol.acp; else acp_needs_admin, 19). `pol.bot` and `bap` need an admin (policy_needs_admin, 20). `bots` changes only (i) in the commit that adds that bot's leaf, by a committer pol.bot allows, appending exactly that bot's entry with `by` the committer and an `at` above the group's `bat` (absent: 0), which the same commit sets to exactly that `at`, so no two seatings in a group share an `at`; (ii) in the commit that removes that bot's leaf, by any member, deleting exactly that entry; (iii) by an admin, changing only an entry's `gr`, its `o`, or both (an admin keeping a bot whose owner changed); (iv) in a commit that removes a bot's leaf and adds a new leaf of the SAME bot actor whose credential names the SAME device id as the leaf removed, by any member, leaving its entry byte-for-byte as it was (re-seating a bot that lost the group's state, the answer to its seat ask; a bot whose keys were reset has a new device, and comes back only by an add). Otherwise 25 (bot_meta_needs_adder), or 26 (bot_entry_mismatch) when the entry does not match the leaf added or removed, including a removal that leaves the entry, an appended entry whose `at` is not above `bat` or that leaves `bat` anywhere but at it, and a bot leaf added under an entry `bots` already names, whoever commits it, unless it is that same device's re-seat (iv). `bat` changes in no other commit (25). `bot` moves to or from \"dm\" only in the commit that first sets a group's state, else 28. Removing a bot leaf is open to any member whatever pol.rm says. Any commit whose resulting state seats a bot leaf while `acp` is on, while `bot` reads as anything but \"member\" outside a direct chat (absent and \"invoke\" read as \"member\" there) or \"dm\" in one, without f1ab required, with more than 8 bot leaves, with two leaves of one bot, with a bot leaf `bots` does not name, or, in a person-to-bot chat (`dm: true`, `bot: \"dm\"`), with anything but exactly one person (any number of their devices) and exactly one bot leaf, is 28 (bot_seated_when_disallowed). A bot leaf is never an admin, whatever `adm` names. It adds a person as any member does (where pol.add or the link lets any member add), and founds its own person-to-bot chat: in a group with no state whose one leaf is its own, one commit setting a person-to-bot chat's state that names exactly one admin, a person who is not the bot, with the bot's own entry `by` itself, and adding only that person's leaves. Otherwise an add by it (a bot leaf's above all) is add_needs_admin (16), a removal of anyone else remove_needs_admin (17), and any change of the value meta_needs_admin (18), whatever the policy says.",
+    "Bot rules: a `judge` leaf, the sender included, may be `{actor, device, kind: \"bot\"}`, a leaf whose credential is a pdc3 (credentials.json, the `pdc3/` cases); a plain actor id is a person's leaf. `seatedBots` lists the bot leaves in the tree before the commit, those it removes included; `seatedPeople`, where a case gives it, the person leaves likewise, by actor (one entry per leaf, so a person on two devices is named twice; `null` for a leaf whose credential names nobody), read only in a person-to-bot chat. `requiredCapabilities` is the group's required capabilities after the commit, as lowercase hex extension types (f1a9 the group meta, f1ab peachy_bot_aware); absent, none. No bot rule reads it: a bot is seated whether or not f1ab is required.",
+    "Bot rules, as the core judges them for the committer and every receiver: `bot` changes as `acp` does (pol.acp; else acp_needs_admin, 19). `pol.bot` and `bap` need an admin (policy_needs_admin, 20). `bots` changes only (i) in the commit that adds that bot's leaf, by a committer pol.bot allows, appending exactly that bot's entry with `by` the committer and an `at` above the group's `bat` (absent: 0), which the same commit sets to exactly that `at`, so no two seatings in a group share an `at`; (ii) in the commit that removes that bot's leaf, by any member, deleting exactly that entry; (iii) by an admin, changing only an entry's `gr`, its `o`, or both (an admin keeping a bot whose owner changed); (iv) in a commit that removes a bot's leaf and adds a new leaf of the SAME bot actor whose credential names the SAME device id as the leaf removed, by any member, leaving its entry byte-for-byte as it was (re-seating a bot that lost the group's state, the answer to its seat ask; a bot whose keys were reset has a new device, and comes back only by an add). Otherwise 25 (bot_meta_needs_adder), or 26 (bot_entry_mismatch) when the entry does not match the leaf added or removed, including a removal that leaves the entry, an appended entry whose `at` is not above `bat` or that leaves `bat` anywhere but at it, and a bot leaf added under an entry `bots` already names, whoever commits it, unless it is that same device's re-seat (iv). `bat` changes in no other commit (25). `bot` moves to or from \"dm\" only in the commit that first sets a group's state, else 28. Removing a bot leaf is open to any member whatever pol.rm says. Any commit whose resulting state seats a bot leaf while `acp` is on, while `bot` reads as anything but \"member\" outside a direct chat (absent and \"invoke\" read as \"member\" there) or \"dm\" in one, with more than 8 bot leaves, with two leaves of one bot, with a bot leaf `bots` does not name, or, in a person-to-bot chat (`dm: true`, `bot: \"dm\"`), with anything but exactly one person (any number of their devices) and exactly one bot leaf, is 28 (bot_seated_when_disallowed). A bot leaf is never an admin, whatever `adm` names. It adds a person as any member does (where pol.add or the link lets any member add), and founds its own person-to-bot chat: in a group with no state whose one leaf is its own, one commit setting a person-to-bot chat's state that names exactly one admin, a person who is not the bot, with the bot's own entry `by` itself, and adding only that person's leaves. Otherwise an add by it (a bot leaf's above all) is add_needs_admin (16), a removal of anyone else remove_needs_admin (17), and any change of the value meta_needs_admin (18), whatever the policy says.",
     "Bot rules: `welcome` cases judge the group a Welcome seats the reader in, as its core does before taking the seat: `meta` the state the Welcome carries (null for none), `sender` its committer (the GroupInfo's signer), `tree` every leaf of its tree, the committer and the reader included (`null` for a person's leaf whose credential names nobody). Who committed it is not judged: a Welcome a bot leaf committed (its own person-to-bot chat, or a person it added) is taken as a person's is, and is a request on the reader's device. A tree holding a bot leaf is judged by the rule above that makes 28, on the state and tree as they stand, and 28 too when `bots` holds an `at` above `bat` or a `by` naming one of the tree's bot leaves, other than a person-to-bot chat's bot naming itself (it founded the chat); a tree with no bot leaf is allowed, as before.",
     "Bot rules: `capabilities` cases judge a change of the required capabilities (a GroupContextExtensions proposal), `prior` to `next`: the set may gain f1ab, never lose it, and gain nothing else; anything else is group_context_extensions_unsupported (6).",
     "Rejoin cases (`judgeRejoin`; docs/delivery.md §A commit the policy refuses): a Welcome into a group this device knew, judged against the state it last judged valid there, `priorMeta`. `sender` is the Welcome's signer (a bot leaf as `{actor, kind: \"bot\"}`); `held` says this device holds the group, its policy having refused a commit from a member who is not an admin. A held device takes no Welcome back, from anyone. Otherwise, in a governed group (`pol.meta` \"adm\") whose kept state names admins, only a person in its `adm` seats the device again; any other Welcome is allowed. Refusals are rejoin_needs_admin (30).",
@@ -2348,7 +2348,7 @@
       "id": "bot/add-without-capability",
       "kind": "roster",
       "call": "judge",
-      "why": "A bot leaf in a group that does not require f1ab: a reader that would draw it as a person could be in it.",
+      "why": "A bot leaf in a group that does not require f1ab: seated beside a leaf that lacks it, whose device reads nothing until it runs a core that reads bots. Cores before this rule refused it (28).",
       "priorMeta": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"pol\":{\"bot\":\"adm\"},\"bot\":\"member\"}",
       "sender": "11111111-1111-4111-8111-111111111111",
       "added": [
@@ -2365,9 +2365,7 @@
         "f1a9"
       ],
       "expect": {
-        "decision": "deny",
-        "reason": "bot_seated_when_disallowed",
-        "reasonCode": 28
+        "decision": "allow"
       }
     },
     {
@@ -4184,7 +4182,7 @@
       "id": "welcome/a-bot-without-capability",
       "kind": "roster",
       "call": "welcome",
-      "why": "A bot leaf in a group that does not require f1ab.",
+      "why": "A bot leaf in a group that does not require f1ab: taken, the bot's own Welcome included. Cores before this rule refused it (28).",
       "meta": "{\"v\":1,\"n\":\"Ski trip\",\"adm\":[\"11111111-1111-4111-8111-111111111111\"],\"pol\":{\"bot\":\"adm\"},\"bot\":\"member\",\"bots\":[{\"a\":\"b0b0b0b0-0000-4000-8000-000000000001\",\"by\":\"11111111-1111-4111-8111-111111111111\",\"at\":1794400000,\"o\":\"44444444-4444-4444-8444-444444444444\",\"gr\":[]}],\"bat\":1794400000}",
       "sender": "11111111-1111-4111-8111-111111111111",
       "tree": [
@@ -4200,9 +4198,7 @@
         "f1a9"
       ],
       "expect": {
-        "decision": "deny",
-        "reason": "bot_seated_when_disallowed",
-        "reasonCode": 28
+        "decision": "allow"
       }
     },
     {
@@ -4334,7 +4330,7 @@
       "id": "capabilities/gain-f1ab",
       "kind": "roster",
       "call": "capabilities",
-      "why": "The commit that first sets `bot` to member, or founds a person-to-bot chat, adds f1ab.",
+      "why": "A commit that seats a bot may add f1ab.",
       "prior": [
         "f1a9"
       ],
@@ -6277,6 +6273,1676 @@
         "reasonCode": 1
       },
       "why": "A person's leaf belongs only where the tree holds a person leaf of the same actor: a bot's leaf never lets a person in."
+    },
+    {
+      "id": "judge-event-founding",
+      "kind": "roster",
+      "call": "judge",
+      "why": "The founding commit writes ee beside the state an event keeps, in a group that requires f1b9.",
+      "seatedPeople": [
+        "aaaaaaaa-0000-4000-8000-000000000000"
+      ],
+      "priorMeta": null,
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "allow"
+      }
+    },
+    {
+      "id": "judge-event-founding-not-alone",
+      "kind": "roster",
+      "call": "judge",
+      "why": "An event is founded alone: a group that already seats somebody else never becomes an event, at any epoch, state or none.",
+      "seatedPeople": [
+        "aaaaaaaa-0000-4000-8000-000000000000",
+        "bbbbbbbb-0000-4000-8000-000000000000"
+      ],
+      "priorMeta": null,
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "judge-event-founding-two-own-devices",
+      "kind": "roster",
+      "call": "judge",
+      "why": "Alone means one account: the founder's own second device may already be seated.",
+      "seatedPeople": [
+        "aaaaaaaa-0000-4000-8000-000000000000",
+        "aaaaaaaa-0000-4000-8000-000000000000"
+      ],
+      "priorMeta": null,
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "allow"
+      }
+    },
+    {
+      "id": "judge-event-founding-by-a-guest",
+      "kind": "roster",
+      "call": "judge",
+      "why": "Nor by anybody but the one person in the tree.",
+      "seatedPeople": [
+        "aaaaaaaa-0000-4000-8000-000000000000"
+      ],
+      "priorMeta": null,
+      "sender": "bbbbbbbb-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "judge-event-founding-names-an-absent-host",
+      "kind": "roster",
+      "call": "judge",
+      "why": "An event names its founder its one host at the founding: every host holds a leaf that carries their key, and only the founder holds a leaf yet.",
+      "seatedPeople": [
+        "aaaaaaaa-0000-4000-8000-000000000000"
+      ],
+      "priorMeta": null,
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\",\"bbbbbbbb-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "judge-event-founding-names-only-somebody-else",
+      "kind": "roster",
+      "call": "judge",
+      "why": "Nor does it name somebody else in the founder's place.",
+      "seatedPeople": [
+        "aaaaaaaa-0000-4000-8000-000000000000"
+      ],
+      "priorMeta": null,
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"bbbbbbbb-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"bbbbbbbb-0000-4000-8000-000000000000\",\"k\":\"5NaJ-nwnouE7eUINEIOLUVFNLbIDsx6Lx08ydAwhPn4\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "judge-event-founding-seats-guests",
+      "kind": "roster",
+      "call": "judge",
+      "why": "The founding may seat people.",
+      "seatedPeople": [
+        "aaaaaaaa-0000-4000-8000-000000000000"
+      ],
+      "priorMeta": null,
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [
+        "bbbbbbbb-0000-4000-8000-000000000000"
+      ],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "allow"
+      }
+    },
+    {
+      "id": "judge-event-founding-without-capability",
+      "kind": "roster",
+      "call": "judge",
+      "why": "A founding whose group does not require f1b9 is refused: a build that draws an event as a chat could be seated.",
+      "seatedPeople": [
+        "aaaaaaaa-0000-4000-8000-000000000000"
+      ],
+      "priorMeta": null,
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "requiredCapabilities": [
+        "f1a9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "judge-event-founding-without-acp",
+      "kind": "roster",
+      "call": "judge",
+      "why": "An event's state carries acp.",
+      "seatedPeople": [
+        "aaaaaaaa-0000-4000-8000-000000000000"
+      ],
+      "priorMeta": null,
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "judge-event-founding-add-any",
+      "kind": "roster",
+      "call": "judge",
+      "why": "An event's pol.add is adm.",
+      "seatedPeople": [
+        "aaaaaaaa-0000-4000-8000-000000000000"
+      ],
+      "priorMeta": null,
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"any\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "judge-event-founding-meta-any",
+      "kind": "roster",
+      "call": "judge",
+      "why": "An event's pol.meta is adm.",
+      "seatedPeople": [
+        "aaaaaaaa-0000-4000-8000-000000000000"
+      ],
+      "priorMeta": null,
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"any\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "judge-event-founding-dm",
+      "kind": "roster",
+      "call": "judge",
+      "why": "A direct chat is never an event.",
+      "seatedPeople": [
+        "aaaaaaaa-0000-4000-8000-000000000000"
+      ],
+      "priorMeta": null,
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"dm\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "judge-event-founding-unreadable-ee",
+      "kind": "roster",
+      "call": "judge",
+      "why": "A founding whose ee does not read.",
+      "seatedPeople": [
+        "aaaaaaaa-0000-4000-8000-000000000000"
+      ],
+      "priorMeta": null,
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":2}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "judge-event-founding-bad-display-field",
+      "kind": "roster",
+      "call": "judge",
+      "why": "A display field that does not read refuses nothing, at the founding or later.",
+      "seatedPeople": [
+        "aaaaaaaa-0000-4000-8000-000000000000"
+      ],
+      "priorMeta": null,
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"pa\":\"now\",\"cap\":0}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "allow"
+      }
+    },
+    {
+      "id": "judge-event-founding-without-stk",
+      "kind": "roster",
+      "call": "judge",
+      "why": "An event is governed from its founding: its state names its hosts' stamp keys.",
+      "seatedPeople": [
+        "aaaaaaaa-0000-4000-8000-000000000000"
+      ],
+      "priorMeta": null,
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "judge-event-founding-no-admin",
+      "kind": "roster",
+      "call": "judge",
+      "why": "An event names its hosts.",
+      "seatedPeople": [
+        "aaaaaaaa-0000-4000-8000-000000000000"
+      ],
+      "priorMeta": null,
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "judge-event-added-later",
+      "kind": "roster",
+      "call": "judge",
+      "why": "Rule 1: a chat never becomes an event, not even by its admin.",
+      "priorMeta": "{\"v\":1,\"n\":\"Sunday climbers\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Sunday climbers\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "judge-event-removed",
+      "kind": "roster",
+      "call": "judge",
+      "why": "Rule 2: an event never becomes a chat, not even by its host.",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "judge-event-made-unreadable",
+      "kind": "roster",
+      "call": "judge",
+      "why": "Rule 2: nor by writing an ee that does not read.",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":2}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "judge-event-acp-off",
+      "kind": "roster",
+      "call": "judge",
+      "why": "Rule 3: Advanced Chat Privacy cannot be switched off.",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "judge-event-policy-loosened",
+      "kind": "roster",
+      "call": "judge",
+      "why": "Rule 3: nor the policy loosened.",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"any\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "judge-event-bot-allowed",
+      "kind": "roster",
+      "call": "judge",
+      "why": "Rule 3: nor bots allowed in.",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"bot\":\"member\",\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "judge-event-host-edits",
+      "kind": "roster",
+      "call": "judge",
+      "why": "Rule 4: a host changes the time.",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795399200000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "allow"
+      }
+    },
+    {
+      "id": "judge-event-host-changes-address",
+      "kind": "roster",
+      "call": "judge",
+      "why": "A host changes the address.",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"14 Example St\"}}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "allow"
+      }
+    },
+    {
+      "id": "judge-event-guest-edits",
+      "kind": "roster",
+      "call": "judge",
+      "why": "Rule 4: a guest does not. An event is governed, so a guest's device commits nothing but its own leaves.",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "bbbbbbbb-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795399200000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "commit_needs_admin",
+        "reasonCode": 32
+      }
+    },
+    {
+      "id": "judge-event-guest-edits-ungoverned",
+      "kind": "roster",
+      "call": "judge",
+      "why": "Rule 4 on its own, in a state that somehow lost its stamp keys: changing ee still takes an admin.",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "bbbbbbbb-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795399200000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "meta_needs_admin",
+        "reasonCode": 18
+      }
+    },
+    {
+      "id": "judge-event-display-field-made-unreadable",
+      "kind": "roster",
+      "call": "judge",
+      "why": "A host may write a display field this build cannot read; it reads as absent and refuses nothing.",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"},\"th\":\"A Theme From Later\"}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "allow"
+      }
+    },
+    {
+      "id": "judge-event-stk-dropped",
+      "kind": "roster",
+      "call": "judge",
+      "why": "Rule 3: an event stays governed.",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "judge-event-host-cancels",
+      "kind": "roster",
+      "call": "judge",
+      "why": "A host cancels.",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"},\"x\":true}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "allow"
+      }
+    },
+    {
+      "id": "judge-event-uncanceled",
+      "kind": "roster",
+      "call": "judge",
+      "why": "Rule 5: x is never removed.",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"},\"x\":true}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "judge-event-unknown-key-carried",
+      "kind": "roster",
+      "call": "judge",
+      "why": "A key of ee this build does not know may be written and changed by a host.",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"},\"zz\":1}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"},\"zz\":2}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "allow"
+      }
+    },
+    {
+      "id": "judge-event-capability-dropped",
+      "kind": "roster",
+      "call": "judge",
+      "why": "Rule 6: a commit that leaves an event's group not requiring f1b9 is refused.",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"},\"cap\":40}}",
+      "requiredCapabilities": [
+        "f1a9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "judge-event-capability-missing-no-state-change",
+      "kind": "roster",
+      "call": "judge",
+      "why": "Rule 6 holds on a commit that sets no state too.",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [
+        "bbbbbbbb-0000-4000-8000-000000000000"
+      ],
+      "removed": [],
+      "newMeta": null,
+      "requiredCapabilities": [
+        "f1a9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "judge-event-host-adds",
+      "kind": "roster",
+      "call": "judge",
+      "why": "A host adds a guest.",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [
+        "bbbbbbbb-0000-4000-8000-000000000000"
+      ],
+      "removed": [],
+      "newMeta": null,
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "allow"
+      }
+    },
+    {
+      "id": "judge-event-guest-adds",
+      "kind": "roster",
+      "call": "judge",
+      "why": "A guest does not.",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "bbbbbbbb-0000-4000-8000-000000000000",
+      "added": [
+        "cccccccc-0000-4000-8000-000000000000"
+      ],
+      "removed": [],
+      "newMeta": null,
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "commit_needs_admin",
+        "reasonCode": 32
+      }
+    },
+    {
+      "id": "judge-event-guest-never-seats-a-link-joiner",
+      "kind": "roster",
+      "call": "judge",
+      "why": "With Approve Guests off (lk.a any) a host's device seats an asker without a tap; a guest's device still seats nobody.",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"lk\":{\"k\":\"AAECAwQFBgcICQoLDA0ODw\",\"r\":\"EBESExQVFhcYGRobHB0eHw\",\"a\":\"any\"},\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "bbbbbbbb-0000-4000-8000-000000000000",
+      "added": [
+        "cccccccc-0000-4000-8000-000000000000"
+      ],
+      "removed": [],
+      "newMeta": null,
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "commit_needs_admin",
+        "reasonCode": 32
+      }
+    },
+    {
+      "id": "judge-event-guest-never-seats-ungoverned",
+      "kind": "roster",
+      "call": "judge",
+      "why": "The same in a state that somehow lost its stamp keys: in an event the link never lets a member add.",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"lk\":{\"k\":\"AAECAwQFBgcICQoLDA0ODw\",\"r\":\"EBESExQVFhcYGRobHB0eHw\",\"a\":\"any\"},\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "bbbbbbbb-0000-4000-8000-000000000000",
+      "added": [
+        "cccccccc-0000-4000-8000-000000000000"
+      ],
+      "removed": [],
+      "newMeta": null,
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "add_needs_admin",
+        "reasonCode": 16
+      }
+    },
+    {
+      "id": "judge-event-host-seats-a-link-joiner",
+      "kind": "roster",
+      "call": "judge",
+      "why": "A host's device seats the asker.",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"lk\":{\"k\":\"AAECAwQFBgcICQoLDA0ODw\",\"r\":\"EBESExQVFhcYGRobHB0eHw\",\"a\":\"any\"},\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [
+        "cccccccc-0000-4000-8000-000000000000"
+      ],
+      "removed": [],
+      "newMeta": null,
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "allow"
+      }
+    },
+    {
+      "id": "judge-event-host-turns-approval-on",
+      "kind": "roster",
+      "call": "judge",
+      "why": "A host turns Approve Guests on.",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"lk\":{\"k\":\"AAECAwQFBgcICQoLDA0ODw\",\"r\":\"EBESExQVFhcYGRobHB0eHw\",\"a\":\"any\"},\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"lk\":{\"k\":\"AAECAwQFBgcICQoLDA0ODw\",\"r\":\"EBESExQVFhcYGRobHB0eHw\",\"a\":\"adm\"},\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "allow"
+      }
+    },
+    {
+      "id": "judge-event-chat-untouched",
+      "kind": "roster",
+      "call": "judge",
+      "why": "A chat with no ee, before or after, is judged as it always was.",
+      "priorMeta": "{\"v\":1,\"n\":\"Sunday climbers\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "added": [],
+      "removed": [],
+      "newMeta": "{\"v\":1,\"n\":\"Monday climbers\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true}",
+      "requiredCapabilities": [
+        "f1a9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "allow"
+      }
+    },
+    {
+      "id": "welcome/event-joiner-seated",
+      "kind": "roster",
+      "call": "welcome",
+      "why": "A Welcome into an event whose state reads and whose group requires f1b9.",
+      "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "tree": [
+        "aaaaaaaa-0000-4000-8000-000000000000",
+        "bbbbbbbb-0000-4000-8000-000000000000"
+      ],
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "allow"
+      }
+    },
+    {
+      "id": "welcome/event-without-capability",
+      "kind": "roster",
+      "call": "welcome",
+      "why": "A joiner refuses an event whose group does not require f1b9.",
+      "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "tree": [
+        "aaaaaaaa-0000-4000-8000-000000000000",
+        "bbbbbbbb-0000-4000-8000-000000000000"
+      ],
+      "requiredCapabilities": [
+        "f1a9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "welcome/event-without-acp",
+      "kind": "roster",
+      "call": "welcome",
+      "why": "A joiner refuses an event whose state is not one an event keeps.",
+      "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "tree": [
+        "aaaaaaaa-0000-4000-8000-000000000000",
+        "bbbbbbbb-0000-4000-8000-000000000000"
+      ],
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "welcome/event-unreadable-ee",
+      "kind": "roster",
+      "call": "welcome",
+      "why": "A joiner refuses a state whose ee does not read.",
+      "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":2}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "tree": [
+        "aaaaaaaa-0000-4000-8000-000000000000",
+        "bbbbbbbb-0000-4000-8000-000000000000"
+      ],
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "welcome/event-without-stk",
+      "kind": "roster",
+      "call": "welcome",
+      "why": "A joiner refuses an event that is not governed.",
+      "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "tree": [
+        "aaaaaaaa-0000-4000-8000-000000000000",
+        "bbbbbbbb-0000-4000-8000-000000000000"
+      ],
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "welcome/event-seated-by-a-guest",
+      "kind": "roster",
+      "call": "welcome",
+      "why": "Only a host seats anyone: a Welcome into an event signed by somebody its state does not name a host is refused, so a guest cannot seat an asker into a copy it made up.",
+      "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "bbbbbbbb-0000-4000-8000-000000000000",
+      "tree": [
+        "aaaaaaaa-0000-4000-8000-000000000000",
+        "bbbbbbbb-0000-4000-8000-000000000000"
+      ],
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "add_needs_admin",
+        "reasonCode": 16
+      }
+    },
+    {
+      "id": "welcome/event-seated-by-the-joiners-own-device",
+      "kind": "roster",
+      "call": "welcome",
+      "why": "A guest's device seating its own person's new device: the Welcome is signed by the joiner's own person (reader), the own-scope Add every governed group allows, and is taken.",
+      "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "bbbbbbbb-0000-4000-8000-000000000000",
+      "reader": "bbbbbbbb-0000-4000-8000-000000000000",
+      "tree": [
+        "aaaaaaaa-0000-4000-8000-000000000000",
+        "bbbbbbbb-0000-4000-8000-000000000000"
+      ],
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "allow"
+      }
+    },
+    {
+      "id": "welcome/event-seated-by-a-guest-for-somebody-else",
+      "kind": "roster",
+      "call": "welcome",
+      "why": "A guest's Welcome seats nobody but the guest's own devices: signed by Bo, Cy's device refuses it.",
+      "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "bbbbbbbb-0000-4000-8000-000000000000",
+      "reader": "cccccccc-0000-4000-8000-000000000000",
+      "tree": [
+        "aaaaaaaa-0000-4000-8000-000000000000",
+        "bbbbbbbb-0000-4000-8000-000000000000"
+      ],
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "add_needs_admin",
+        "reasonCode": 16
+      }
+    },
+    {
+      "id": "welcome/event-signer-key-not-the-named-one",
+      "kind": "roster",
+      "call": "welcome",
+      "why": "The signer's own leaf carries the stamp key the state names for them, or the Welcome is refused.",
+      "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "tree": [
+        "aaaaaaaa-0000-4000-8000-000000000000",
+        "bbbbbbbb-0000-4000-8000-000000000000"
+      ],
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "5NaJ-nwnouE7eUINEIOLUVFNLbIDsx6Lx08ydAwhPn4",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "stamp_keys_invalid",
+        "reasonCode": 33
+      }
+    },
+    {
+      "id": "welcome/event-signer-leaf-carries-no-key",
+      "kind": "roster",
+      "call": "welcome",
+      "why": "A signer whose leaf carries no stamp key is no host.",
+      "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "tree": [
+        "aaaaaaaa-0000-4000-8000-000000000000",
+        "bbbbbbbb-0000-4000-8000-000000000000"
+      ],
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [],
+      "expect": {
+        "decision": "deny",
+        "reason": "stamp_keys_invalid",
+        "reasonCode": 33
+      }
+    },
+    {
+      "id": "welcome/event-co-host-key-matches",
+      "kind": "roster",
+      "call": "welcome",
+      "why": "A co-host's leaf the joiner reads carries the key named for them.",
+      "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\",\"bbbbbbbb-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"},{\"a\":\"bbbbbbbb-0000-4000-8000-000000000000\",\"k\":\"5NaJ-nwnouE7eUINEIOLUVFNLbIDsx6Lx08ydAwhPn4\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "tree": [
+        "aaaaaaaa-0000-4000-8000-000000000000",
+        "bbbbbbbb-0000-4000-8000-000000000000"
+      ],
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        },
+        {
+          "a": "bbbbbbbb-0000-4000-8000-000000000000",
+          "k": "5NaJ-nwnouE7eUINEIOLUVFNLbIDsx6Lx08ydAwhPn4",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "allow"
+      }
+    },
+    {
+      "id": "welcome/event-host-without-a-leaf",
+      "kind": "roster",
+      "call": "welcome",
+      "why": "Every host the state names holds a leaf in the tree: a state that only claims a co-host, whose key no leaf carries, is refused even where stk leaves them out.",
+      "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\",\"bbbbbbbb-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "tree": [
+        "aaaaaaaa-0000-4000-8000-000000000000",
+        "bbbbbbbb-0000-4000-8000-000000000000"
+      ],
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "stamp_keys_invalid",
+        "reasonCode": 33
+      }
+    },
+    {
+      "id": "welcome/event-stk-names-a-key-no-leaf-carries",
+      "kind": "roster",
+      "call": "welcome",
+      "why": "stk is exactly the keys the hosts' leaves carry.",
+      "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\",\"bbbbbbbb-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"},{\"a\":\"bbbbbbbb-0000-4000-8000-000000000000\",\"k\":\"5NaJ-nwnouE7eUINEIOLUVFNLbIDsx6Lx08ydAwhPn4\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "tree": [
+        "aaaaaaaa-0000-4000-8000-000000000000",
+        "bbbbbbbb-0000-4000-8000-000000000000"
+      ],
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "stamp_keys_invalid",
+        "reasonCode": 33
+      }
+    },
+    {
+      "id": "welcome/event-co-host-key-differs",
+      "kind": "roster",
+      "call": "welcome",
+      "why": "A co-host's leaf that carries another key than the one named refuses the Welcome.",
+      "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\",\"bbbbbbbb-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"},{\"a\":\"bbbbbbbb-0000-4000-8000-000000000000\",\"k\":\"5NaJ-nwnouE7eUINEIOLUVFNLbIDsx6Lx08ydAwhPn4\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "tree": [
+        "aaaaaaaa-0000-4000-8000-000000000000",
+        "bbbbbbbb-0000-4000-8000-000000000000"
+      ],
+      "requiredCapabilities": [
+        "f1a9",
+        "f1b9"
+      ],
+      "leafStampKeys": [
+        {
+          "a": "aaaaaaaa-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        },
+        {
+          "a": "bbbbbbbb-0000-4000-8000-000000000000",
+          "k": "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ",
+          "at": 1
+        }
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "stamp_keys_invalid",
+        "reasonCode": 33
+      }
+    },
+    {
+      "id": "rejoin/event-host-reseats",
+      "kind": "roster",
+      "call": "judgeRejoin",
+      "why": "A host of the kept state seats the device again in the event it knew.",
+      "groupId": "0e0e0e0e-0000-4000-8000-000000000001",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"},\"cap\":40}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "expect": {
+        "decision": "allow"
+      }
+    },
+    {
+      "id": "rejoin/event-guest-reseats",
+      "kind": "roster",
+      "call": "judgeRejoin",
+      "why": "A Welcome back from somebody who is not a host of the kept state is refused.",
+      "groupId": "0e0e0e0e-0000-4000-8000-000000000001",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "bbbbbbbb-0000-4000-8000-000000000000",
+      "expect": {
+        "decision": "deny",
+        "reason": "rejoin_needs_admin",
+        "reasonCode": 30
+      }
+    },
+    {
+      "id": "rejoin/event-as-a-chat",
+      "kind": "roster",
+      "call": "judgeRejoin",
+      "why": "A Welcome back into the same group as a chat is refused: an event never becomes one.",
+      "groupId": "0e0e0e0e-0000-4000-8000-000000000001",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "rejoin/chat-as-an-event",
+      "kind": "roster",
+      "call": "judgeRejoin",
+      "why": "A chat never becomes an event: a device that kept a state with no ee refuses a Welcome back into the same group whose state carries one, whoever signed it (docs/events.md, The rules, rule 1).",
+      "groupId": "0e0e0e0e-0000-4000-8000-000000000001",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true}",
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "rejoin/event-no-state",
+      "kind": "roster",
+      "call": "judgeRejoin",
+      "why": "Nor one that carries no state.",
+      "groupId": "0e0e0e0e-0000-4000-8000-000000000001",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "newMeta": null,
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "rejoin/event-acp-off",
+      "kind": "roster",
+      "call": "judgeRejoin",
+      "why": "Nor one whose state is not one an event keeps.",
+      "groupId": "0e0e0e0e-0000-4000-8000-000000000001",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "rejoin/event-uncanceled",
+      "kind": "roster",
+      "call": "judgeRejoin",
+      "why": "A canceled event stays canceled.",
+      "groupId": "0e0e0e0e-0000-4000-8000-000000000001",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"},\"x\":true}}",
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "expect": {
+        "decision": "deny",
+        "reason": "event_state_invalid",
+        "reasonCode": 35
+      }
+    },
+    {
+      "id": "rejoin/event-canceled-while-away",
+      "kind": "roster",
+      "call": "judgeRejoin",
+      "why": "Canceling while the device was away is told, not refused.",
+      "groupId": "0e0e0e0e-0000-4000-8000-000000000001",
+      "priorMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"}}}",
+      "newMeta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\"},\"x\":true}}",
+      "sender": "aaaaaaaa-0000-4000-8000-000000000000",
+      "expect": {
+        "decision": "allow"
+      }
+    },
+    {
+      "id": "capabilities/event-gain-f1b9",
+      "kind": "roster",
+      "call": "capabilities",
+      "why": "The founding of an event adds f1b9 beside f1a9.",
+      "prior": [],
+      "next": [
+        "f1a9",
+        "f1b9"
+      ],
+      "expect": {
+        "decision": "allow"
+      }
+    },
+    {
+      "id": "capabilities/event-keeps-f1b9",
+      "kind": "roster",
+      "call": "capabilities",
+      "why": "A later state change keeps it.",
+      "prior": [
+        "f1a9",
+        "f1b9"
+      ],
+      "next": [
+        "f1a9",
+        "f1b9"
+      ],
+      "expect": {
+        "decision": "allow"
+      }
+    },
+    {
+      "id": "capabilities/event-drop-f1b9",
+      "kind": "roster",
+      "call": "capabilities",
+      "why": "No state change removes it.",
+      "prior": [
+        "f1a9",
+        "f1b9"
+      ],
+      "next": [
+        "f1a9"
+      ],
+      "expect": {
+        "decision": "deny",
+        "reason": "group_context_extensions_unsupported",
+        "reasonCode": 6
+      }
     }
   ]
 }

@@ -97,3 +97,75 @@ fn a_reset_leaves_the_old_keys_nothing_of_the_new_inbox() {
     assert_eq!(asker["handle"], old["handle"]);
     assert!(asker.get("sendKey").is_none());
 }
+
+/// THE GOVERNED CASES (docs/sealed-messages.md §A governed inbox):
+/// replayed through the fixture door (kind `"governed_inbox"`), and the
+/// codec cases again through the door apps call
+/// (`listing_inbox::governed_inbox_json`). The JavaScript, Swift and Kotlin
+/// replays make the same calls. `GI_CAPTURE=<path>` also writes what the
+/// core answered for every case, for pinning the bytes only the core makes.
+#[test]
+fn every_governed_case_gets_the_answer_it_expects() {
+    use peachy_mls_core::fixture::evaluate_case_json;
+    use peachy_mls_core::listing_inbox::governed_inbox_json;
+    let root: Value = serde_json::from_str(FIXTURE).unwrap();
+    let cases = root["governed"].as_array().expect("`governed` is an array");
+    assert!(cases.len() >= 20, "only {} governed cases", cases.len());
+    let mut ids = BTreeSet::new();
+    let mut ops = BTreeSet::new();
+    let mut failures = Vec::new();
+    let capture = std::env::var("GI_CAPTURE").ok();
+    let mut captured = serde_json::Map::new();
+    for case in cases {
+        let id = case["id"].as_str().expect("every case has an id");
+        assert!(ids.insert(id.to_string()), "two cases share the id {id:?}");
+        assert_eq!(case["kind"], "governed_inbox", "{id}");
+        if let Some(op) = case["request"]["op"].as_str() {
+            ops.insert(op.to_string());
+        }
+        let actual: Value = serde_json::from_str(
+            &evaluate_case_json(&case.to_string())
+                .unwrap_or_else(|err| panic!("case {id}: the door refused it: {err}")),
+        )
+        .unwrap();
+        captured.insert(id.to_string(), actual.clone());
+        if actual != case["expect"] {
+            failures.push(format!(
+                "  {id}\n    expected {}\n    actual   {actual}",
+                case["expect"]
+            ));
+        }
+        // An admin's case is asked as that admin, through the fixture door only.
+        if case.get("accountKey").is_some() || case.get("sealWith").is_some() {
+            continue;
+        }
+        let direct = governed_inbox_json(&case["request"].to_string());
+        match (&direct, case["expect"].get("response")) {
+            (Ok(text), Some(want)) => {
+                assert_eq!(&serde_json::from_str::<Value>(text).unwrap(), want, "{id}")
+            }
+            (Err(_), None) => {}
+            _ => failures.push(format!("  {id}: the codec and the fixture door disagree")),
+        }
+    }
+    if let Some(path) = capture {
+        std::fs::write(path, Value::Object(captured).to_string()).unwrap();
+    }
+    assert!(
+        failures.is_empty(),
+        "{} governed cases disagree:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+    for op in [
+        "encodeLink",
+        "decodeLink",
+        "askKeys",
+        "sealAsk",
+        "askFate",
+        "askKey",
+        "openAsk",
+    ] {
+        assert!(ops.contains(op), "no `{op}` case");
+    }
+}

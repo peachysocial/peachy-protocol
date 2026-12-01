@@ -50,13 +50,20 @@
 //! - **A bot leaf gets nothing unless named.** A bot's signed `Joined` binds
 //!   it (so its tile and its `Left` count), but this device seals its
 //!   secret to a bot leaf only while the client names that bot's account in
-//!   `grantBots` (the bots its person said OK to,
+//!   `grantBots` (the bots the chat addresses call frames to,
 //!   docs/bots.md §What a bot receives). Naming one advances the
 //!   secret to it as to a newcomer; dropping one rotates past its leaf. A
 //!   bot's account removed from the call (`remove` with `botActor`, or a
 //!   removal of a participant one of its leaves was bound under) is kept
 //!   out for the rest of the call: a later signed `Joined` from any of its
 //!   leaves, under any participant id, is refused.
+//! - **A bot is bound only to its own row.** A bot leaf's signed `Joined`
+//!   binds only under the server's seat for that call, that participant id
+//!   and the bot's account ([`super::seat`]), so a bot never takes a row its
+//!   operator joined under a person's tokens, nor another bot's. A bot's own
+//!   core starts a participation only under a seat that holds
+//!   ([`Client::call_media_start_as_bot`]) and puts it in every signed
+//!   `Joined`.
 //! - **Keys come only from a bound leaf.** A grant counts only from a leaf
 //!   whose signed `Joined` this device opened, from the same device and the
 //!   same participation. A grant that arrives before that `Joined` is held,
@@ -210,6 +217,11 @@ struct Own {
     pq_private_key: zeroize::Zeroizing<Vec<u8>>,
     session_id: String,
     track_names: Vec<String>,
+    /// A bot's seat in the call (docs/bots.md §A bot's seat): the
+    /// server's signature that `participant_id` is this bot's row, as
+    /// `start` was given it. It goes out in every signed `Joined`, where
+    /// members' cores ask it of a bot leaf. Empty on a person's device.
+    bot_seat: Vec<u8>,
     applied: Generation,
     pending: Option<Generation>,
     /// When `pending` becomes the sending secret, by this client's monotonic
@@ -325,7 +337,7 @@ struct CallMediaState {
     /// [`Client::call_media_grant_bots`]. A bot leaf whose account is not
     /// here is bound (its tile shows and a `Remove` names it) but sealed no
     /// grant, so the key, not only delivery, keeps a person's media from a
-    /// bot they never said OK to. Empty until the client says otherwise.
+    /// bot not addressed here. Empty until the client says otherwise.
     grant_bots: BTreeSet<String>,
     /// The bots a `Remove` took out of this call, by account: a signed
     /// `Joined` from any leaf of that bot is refused for the rest of the
@@ -520,6 +532,7 @@ impl CallMediaBook {
             public_key: own.public_key,
             pq_public_key: own.pq_public_key.clone(),
             mark: own.mark,
+            bot_seat: own.bot_seat.clone(),
         }))
     }
 }
@@ -527,11 +540,13 @@ impl CallMediaBook {
 /// What [`CallMediaBook::outgoing_joined`] puts in this device's own
 /// `Joined`: its call public keys (the X-Wing one only in a signed
 /// `Joined`, which binds; a live one binds nothing and stays small) and
-/// its participation's mark.
+/// its participation's mark, and on a bot's device its seat (in a signed
+/// `Joined` only, like the X-Wing key).
 pub(crate) struct OutgoingJoined {
     pub(crate) public_key: [u8; CALL_MEDIA_PUBLIC_KEY_BYTES],
     pub(crate) pq_public_key: Vec<u8>,
     pub(crate) mark: Mark,
+    pub(crate) bot_seat: Vec<u8>,
 }
 
 /// What a `MediaKey` granted this device, as [`super::OpenedCallSignal::media`]
@@ -1109,6 +1124,7 @@ impl Client {
                         started_at_ms: own.mark.started_at_ms,
                         media_key_pq: own.pq_public_key.clone(),
                         participation: Some(own.mark.participation),
+                        bot_seat: own.bot_seat.clone(),
                     },
                 )
             }))
@@ -1292,13 +1308,13 @@ impl Client {
     }
 
     /// The bots this device grants its media secret to in a call, by
-    /// account: the ones the chat addresses call frames to (its person said
-    /// OK to the read notice, and nothing holds the bot: not paused, with
-    /// `call`, not under Advanced Chat Privacy, not refused here). The
+    /// account: the ones the chat addresses call frames to (nothing holds
+    /// the bot: not paused, with `call`, not under Advanced Chat Privacy,
+    /// not refused here). The
     /// client calls it before `share`, and again whenever that set changes.
     /// Every other bot leaf stays bound, so its tile shows and a `Remove`
     /// names it, but no grant is sealed to it: the key, not only delivery,
-    /// keeps a person's media from a bot they never said OK to.
+    /// keeps a person's media from a bot not addressed here.
     ///
     /// A bot newly in the set, bound while this device is in the call, gets
     /// this device's secret one step on, alone, as a newcomer does, so it
@@ -1439,6 +1455,9 @@ impl Client {
     /// the id it holds. An id this device's `remove` took out of the call
     /// is refused. A `start` that fails changes nothing and licenses
     /// nothing: the client treats it as a failed join.
+    ///
+    /// A person's device. A bot's joins with
+    /// [`Self::call_media_start_as_bot`], and this refuses it.
     pub fn call_media_start(
         &mut self,
         group_id: &[u8],
@@ -1447,11 +1466,76 @@ impl Client {
         session_id: &str,
         track_names: &[String],
     ) -> Result<[u8; CALL_MEDIA_PUBLIC_KEY_BYTES]> {
+        self.call_media_start_seated(
+            group_id,
+            call_id,
+            participant_id,
+            session_id,
+            track_names,
+            &[],
+        )
+    }
+
+    /// [`Self::call_media_start`] on a bot's device, under `bot_seat`: the
+    /// seat the server's `JoinCall` answer gave it for `participant_id`
+    /// (docs/bots.md §A bot's seat). It goes out in every signed
+    /// `Joined` of this participation, and a member's core binds the bot
+    /// only under it. Refused unless it holds, under a server key this
+    /// client trusts, for this call, this id and this bot's own account: a
+    /// seat no member would honor makes a participation nobody binds.
+    pub fn call_media_start_as_bot(
+        &mut self,
+        group_id: &[u8],
+        call_id: &[u8],
+        participant_id: &str,
+        session_id: &str,
+        track_names: &[String],
+        bot_seat: &[u8],
+    ) -> Result<[u8; CALL_MEDIA_PUBLIC_KEY_BYTES]> {
+        self.call_media_start_seated(
+            group_id,
+            call_id,
+            participant_id,
+            session_id,
+            track_names,
+            bot_seat,
+        )
+    }
+
+    fn call_media_start_seated(
+        &mut self,
+        group_id: &[u8],
+        call_id: &[u8],
+        participant_id: &str,
+        session_id: &str,
+        track_names: &[String],
+        bot_seat: &[u8],
+    ) -> Result<[u8; CALL_MEDIA_PUBLIC_KEY_BYTES]> {
         let call_id = check_call_id(call_id)?;
         self.own_leaf(group_id)?;
         if participant_id.is_empty() {
             return Err(Error::invalid(
                 "`start` needs the participant id it joins as",
+            ));
+        }
+        // A bot is in a call only as the row the server seated it in; a
+        // person's participation names no account, so carries no seat.
+        if self.identity().is_bot() {
+            let actor = self.identity().actor_id.clone();
+            if !super::seat::bot_call_seat_holds(
+                self.identity_provider.trusted_keys(),
+                bot_seat,
+                &call_id,
+                participant_id,
+                &actor,
+            ) {
+                return Err(Error::invalid(format!(
+                    "`start` on a bot's device needs the seat JoinCall gave it for {participant_id}, signed by a server key this client trusts"
+                )));
+            }
+        } else if !bot_seat.is_empty() {
+            return Err(Error::invalid(
+                "a person's participation carries no bot seat",
             ));
         }
         // The signal codec's bounds on the id, checked now rather than at the
@@ -1511,6 +1595,7 @@ impl Client {
             pq_private_key: zeroize::Zeroizing::new(pq_private_key),
             session_id: session_id.to_string(),
             track_names: track_names.to_vec(),
+            bot_seat: bot_seat.to_vec(),
             applied: Generation {
                 generation: 0,
                 secret: zeroize::Zeroizing::new(secret),
@@ -1946,6 +2031,7 @@ impl Client {
         media_key: &[u8],
         media_key_pq: &[u8],
         mark: Mark,
+        bot_seat: &[u8],
     ) -> Result<Vec<Vec<u8>>> {
         // A participant names both call keys and no session: its session
         // travels only in grants, and only to its X-Wing key.
@@ -1977,6 +2063,26 @@ impl Client {
             return Err(Error::invalid(format!(
                 "a signed Joined from leaf {sender_leaf} is from a bot, and bots.calls is off on this device"
             )));
+        }
+        // A BOT IS BOUND ONLY TO ITS OWN ROW (docs/bots.md §A bot's
+        // seat): its Joined must carry the server's seat for this call, this
+        // participant id and the account its leaf's credential names. Not a
+        // row its operator joined under a person's tokens, not another bot's,
+        // not an id the server never issued it, so its tile, its grants and
+        // a member's Remove of it all name the row the server holds as the
+        // bot's.
+        if let Some(actor) = &sender_bot {
+            if !super::seat::bot_call_seat_holds(
+                self.identity_provider.trusted_keys(),
+                bot_seat,
+                call_id,
+                participant_id,
+                actor,
+            ) {
+                return Err(Error::invalid(format!(
+                    "a signed Joined from leaf {sender_leaf} is from a bot, and names {participant_id} without the server's seat for that bot there"
+                )));
+            }
         }
         if let Some(state) = self.call_media.get(group_id, call_id) {
             // A bot a Remove took out stays out of this call by its account,
@@ -2326,7 +2432,7 @@ impl Client {
     ///
     /// | `op` | needs | answers |
     /// | --- | --- | --- |
-    /// | `start` | `callId`, `participantId`, `sessionId`, `trackNames` | `{"mediaKeyHex"}` |
+    /// | `start` | `callId`, `participantId`, `sessionId`, `trackNames`, `botSeatHex` (a bot's) | `{"mediaKeyHex"}` |
     /// | `share` | `callId` | `{"send":[hex…]}` |
     /// | `remove` | `callId`, `participantId` (and `botActor`?) or `leafIndex` | `{"send":[hex…]}` |
     /// | `grantBots` | `callId`, `actors` | `{"send":[hex…]}` |
@@ -2378,12 +2484,18 @@ impl Client {
                         .map_err(|_| Error::invalid("`trackNames` is a list of strings"))?,
                     None => Vec::new(),
                 };
-                let key = self.call_media_start(
+                // A bot's seat, as its JoinCall answer gave it.
+                let bot_seat = match request.get("botSeatHex").and_then(Value::as_str) {
+                    Some(hex) => from_hex(hex, "botSeatHex")?,
+                    None => Vec::new(),
+                };
+                let key = self.call_media_start_seated(
                     group_id,
                     &call_id,
                     participant_id,
                     session_id,
                     &track_names,
+                    &bot_seat,
                 )?;
                 json!({ "mediaKeyHex": to_hex(&key) })
             }

@@ -4,7 +4,9 @@
     "The golden fixture for encrypted calls (docs/calls.md §Keys, §Signaling, §Ringing;",
     "mls/core/src/call/): the key schedule off the MLS exporter, the AES key the WebRTC",
     "frame-encryption layer derives from a sender key, the signaling codec and its two lanes,",
-    "ENVELOPE_KIND_CALL, and the ring-state reducer.",
+    "ENVELOPE_KIND_CALL, the ring-state reducer, and a bot's seat in a call",
+    "(docs/bots.md §A bot's seat; a `botSeat` case's `server` names the seed that",
+    "signed, so the server's seat signer is checked against the same bytes).",
     "Written by an independent implementation (a separate Python generator, not in this repository: Python's",
     "hmac/hashlib, a hand-written protobuf encoder, the cryptography package, and ring",
     "expectations written out by hand from the spec), so the Rust replay is a",
@@ -1425,6 +1427,50 @@
       "why": "A chat message's JSON payload swapped into a call envelope does not read as a call.",
       "bytesHex": "7b2276223a312c2274657874223a226869227d",
       "expectError": "wire type 3"
+    },
+    {
+      "id": "decode-joined-bot-seat",
+      "kind": "call",
+      "call": "decode",
+      "why": "A bot's Joined carries the server's seat in field 9: a kid's length, the kid, then a 64-byte signature.",
+      "bytesHex": "0801121000112233445566778899aabbccddeeff32760a05702d626f7420032a20202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f4a49086638663665616134000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "expect": {
+        "signal": {
+          "version": 1,
+          "callId": "00112233445566778899aabbccddeeff",
+          "type": "joined",
+          "participantId": "p-bot",
+          "sessionId": "",
+          "trackNames": [],
+          "leafIndex": 3,
+          "mediaKeyHex": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+          "botSeatHex": "086638663665616134000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+        }
+      }
+    },
+    {
+      "id": "decode-joined-bot-seat-cut",
+      "kind": "call",
+      "call": "decode",
+      "why": "A seat one byte short of its signature.",
+      "bytesHex": "0801121000112233445566778899aabbccddeeff32510a05702d626f744a48086638663665616134000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e",
+      "expectError": "a bot's seat"
+    },
+    {
+      "id": "decode-joined-bot-seat-no-kid",
+      "kind": "call",
+      "call": "decode",
+      "why": "A seat naming a kid of no bytes.",
+      "bytesHex": "0801121000112233445566778899aabbccddeeff324a0a05702d626f744a410000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "expectError": "a bot's seat"
+    },
+    {
+      "id": "decode-joined-bot-seat-spaced-kid",
+      "kind": "call",
+      "call": "decode",
+      "why": "A seat's kid is printable ASCII.",
+      "bytesHex": "0801121000112233445566778899aabbccddeeff324c0a05702d626f744a4302612000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "expectError": "a bot's seat"
     },
     {
       "id": "seal-live-joined",
@@ -5811,6 +5857,246 @@
         "secretHex": "19cd7673e83700074f7d7920697eec2931f21485ddca7803e82be26cdc7a3dff",
         "sessionId": "",
         "trackNames": []
+      }
+    },
+    {
+      "id": "bot-seat-holds",
+      "kind": "call",
+      "call": "botSeat",
+      "why": "The server's seat for this bot's own row in this call: bound.",
+      "trustedKeys": [
+        {
+          "kid": "0dc776d2",
+          "publicKeyHex": "a0d02bca47407bc687a0fcaeddf1a19a80634849c1e99b842a0711259475b703"
+        }
+      ],
+      "seatHex": "08306463373736643271f002a24d7baf7d480c42d855bc64c7bedc155c993ae620b5ed45de4f98a5a072cbd23e24683c3733c0e2699f4ca75345bc02c8bdff46c6caae81fb78cc1d0c",
+      "callIdHex": "00112233445566778899aabbccddeeff",
+      "participantId": "5d1e7c2a-9b3f-4e8d-a6c1-2f4b8e9d0a7c",
+      "botActor": "7b0c1d2e-3f40-4a5b-8c6d-7e8f90a1b2c3",
+      "server": {
+        "seedHex": "684e82a3b6b0601726cca6afce7896ebddc158b0e792e5b41a5bab92d90925b1",
+        "kid": "0dc776d2"
+      },
+      "expect": {
+        "statementHex": "70656163687920626f742063616c6c207365617420763100112233445566778899aabbccddeeff002435643165376332612d396233662d346538642d613663312d326634623865396430613763002437623063316432652d336634302d346135622d386336642d376538663930613162326333",
+        "holds": true
+      }
+    },
+    {
+      "id": "bot-seat-a-persons-row",
+      "kind": "call",
+      "call": "botSeat",
+      "why": "The bot's Joined names a row its operator joined under a person's call tokens: the server seated no bot there, and the bot's own seat names another id.",
+      "trustedKeys": [
+        {
+          "kid": "0dc776d2",
+          "publicKeyHex": "a0d02bca47407bc687a0fcaeddf1a19a80634849c1e99b842a0711259475b703"
+        }
+      ],
+      "seatHex": "08306463373736643271f002a24d7baf7d480c42d855bc64c7bedc155c993ae620b5ed45de4f98a5a072cbd23e24683c3733c0e2699f4ca75345bc02c8bdff46c6caae81fb78cc1d0c",
+      "callIdHex": "00112233445566778899aabbccddeeff",
+      "participantId": "c3a9e1f7-2d4b-4c8e-9f1a-6b7d3e5c2a90",
+      "botActor": "7b0c1d2e-3f40-4a5b-8c6d-7e8f90a1b2c3",
+      "expect": {
+        "statementHex": "70656163687920626f742063616c6c207365617420763100112233445566778899aabbccddeeff002463336139653166372d326434622d346338652d396631612d366237643365356332613930002437623063316432652d336634302d346135622d386336642d376538663930613162326333",
+        "holds": false
+      }
+    },
+    {
+      "id": "bot-seat-another-bots-row",
+      "kind": "call",
+      "call": "botSeat",
+      "why": "The bot's Joined names another bot's row, with that bot's seat: it names the other account.",
+      "trustedKeys": [
+        {
+          "kid": "0dc776d2",
+          "publicKeyHex": "a0d02bca47407bc687a0fcaeddf1a19a80634849c1e99b842a0711259475b703"
+        }
+      ],
+      "seatHex": "0830646337373664320f003498cd5d6e273bb28f7cdc74277c022024788bb2c910a7ff7694e7f941922b7d4e65a04489ed8cb524d01abde060c310eb19d78dc5fc9fe3559432accd0c",
+      "callIdHex": "00112233445566778899aabbccddeeff",
+      "participantId": "e8f2a4c6-1b3d-4f5e-8a7c-9d0b2e4f6a81",
+      "botActor": "7b0c1d2e-3f40-4a5b-8c6d-7e8f90a1b2c3",
+      "server": {
+        "seedHex": "684e82a3b6b0601726cca6afce7896ebddc158b0e792e5b41a5bab92d90925b1",
+        "kid": "0dc776d2"
+      },
+      "expect": {
+        "statementHex": "70656163687920626f742063616c6c207365617420763100112233445566778899aabbccddeeff002465386632613463362d316233642d346635652d386137632d396430623265346636613831002437623063316432652d336634302d346135622d386336642d376538663930613162326333",
+        "holds": false
+      }
+    },
+    {
+      "id": "bot-seat-another-call",
+      "kind": "call",
+      "call": "botSeat",
+      "why": "A seat from another call of the chat does not seat the bot in this one.",
+      "trustedKeys": [
+        {
+          "kid": "0dc776d2",
+          "publicKeyHex": "a0d02bca47407bc687a0fcaeddf1a19a80634849c1e99b842a0711259475b703"
+        }
+      ],
+      "seatHex": "083064633737366432c9377afb3937e8596a3c415efd713ecf811089926f0f797ad5af78b2492b88b8e8fdb19fc12ca284b82c668800182776f89d166439d6abfd756cd3590302890a",
+      "callIdHex": "00112233445566778899aabbccddeeff",
+      "participantId": "5d1e7c2a-9b3f-4e8d-a6c1-2f4b8e9d0a7c",
+      "botActor": "7b0c1d2e-3f40-4a5b-8c6d-7e8f90a1b2c3",
+      "server": {
+        "seedHex": "684e82a3b6b0601726cca6afce7896ebddc158b0e792e5b41a5bab92d90925b1",
+        "kid": "0dc776d2"
+      },
+      "expect": {
+        "statementHex": "70656163687920626f742063616c6c207365617420763100112233445566778899aabbccddeeff002435643165376332612d396233662d346538642d613663312d326634623865396430613763002437623063316432652d336634302d346135622d386336642d376538663930613162326333",
+        "holds": false
+      }
+    },
+    {
+      "id": "bot-seat-ids-run-together",
+      "kind": "call",
+      "call": "botSeat",
+      "why": "The ids are length-prefixed: bytes moved from the participant id to the account are another statement.",
+      "trustedKeys": [
+        {
+          "kid": "0dc776d2",
+          "publicKeyHex": "a0d02bca47407bc687a0fcaeddf1a19a80634849c1e99b842a0711259475b703"
+        }
+      ],
+      "seatHex": "08306463373736643271f002a24d7baf7d480c42d855bc64c7bedc155c993ae620b5ed45de4f98a5a072cbd23e24683c3733c0e2699f4ca75345bc02c8bdff46c6caae81fb78cc1d0c",
+      "callIdHex": "00112233445566778899aabbccddeeff",
+      "participantId": "5d1e7c2a-9b3f-4e8d-a6c1-2f4b8e9d0a7c7b0c",
+      "botActor": "1d2e-3f40-4a5b-8c6d-7e8f90a1b2c3",
+      "expect": {
+        "statementHex": "70656163687920626f742063616c6c207365617420763100112233445566778899aabbccddeeff002835643165376332612d396233662d346538642d613663312d326634623865396430613763376230630020316432652d336634302d346135622d386336642d376538663930613162326333",
+        "holds": false
+      }
+    },
+    {
+      "id": "bot-seat-untrusted-key",
+      "kind": "call",
+      "call": "botSeat",
+      "why": "Signed under the server's kid by a key this client does not trust under it.",
+      "trustedKeys": [
+        {
+          "kid": "0dc776d2",
+          "publicKeyHex": "a0d02bca47407bc687a0fcaeddf1a19a80634849c1e99b842a0711259475b703"
+        }
+      ],
+      "seatHex": "083064633737366432e31a5a39d7027e6c14237788d00ff0493beb1633cb3de200772787c32ac2e77e3621325fbe0133dc551e16abb3fc3a14be166029e201a87642820cf6deafeb0c",
+      "callIdHex": "00112233445566778899aabbccddeeff",
+      "participantId": "5d1e7c2a-9b3f-4e8d-a6c1-2f4b8e9d0a7c",
+      "botActor": "7b0c1d2e-3f40-4a5b-8c6d-7e8f90a1b2c3",
+      "expect": {
+        "statementHex": "70656163687920626f742063616c6c207365617420763100112233445566778899aabbccddeeff002435643165376332612d396233662d346538642d613663312d326634623865396430613763002437623063316432652d336634302d346135622d386336642d376538663930613162326333",
+        "holds": false
+      }
+    },
+    {
+      "id": "bot-seat-unknown-kid",
+      "kind": "call",
+      "call": "botSeat",
+      "why": "Signed by a key this client does not trust at all.",
+      "trustedKeys": [
+        {
+          "kid": "0dc776d2",
+          "publicKeyHex": "a0d02bca47407bc687a0fcaeddf1a19a80634849c1e99b842a0711259475b703"
+        }
+      ],
+      "seatHex": "083664346266306530e31a5a39d7027e6c14237788d00ff0493beb1633cb3de200772787c32ac2e77e3621325fbe0133dc551e16abb3fc3a14be166029e201a87642820cf6deafeb0c",
+      "callIdHex": "00112233445566778899aabbccddeeff",
+      "participantId": "5d1e7c2a-9b3f-4e8d-a6c1-2f4b8e9d0a7c",
+      "botActor": "7b0c1d2e-3f40-4a5b-8c6d-7e8f90a1b2c3",
+      "expect": {
+        "statementHex": "70656163687920626f742063616c6c207365617420763100112233445566778899aabbccddeeff002435643165376332612d396233662d346538642d613663312d326634623865396430613763002437623063316432652d336634302d346135622d386336642d376538663930613162326333",
+        "holds": false
+      }
+    },
+    {
+      "id": "bot-seat-previous-key",
+      "kind": "call",
+      "call": "botSeat",
+      "why": "A seat under a retired key the server still publishes holds, as a credential under it does.",
+      "trustedKeys": [
+        {
+          "kid": "0dc776d2",
+          "publicKeyHex": "a0d02bca47407bc687a0fcaeddf1a19a80634849c1e99b842a0711259475b703"
+        },
+        {
+          "kid": "928d67d2",
+          "publicKeyHex": "da23e4ec59c86f27e7229132cfe0b2be1662328bc4951a20c6d89334e902d299"
+        }
+      ],
+      "seatHex": "08393238643637643248bb9ca99c07e8a5d764aca634225dff20053114a1150f3e3315494fce3107bc0c989780e9817f382fd72409fa383c891021c2243f0d3fb631269f0432d88f00",
+      "callIdHex": "00112233445566778899aabbccddeeff",
+      "participantId": "5d1e7c2a-9b3f-4e8d-a6c1-2f4b8e9d0a7c",
+      "botActor": "7b0c1d2e-3f40-4a5b-8c6d-7e8f90a1b2c3",
+      "server": {
+        "seedHex": "8216b441a1383ebb3f74b2fc375f8b89889f2bf66089c330afc79099c9207682",
+        "kid": "928d67d2"
+      },
+      "expect": {
+        "statementHex": "70656163687920626f742063616c6c207365617420763100112233445566778899aabbccddeeff002435643165376332612d396233662d346538642d613663312d326634623865396430613763002437623063316432652d336634302d346135622d386336642d376538663930613162326333",
+        "holds": true
+      }
+    },
+    {
+      "id": "bot-seat-none",
+      "kind": "call",
+      "call": "botSeat",
+      "why": "No seat: a bot's Joined from a build before seats, or from an operator with none, binds nothing.",
+      "trustedKeys": [
+        {
+          "kid": "0dc776d2",
+          "publicKeyHex": "a0d02bca47407bc687a0fcaeddf1a19a80634849c1e99b842a0711259475b703"
+        }
+      ],
+      "seatHex": "",
+      "callIdHex": "00112233445566778899aabbccddeeff",
+      "participantId": "5d1e7c2a-9b3f-4e8d-a6c1-2f4b8e9d0a7c",
+      "botActor": "7b0c1d2e-3f40-4a5b-8c6d-7e8f90a1b2c3",
+      "expect": {
+        "statementHex": "70656163687920626f742063616c6c207365617420763100112233445566778899aabbccddeeff002435643165376332612d396233662d346538642d613663312d326634623865396430613763002437623063316432652d336634302d346135622d386336642d376538663930613162326333",
+        "holds": false
+      }
+    },
+    {
+      "id": "bot-seat-cut",
+      "kind": "call",
+      "call": "botSeat",
+      "why": "A seat one byte short.",
+      "trustedKeys": [
+        {
+          "kid": "0dc776d2",
+          "publicKeyHex": "a0d02bca47407bc687a0fcaeddf1a19a80634849c1e99b842a0711259475b703"
+        }
+      ],
+      "seatHex": "08306463373736643271f002a24d7baf7d480c42d855bc64c7bedc155c993ae620b5ed45de4f98a5a072cbd23e24683c3733c0e2699f4ca75345bc02c8bdff46c6caae81fb78cc1d",
+      "callIdHex": "00112233445566778899aabbccddeeff",
+      "participantId": "5d1e7c2a-9b3f-4e8d-a6c1-2f4b8e9d0a7c",
+      "botActor": "7b0c1d2e-3f40-4a5b-8c6d-7e8f90a1b2c3",
+      "expect": {
+        "statementHex": "70656163687920626f742063616c6c207365617420763100112233445566778899aabbccddeeff002435643165376332612d396233662d346538642d613663312d326634623865396430613763002437623063316432652d336634302d346135622d386336642d376538663930613162326333",
+        "holds": false
+      }
+    },
+    {
+      "id": "bot-seat-flipped",
+      "kind": "call",
+      "call": "botSeat",
+      "why": "Any changed bit of the signature.",
+      "trustedKeys": [
+        {
+          "kid": "0dc776d2",
+          "publicKeyHex": "a0d02bca47407bc687a0fcaeddf1a19a80634849c1e99b842a0711259475b703"
+        }
+      ],
+      "seatHex": "08306463373736643271f002a24d7baf7d480c42d855bc64c7bedc155c993ae620b5ed45de4f98a5a072cbd23e24683c3733c0e2699f4ca75345bc02c8bdff46c6caae81fb78cc1d0d",
+      "callIdHex": "00112233445566778899aabbccddeeff",
+      "participantId": "5d1e7c2a-9b3f-4e8d-a6c1-2f4b8e9d0a7c",
+      "botActor": "7b0c1d2e-3f40-4a5b-8c6d-7e8f90a1b2c3",
+      "expect": {
+        "statementHex": "70656163687920626f742063616c6c207365617420763100112233445566778899aabbccddeeff002435643165376332612d396233662d346538642d613663312d326634623865396430613763002437623063316432652d336634302d346135622d386336642d376538663930613162326333",
+        "holds": false
       }
     }
   ]

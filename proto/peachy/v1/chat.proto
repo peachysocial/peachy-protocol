@@ -548,6 +548,7 @@ message PublishKeyPackagesRequest {
   // (invalid_argument otherwise); taken packages and the last-resort rule are
   // unchanged. See docs/delivery.md, Publish.
   bool replace_pool = 5;
+  repeated bytes reserved_refs = 6;
 }
 
 message PublishKeyPackagesResponse {
@@ -771,6 +772,21 @@ message SubmitCommitRequest {
   string enroll_organization_id = 17;
   CommitScope scope = 18;
   bool rewind = 19;
+
+  // A founding that enrolls its own stamp set, with no roster behind it (see
+  // docs/delivery.md, Commit stamps). With stamp_set, on a handle that holds no
+  // set, the handle's founding commit (epoch 0) enrolls that set, signed in or
+  // not: only the founder holds epoch 0's send key, so nobody else need vouch for
+  // the group's admins, and the server learns no account for them. stamp must
+  // verify under a key of the new set, as for every enrollment. Refused with
+  // invalid_argument without stamp_set, beside enroll_community_id or
+  // enroll_organization_id, or on an own-scope commit; never taken on a call
+  // link's handle; ignored on a handle that already holds a set. An encrypted
+  // event is founded this way (docs/events.md, Governed by its hosts). The server
+  // takes it only while the remote flag events.sealed is on. It grants nothing on
+  // its own: a device honors a set only when its group's sealed state names the
+  // same keys.
+  bool enroll_founding = 20;
 }
 
 enum CommitScope {
@@ -824,6 +840,15 @@ message GetMinSupportedVersionResponse {
   // Checks switched on for the caller's account alone, while one is tried on a
   // share of accounts. Empty without a session. Kept like ProtocolFloor.client_refusals.
   repeated string account_client_refusals = 5;
+  repeated UpdateReason update_reasons = 6;
+  string next_min_supported_version = 7;
+  google.protobuf.Timestamp next_min_effective_at = 8;
+}
+
+message UpdateReason {
+  string symbol = 1;
+  string title = 2;
+  string body = 3;
 }
 
 // What the envelope doors take now, and the next refusal the server has
@@ -897,6 +922,7 @@ message RemoteConfig {
 
   // How often to fetch again. A client clamps it to 600 through 21600 seconds.
   uint32 refresh_seconds = 3;
+  string account_id = 4;
 }
 
 // One rule, applied only when its name is in the device's registry with the same kind.
@@ -1489,7 +1515,7 @@ message StateChangedEvent {
 }
 
 message CreateHandleRequest {
-  reserved 3 to 6;
+  reserved 3 to 8;
 
   // SHA-256("peachy handle v1" || group id), 32 bytes. See docs/delivery.md.
   bytes handle = 1;

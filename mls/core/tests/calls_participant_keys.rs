@@ -128,6 +128,7 @@ fn joined(member: &Client, participant: &str, session: &str) -> CallSignal {
             started_at_ms: 0,
             media_key_pq: Vec::new(),
             participation: None,
+            bot_seat: Vec::new(),
         },
     )
 }
@@ -459,6 +460,7 @@ fn a_participant_removed_by_commit_hears_nothing_after_the_rotation() {
                     started_at_ms: 0,
                     media_key_pq: public_pq.clone(),
                     participation: own_mark(),
+                    bot_seat: Vec::new(),
                 },
             ),
         )
@@ -620,6 +622,7 @@ fn reseated_leaf(hook: EpochHook) -> (bool, bool) {
                     started_at_ms: 0,
                     media_key_pq: public_pq.clone(),
                     participation: own_mark(),
+                    bot_seat: Vec::new(),
                 },
             ),
         )
@@ -1390,6 +1393,7 @@ fn a_joined_cannot_name_the_receivers_id_or_rename_to_a_bound_one() {
                     started_at_ms: 0,
                     media_key_pq: public_pq.clone(),
                     participation: own_mark(),
+                    bot_seat: Vec::new(),
                 },
             ),
         )
@@ -1444,6 +1448,7 @@ fn squat_joined(
             started_at_ms: 0,
             media_key_pq: media_key_pq.to_vec(),
             participation: own_mark(),
+            bot_seat: Vec::new(),
         },
     );
     squatter
@@ -1867,6 +1872,7 @@ fn join_keeping(
                     started_at_ms: 0,
                     media_key_pq: public_pq.clone(),
                     participation: own_mark(),
+                    bot_seat: Vec::new(),
                 },
             ),
         )
@@ -2626,6 +2632,7 @@ fn joined_as(
             started_at_ms,
             media_key_pq: key_pq.to_vec(),
             participation,
+            bot_seat: Vec::new(),
         },
     );
     let message = member

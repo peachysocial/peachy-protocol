@@ -585,7 +585,11 @@ impl crate::Client {
     pub fn advertised_capabilities(&self) -> Result<Vec<u16>> {
         let mut set: BTreeSet<u16> = table()?.core_listed().into_iter().collect();
         set.extend(self.app_capabilities.iter().copied());
-        #[cfg(any(feature = "test-forgery", feature = "fixture"))]
+        #[cfg(any(
+            feature = "test-forgery",
+            feature = "fixture",
+            feature = "capability-stand-in"
+        ))]
         {
             let (without, with) = &self.capability_stand_in;
             set.extend(with.iter().copied());
@@ -678,7 +682,11 @@ impl crate::Client {
     /// package this client makes from now on leaves it off. For tests and
     /// the golden fixture only: how a group proves a member whose build
     /// lacks a capability gets the old form, and how its renewal changes that.
-    #[cfg(any(feature = "test-forgery", feature = "fixture"))]
+    #[cfg(any(
+        feature = "test-forgery",
+        feature = "fixture",
+        feature = "capability-stand-in"
+    ))]
     #[doc(hidden)]
     pub fn act_as_build_without(&mut self, cap: u16) {
         self.capability_stand_in.0.insert(cap);
@@ -688,7 +696,11 @@ impl crate::Client {
 
     /// Act as a build that advertises `cap` beyond this one's set, table or
     /// not: a newer build, as an older one sees it. Tests and fixture only.
-    #[cfg(any(feature = "test-forgery", feature = "fixture"))]
+    #[cfg(any(
+        feature = "test-forgery",
+        feature = "fixture",
+        feature = "capability-stand-in"
+    ))]
     #[doc(hidden)]
     pub fn act_as_build_with(&mut self, cap: u16) {
         self.capability_stand_in.1.insert(cap);
@@ -697,7 +709,11 @@ impl crate::Client {
     }
 
     /// Back to this build's own set. Tests and fixture only.
-    #[cfg(any(feature = "test-forgery", feature = "fixture"))]
+    #[cfg(any(
+        feature = "test-forgery",
+        feature = "fixture",
+        feature = "capability-stand-in"
+    ))]
     #[doc(hidden)]
     pub fn act_as_this_build(&mut self) {
         self.capability_stand_in = Default::default();

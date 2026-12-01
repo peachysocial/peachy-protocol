@@ -815,6 +815,73 @@ fn a_founding_with_no_keyed_leaf_is_refused() {
     assert!(founding.welcome.is_none());
 }
 
+/// A REMOVED ADMIN LEAVES THE SET BEFORE THE REMOVE. An admin's removal
+/// strips them from `adm` in the ban commit (or in
+/// a commit of its own, where there is no ban), while their leaf is still in
+/// the tree: every device takes it, every `stk` drops their key, and the
+/// server's set follows, so no epoch exists where their stamp key, plus a
+/// send key any member could lend them, still passes the server. The
+/// Remove after it carries no set and changes nothing there. The control:
+/// a Remove first leaves their key in the set until a state commit.
+#[test]
+fn a_removed_admins_key_leaves_the_set_in_the_ban_commit_before_the_remove() {
+    let keys = issuer();
+    let World {
+        mut server,
+        mut ada,
+        mut bo,
+        mut cy,
+        mal: _,
+    } = world(&keys, &[ADA, CY], true);
+    let only_ada = key_set(&[ada.stamp_key_entry(G).unwrap()]);
+    let cy_key = cy.stamp_key_entry(G).unwrap().key;
+    assert!(server.set.as_ref().unwrap().contains(&cy_key));
+
+    // 1. The ban with the strip, Cy still in the tree.
+    let mut banned = meta_of(&ada, G);
+    banned["adm"] = json!([ADA]);
+    banned["ban"] = json!([CY]);
+    change(&mut server, G, &mut ada, &banned, &mut [&mut bo, &mut cy]);
+    assert!(
+        people(&ada, G).contains(&CY.to_string()),
+        "Cy is still seated"
+    );
+    assert_eq!(server.set.as_deref(), Some(only_ada.as_slice()));
+    for device in [&ada, &bo, &cy] {
+        assert_eq!(
+            meta_of(device, G)["stk"],
+            json!([ada.stamp_key_entry(G).unwrap().to_json()])
+        );
+    }
+    assert!(!cy.commits_here(G).unwrap());
+
+    // 2. The Remove: no set, and the set already lacks Cy's key.
+    let removal = ada.remove_person(G, CY).unwrap();
+    assert!(ada.commit_stamp(G, &removal.commit).unwrap().set.is_none());
+    send(&mut server, &mut ada, G, &removal).expect("an admin's Remove is stamped");
+    bo.process_commit(G, &removal.commit).unwrap();
+    assert!(!people(&ada, G).contains(&CY.to_string()));
+    assert_eq!(server.set.as_deref(), Some(only_ada.as_slice()));
+
+    // THE CONTROL, the order before this fix: a Remove first sends no set,
+    // so the removed admin's key stays in the server's set past the Remove.
+    let World {
+        server: mut before,
+        ada: mut ada2,
+        bo: mut bo2,
+        cy: cy2,
+        mal: _,
+    } = world(&keys, &[ADA, CY], true);
+    let cy2_key = cy2.stamp_key_entry(G).unwrap().key;
+    let removal = ada2.remove_person(G, CY).unwrap();
+    send(&mut before, &mut ada2, G, &removal).unwrap();
+    bo2.process_commit(G, &removal.commit).unwrap();
+    assert!(
+        before.set.as_ref().unwrap().contains(&cy2_key),
+        "a Remove alone leaves the removed admin's key in the set"
+    );
+}
+
 #[test]
 fn a_lost_phones_new_device_stamps_with_the_accounts_key_at_once() {
     let keys = issuer();
@@ -1519,6 +1586,92 @@ fn commit_proposals_skips_a_bad_proposal_and_commits_the_rest() {
     );
 }
 
+/// A KEY PACKAGE SEATS ONCE AT THE PROPOSAL DOOR TOO. Cy's second phone is seated from package P and later removed. Her
+/// third device, seated after P and so holding no note of it, proposes P
+/// again, as a modified device or one without the note would: the admin's
+/// device, which noted P when it seated it, leaves that Add out of its
+/// commit instead of seating a leaf whose private key is gone.
+#[test]
+fn commit_proposals_leaves_out_a_spent_key_package() {
+    let keys = issuer();
+    let World {
+        mut server,
+        mut ada,
+        mut bo,
+        mut cy,
+        mut mal,
+    } = world(&keys, &[ADA], true);
+    let mut open = meta_of(&ada, G);
+    open["pol"]["add"] = json!("any");
+    change(
+        &mut server,
+        G,
+        &mut ada,
+        &open,
+        &mut [&mut bo, &mut cy, &mut mal],
+    );
+
+    // Cy's second phone, seated from P.
+    let mut cy_two = client(&keys, 6, CY, "device-cy-2");
+    let spent = cy_two.generate_key_package().unwrap();
+    let asked = cy.propose_add(G, &spent).unwrap();
+    ada.process_message(G, &asked).unwrap();
+    let seated = ada.commit_proposals(G).unwrap().expect("Ada seats it");
+    send(&mut server, &mut ada, G, &seated).unwrap();
+    for device in [&mut bo, &mut mal] {
+        let _ = device.process_message(G, &asked);
+        device.process_commit(G, &seated.commit).unwrap();
+    }
+    cy.process_commit(G, &seated.commit).unwrap();
+    cy_two.join_from_welcome(&seated.welcome.unwrap()).unwrap();
+
+    // Her third device, seated after P: it holds no note of P.
+    let mut cy_three = client(&keys, 7, CY, "device-cy-3");
+    let third = cy
+        .propose_add(G, &cy_three.generate_key_package().unwrap())
+        .unwrap();
+    ada.process_message(G, &third).unwrap();
+    let added = ada.commit_proposals(G).unwrap().expect("Ada seats it");
+    send(&mut server, &mut ada, G, &added).unwrap();
+    for device in [&mut bo, &mut mal, &mut cy_two] {
+        let _ = device.process_message(G, &third);
+        device.process_commit(G, &added.commit).unwrap();
+    }
+    cy.process_commit(G, &added.commit).unwrap();
+    cy_three.join_from_welcome(&added.welcome.unwrap()).unwrap();
+
+    // The second phone's leaf goes.
+    let leaf = ada.leaf_of_device(G, "device-cy-2").unwrap();
+    let removal = ada
+        .remove_member(G, leaf, &leaf_key(&ada, G, leaf))
+        .unwrap();
+    send(&mut server, &mut ada, G, &removal).unwrap();
+    for device in [&mut bo, &mut mal, &mut cy, &mut cy_three] {
+        device.process_commit(G, &removal.commit).unwrap();
+    }
+
+    // The third device proposes P again; it holds no note, so it builds it.
+    let replay = cy_three
+        .propose_add(G, &spent)
+        .expect("a device with no note proposes it");
+    ada.process_message(G, &replay).unwrap();
+    let after = ada.commit_proposals(G).unwrap();
+    if let Some(bundle) = after {
+        assert!(
+            ada.staged_joiners(G).unwrap().is_empty(),
+            "the spent package seats nobody"
+        );
+        assert!(bundle.welcome.is_none(), "and no Welcome goes out for it");
+        ada.clear_pending_commit(G).unwrap();
+    }
+    // Cy's own device, which noted P when it merged that seat, would not
+    // have proposed it at all.
+    match cy.propose_add(G, &spent) {
+        Err(Error::InvalidArgument(why)) => assert!(why.contains("seats once"), "{why}"),
+        other => panic!("Cy's device proposed a spent package: {other:?}"),
+    }
+}
+
 /// A DEVICE THE CALLER WILL NOT SEAT IS LEFT OUT: the admin's
 /// device commits the queued proposals without the Add of a device it
 /// names, and commits the rest. With nothing else queued it commits its
@@ -1721,6 +1874,124 @@ fn only_an_admin_stamps_a_governed_groups_link() {
     // An ungoverned group's link takes no stamp.
     let World { bo, .. } = world(&keys, &[ADA], false);
     assert_eq!(bo.link_stamp(G, &[], false, &[], &[]).unwrap(), None);
+}
+
+/// A GOVERNED INBOX ANSWERS TO ITS GROUP'S HANDLE (docs/protocol/
+/// sealed-messages.md §A governed inbox): a call to it is stamped as a
+/// governed group's link change is, by a key of the handle's live set at its
+/// current epoch, over the inbox statement (its domain, the inbox's handle,
+/// the call's op). A member's core writes none, and the stamp names this
+/// inbox and op only.
+#[test]
+fn only_an_admin_stamps_a_call_to_the_groups_inbox() {
+    let keys = issuer();
+    let World {
+        server, ada, mal, ..
+    } = world(&keys, &[ADA], true);
+    let inbox = [7u8; 32];
+    let (stamp, _) = ada
+        .inbox_proof(G, &inbox, b"peachy inbox close v1")
+        .unwrap();
+    let statement =
+        peachy_mls_core::listing_inbox::inbox_statement(&inbox, b"peachy inbox close v1");
+    assert!(statement.starts_with(b"peachy governed inbox v1"));
+    let message = stamp_message(&server.handle, server.epoch, &statement, None);
+    assert!(stamp_verifies(
+        server.set.as_ref().unwrap(),
+        &message,
+        &stamp
+    ));
+    // Not another inbox's, not another op's, not another epoch's.
+    for other in [
+        peachy_mls_core::listing_inbox::inbox_statement(&[8u8; 32], b"peachy inbox close v1"),
+        peachy_mls_core::listing_inbox::inbox_statement(&inbox, b"peachy inbox fetch v2"),
+    ] {
+        let message = stamp_message(&server.handle, server.epoch, &other, None);
+        assert!(!stamp_verifies(
+            server.set.as_ref().unwrap(),
+            &message,
+            &stamp
+        ));
+    }
+    let later = stamp_message(&server.handle, server.epoch + 1, &statement, None);
+    assert!(!stamp_verifies(
+        server.set.as_ref().unwrap(),
+        &later,
+        &stamp
+    ));
+    assert!(matches!(
+        mal.inbox_proof(G, &inbox, b"peachy inbox close v1")
+            .map(|_| ()),
+        Err(Error::PolicyRefused(DenyReason::CommitNeedsAdmin))
+    ));
+}
+
+/// A REMOVED ADMIN'S INBOX POWERS END IN THE REMOVE ITSELF
+/// (docs/sealed-messages.md §A governed inbox). A Remove changes no
+/// state, so the handle's stamp set still names the removed admin's key
+/// after it, and that key is derived from their account: a stamp alone
+/// would still verify. The inbox therefore also takes the event's send key
+/// at the same epoch, as a governed group's own link does, and the proof
+/// the core writes carries exactly the send key every member at that epoch
+/// holds. The removed admin's device holds no copy past the Remove, so it
+/// computes no proof and no send key there.
+#[test]
+fn an_inbox_proof_carries_the_epochs_send_key_and_a_removed_admin_has_none() {
+    let keys = issuer();
+    let World {
+        mut server,
+        mut ada,
+        mut bo,
+        mut cy,
+        mut mal,
+    } = world(&keys, &[ADA, CY], true);
+    let inbox = [7u8; 32];
+    let cy_key = cy.stamp_key_entry(G).unwrap().key;
+    assert!(
+        server.set.as_ref().unwrap().contains(&cy_key),
+        "Cy is a host"
+    );
+    let (_, before) = cy.inbox_proof(G, &inbox, b"peachy inbox fetch v2").unwrap();
+
+    // Ada removes Cy: a Remove, with no state in it.
+    let removal = ada.remove_person(G, CY).unwrap();
+    let stamp = ada.commit_stamp(G, &removal.commit).unwrap();
+    assert!(stamp.set.is_none(), "a Remove hands the server no new set");
+    send(&mut server, &mut ada, G, &removal).unwrap();
+    for other in [&mut bo, &mut mal] {
+        other.process_commit(G, &removal.commit).unwrap();
+    }
+    let _ = cy.process_commit(G, &removal.commit);
+    assert!(
+        server.set.as_ref().unwrap().contains(&cy_key),
+        "the server's set still names the removed host's key until a state commit strips it"
+    );
+
+    // The remaining host's proof: a stamp under the live set at the new
+    // epoch, and the send key every member now holds.
+    let (stamp, send_key) = ada
+        .inbox_proof(G, &inbox, b"peachy inbox fetch v2")
+        .unwrap();
+    let statement =
+        peachy_mls_core::listing_inbox::inbox_statement(&inbox, b"peachy inbox fetch v2");
+    let message = stamp_message(&server.handle, server.epoch, &statement, None);
+    assert!(stamp_verifies(
+        server.set.as_ref().unwrap(),
+        &message,
+        &stamp
+    ));
+    assert_eq!(
+        &send_key[..],
+        &bo.export_secret(G, peachy_mls_core::SEND_KEY_LABEL, G, 32)
+            .unwrap()[..],
+        "the proof's send key is the epoch's, as every member exports it"
+    );
+    assert_ne!(&send_key[..], &before[..], "the Remove moved the send key");
+    // The removed host: no proof, and no send key at the new epoch.
+    assert!(cy.inbox_proof(G, &inbox, b"peachy inbox fetch v2").is_err());
+    assert!(cy
+        .export_secret(G, peachy_mls_core::SEND_KEY_LABEL, G, 32)
+        .map_or(true, |k| k[..] != send_key[..]));
 }
 
 #[test]

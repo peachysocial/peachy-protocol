@@ -157,8 +157,7 @@
 //!   `pol.meta: "adm"`. [`DenyReason::MemberSetNotOwn`] is never returned.
 //! - A commit whose resulting tree seats a bot leaf while `acp` is on, while
 //!   `bot` is not absent, `"invoke"` or `"member"` outside a direct chat, or
-//!   not `"dm"` in one (a person-to-bot chat), without `0xF1AB`
-//!   required, with more than [`MAX_BOT_LEAVES`] bot leaves, with two leaves
+//!   not `"dm"` in one (a person-to-bot chat), with more than [`MAX_BOT_LEAVES`] bot leaves, with two leaves
 //!   of one bot, with a bot leaf `bots` does not name, or, in a person-to-bot
 //!   chat, with anything but exactly one person (any number of their devices)
 //!   and exactly one bot leaf, is [`DenyReason::BotSeatedWhenDisallowed`],
@@ -338,9 +337,9 @@ pub struct CommitFacts<'a> {
     /// with [`Self::added`] and [`Self::removed`], the people of the tree the
     /// commit leaves. Read only in a person-to-bot chat that seats a bot.
     pub seated_people: Vec<String>,
-    /// The group's context requires `0xF1AB` (`peachy_bot_aware`) after the
+    /// The group's context requires `0xF1B9` (`peachy_events`) after the
     /// commit.
-    pub bot_aware_required: bool,
+    pub events_required: bool,
 }
 
 /// The inputs of a joiner's judgement of the group a Welcome seats it in
@@ -356,8 +355,17 @@ pub struct WelcomeFacts<'a> {
     /// The actors of the tree's person leaves, `""` for a leaf whose
     /// credential names nobody.
     pub people: Vec<String>,
-    /// The group's context requires `0xF1AB`.
-    pub bot_aware_required: bool,
+    /// The group's context requires `0xF1B9` (`peachy_events`).
+    pub events_required: bool,
+    /// The Welcome's signer (its GroupInfo's), `""` when it does not
+    /// identify. Read only where the state is an event's.
+    pub signer: &'a str,
+    /// The joining device's own person, lowercase, `""` when not known.
+    /// Read only where the state is an event's.
+    pub joiner: &'a str,
+    /// The stamp keys the person leaves of the Welcome's tree carry, every
+    /// leaf's. Read only where the state is an event's.
+    pub leaf_keys: Vec<crate::stamps::LeafKey>,
 }
 
 struct Policy {
@@ -1285,11 +1293,14 @@ impl<'a> BotCommit<'a> {
 
 /// Deny 28 on the state a commit leaves: `meta` is the state after it
 /// (`None` for a group with no state, or one that does not read).
-fn refuse_bot_seats(
-    bots: &BotCommit<'_>,
-    meta: Option<&Map<String, Value>>,
-    bot_aware_required: bool,
-) -> PolicyDecision {
+///
+/// Whether the group's context requires `0xF1AB` (`peachy_bot_aware`) of
+/// every leaf is NOT judged (2026-11-30, docs/bots.md §A leaf that
+/// doesn't read bots): a bot is seated beside a leaf whose device has not
+/// updated yet. That device's build is below the served minimum, so it
+/// fetches nothing until it updates, and then drains with a core that reads
+/// bots. Cores before then refused such a seat (code 28) and forked.
+fn refuse_bot_seats(bots: &BotCommit<'_>, meta: Option<&Map<String, Value>>) -> PolicyDecision {
     use PolicyDecision::{Allow, Deny};
     if bots.result.is_empty() {
         return Allow;
@@ -1298,7 +1309,7 @@ fn refuse_bot_seats(
     let Some(meta) = meta else {
         return refused;
     };
-    if !bot_aware_required || bots.result.len() > MAX_BOT_LEAVES || !seats_bots(meta) {
+    if bots.result.len() > MAX_BOT_LEAVES || !seats_bots(meta) {
         return refused;
     }
     // One leaf per bot: a second leaf would read under the first's entry.
@@ -1439,6 +1450,10 @@ pub struct RejoinFacts<'a> {
     pub signer: &'a str,
     /// The signer's leaf is a bot's.
     pub signer_is_bot: bool,
+    /// The state the Welcome carries, `None` when it carries none. Read where
+    /// the kept state is an event's, and, where it is not, for `ee` alone (a
+    /// chat never becomes an event).
+    pub welcome: Option<&'a [u8]>,
 }
 
 /// THE REJOIN RULE: whether a device takes a Welcome back into the SAME
@@ -1451,9 +1466,45 @@ pub struct RejoinFacts<'a> {
 /// holds its committer, and a rejoin from them would seat an honest device
 /// there. Any other Welcome is taken, and what changed while the device was
 /// away is told, not refused (`RejoinReport`).
+///
+/// AN EVENT STAYS THE EVENT IT WAS (docs/events.md §The rules):
+/// where the kept state carries a readable `ee`, the Welcome's state must be
+/// one an event keeps, with `x` still set if it was, and its signer one of
+/// the kept state's admins, whether or not the kept state reads as governed
+/// ([`DenyReason::EventStateInvalid`], [`DenyReason::RejoinNeedsAdmin`]). So
+/// nobody hands a device back a chat, or another event, under the id of an
+/// event it knew.
 pub fn judge_rejoin_welcome(f: &RejoinFacts<'_>) -> PolicyDecision {
     let parsed = parse(f.kept);
     let policy = closed_policy_of(parsed.as_ref());
+    if let Some(before) = parsed.as_ref().and_then(crate::event::event_of) {
+        let after = f
+            .welcome
+            .filter(|bytes| crate::event::event_bytes_fit(bytes))
+            .and_then(parse_new)
+            .filter(crate::event::state_keeps_event)
+            .and_then(|state| crate::event::event_of(&state));
+        let Some(after) = after else {
+            return PolicyDecision::Deny(DenyReason::EventStateInvalid);
+        };
+        if before.contains_key("x") && !after.contains_key("x") {
+            return PolicyDecision::Deny(DenyReason::EventStateInvalid);
+        }
+        let admin =
+            !f.signer.is_empty() && !f.signer_is_bot && policy.admins.iter().any(|a| a == f.signer);
+        return if admin {
+            PolicyDecision::Allow
+        } else {
+            PolicyDecision::Deny(DenyReason::RejoinNeedsAdmin)
+        };
+    }
+    // A CHAT NEVER BECOMES AN EVENT, through a Welcome as through a commit
+    // (docs/events.md §The rules, rule 1): a device that kept a
+    // state with no `ee` refuses a Welcome back into the same group whose
+    // state carries one.
+    if parsed.is_some() && f.welcome.is_some_and(crate::event::carries_event_key) {
+        return PolicyDecision::Deny(DenyReason::EventStateInvalid);
+    }
     if !parsed.as_ref().is_some_and(governed) || policy.admins.is_empty() {
         return PolicyDecision::Allow;
     }
@@ -1472,6 +1523,46 @@ pub fn judge_rejoin_welcome(f: &RejoinFacts<'_>) -> PolicyDecision {
 pub fn judge_commit(facts: &CommitFacts<'_>) -> PolicyDecision {
     use PolicyDecision::{Allow, Deny};
     let Some(prior_meta) = facts.prior_meta else {
+        // THE FOUNDING OF AN EVENT (docs/events.md §The rules): the
+        // one commit that may write `ee`, judged for the state an event
+        // keeps and the capability its group requires. A founding that
+        // writes no `ee` is judged exactly as before.
+        if let Some(new_meta) = facts.new_meta {
+            if crate::event::carries_event_key(new_meta) {
+                let Some(next) = parse_new(new_meta) else {
+                    return Deny(DenyReason::MetaUnreadable);
+                };
+                if !crate::event::event_bytes_fit(new_meta)
+                    || !crate::event::state_keeps_event(&next)
+                    || !facts.events_required
+                {
+                    return Deny(DenyReason::EventStateInvalid);
+                }
+                // AN EVENT IS FOUNDED ALONE: the tree before the founding
+                // holds only the committer's own account, so nobody who
+                // joined a chat finds it an event a commit later. A group
+                // with no state is not judged otherwise, at any epoch, so
+                // this is what makes "the founding" the group's beginning.
+                let alone = !facts.sender.is_empty()
+                    && !facts.sender_is_bot
+                    && facts.seated_bots.is_empty()
+                    && !facts.seated_people.is_empty()
+                    && facts.seated_people.iter().all(|p| p == facts.sender);
+                if !alone {
+                    return Deny(DenyReason::EventStateInvalid);
+                }
+                // AND NAMES ITS FOUNDER ITS ONE HOST: every host holds a
+                // leaf that carries their stamp key, and at the founding
+                // only the founder holds a leaf at all. Anybody else
+                // becomes a host later, once seated, by a commit that is
+                // refused until their leaf carries a key
+                // ([`DenyReason::AdminNeedsStampKey`]).
+                let admins = crate::orders::admins(&Value::Object(next.clone()));
+                if admins.len() != 1 || admins[0] != facts.sender {
+                    return Deny(DenyReason::EventStateInvalid);
+                }
+            }
+        }
         return judge_bots_without_state(facts);
     };
     // Never falls open: a meta that names no readable policy is judged as
@@ -1479,6 +1570,7 @@ pub fn judge_commit(facts: &CommitFacts<'_>) -> PolicyDecision {
     let parsed = parse(prior_meta);
     let policy = closed_policy_of(parsed.as_ref());
     let prior_map = parsed.unwrap_or_default();
+    let prior_is_event = crate::event::event_of(&prior_map).is_some();
     // An unidentified sender is nobody: never an admin, and nothing it adds
     // or removes is its own. Fails closed, so a lapsed leaf can pass no rule
     // an identified non-admin could not.
@@ -1552,7 +1644,12 @@ pub fn judge_commit(facts: &CommitFacts<'_>) -> PolicyDecision {
             }
             continue;
         }
-        if !own(actor) && !admin && !policy.add_any && !policy.link_admits {
+        // ONLY A HOST SEATS ANYONE IN AN EVENT (docs/events.md
+        // §Admitting people): there a link that needs no approval means a
+        // host's device seats an asker without a tap, never that a guest's
+        // device may.
+        let link_admits = policy.link_admits && !prior_is_event;
+        if !own(actor) && !admin && !policy.add_any && !link_admits {
             return Deny(DenyReason::AddNeedsAdmin);
         }
     }
@@ -1600,6 +1697,14 @@ pub fn judge_commit(facts: &CommitFacts<'_>) -> PolicyDecision {
             Ok(admins) => next_admins = Some(admins),
             Err(reason) => return Deny(reason),
         }
+        if next_map.contains_key(crate::event::EVENT_STATE_KEY)
+            && !crate::event::event_bytes_fit(new_meta)
+        {
+            return Deny(DenyReason::EventStateInvalid);
+        }
+        if let PolicyDecision::Deny(reason) = judge_event_change(&prior_map, &next_map, admin) {
+            return Deny(reason);
+        }
         if key_changed(&prior_map, &next_map, AWAITED_KEY) {
             let may_remove = admin || policy.rm_any;
             if let Deny(reason) =
@@ -1609,6 +1714,12 @@ pub fn judge_commit(facts: &CommitFacts<'_>) -> PolicyDecision {
             }
         }
         next_state = Some(next_map);
+    }
+    // AN EVENT'S GROUP REQUIRES `peachy_events`, after every commit.
+    if !facts.events_required
+        && crate::event::event_of(next_state.as_ref().unwrap_or(&prior_map)).is_some()
+    {
+        return Deny(DenyReason::EventStateInvalid);
     }
 
     // A GOVERNED GROUP KEEPS AN ADMIN: a commit
@@ -1669,7 +1780,105 @@ pub fn judge_commit(facts: &CommitFacts<'_>) -> PolicyDecision {
     ) {
         return Deny(reason);
     }
-    refuse_bot_seats(&bots, Some(next_map), facts.bot_aware_required)
+    refuse_bot_seats(&bots, Some(next_map))
+}
+
+/// WHO SEATED A JOINER INTO AN EVENT, AND UNDER WHOSE KEYS (docs/protocol/
+/// events.md §The rules), judged twice on every event Welcome: over the
+/// tree the Welcome brings, before it is staged ([`judge_welcome`]), and
+/// over the verified tree of the group it makes, before that group is kept
+/// (`Client::take_seat`). `state` is the event's parsed state and `meta`
+/// its bytes; `leaf_keys` every person leaf's stamp key.
+///
+/// - The signer is a host: a person the state's `adm` names
+///   ([`DenyReason::AddNeedsAdmin`]). A guest cannot seat an asker into a
+///   copy of the event it made up. OR the signer is the joiner's own
+///   person (`joiner`, never a bot): a guest's device seating its own
+///   person's new device, the own-scope Add every governed group allows
+///   (docs/delivery.md §Own-scope commits). That copy could fool
+///   nobody but the person who made it.
+/// - Every host holds their key in the tree: each `adm` entry has a leaf
+///   that carries a stamp key, and `stk` is exactly those keys, as a
+///   founding's is judged ([`crate::stamps::judge_leaf_keys`];
+///   [`DenyReason::StampKeysInvalid`]). Nobody is drawn as a host on a
+///   claim alone, whoever signed.
+pub fn judge_event_hosts(
+    state: &Map<String, Value>,
+    meta: &[u8],
+    signer: &str,
+    signer_is_bot: bool,
+    joiner: &str,
+    leaf_keys: &[crate::stamps::LeafKey],
+) -> PolicyDecision {
+    let admins = crate::orders::admins(&Value::Object(state.clone()));
+    let person = !signer.is_empty() && !signer_is_bot;
+    let host = person && admins.iter().any(|a| a == signer);
+    let own = person && signer == joiner;
+    if !host && !own {
+        return PolicyDecision::Deny(DenyReason::AddNeedsAdmin);
+    }
+    // Each host's own key, and no two hosts with the same one. A leaf's
+    // stamp key carries no proof that its device holds the private half, so
+    // a guest's leaf can copy a host's public key; `keys_from_leaves` would
+    // then name that host's key once and pass over the copier, and a copy
+    // naming the guest a host would still match the handle's live set.
+    let mut seen: Vec<String> = Vec::with_capacity(admins.len());
+    let mut keys: Vec<[u8; 32]> = Vec::with_capacity(admins.len());
+    for admin in &admins {
+        let actor = admin.to_ascii_lowercase();
+        if seen.contains(&actor) {
+            continue;
+        }
+        let Some(key) = crate::stamps::person_key(&actor, leaf_keys) else {
+            return PolicyDecision::Deny(DenyReason::StampKeysInvalid);
+        };
+        if keys.contains(&key) {
+            return PolicyDecision::Deny(DenyReason::StampKeysInvalid);
+        }
+        seen.push(actor);
+        keys.push(key);
+    }
+    crate::stamps::judge_leaf_keys(None, meta, leaf_keys)
+}
+
+/// THE EVENT RULES on a commit that sets a state where one stood
+/// (docs/events.md §The rules). Nothing here fires unless the state
+/// before or after carries `ee`, so a group with neither is judged exactly
+/// as before.
+///
+/// 1. `ee` is written only by the founding: a state that had no readable
+///    `ee` gains none.
+/// 2. Never removed: where a readable `ee` stood, the new state carries one
+///    that reads.
+/// 3. The new state is one an event keeps ([`crate::event::state_keeps_event`]).
+/// 4. Only an admin changes `ee` ([`DenyReason::MetaNeedsAdmin`]).
+/// 5. `x` is never removed.
+fn judge_event_change(
+    prior: &Map<String, Value>,
+    next: &Map<String, Value>,
+    admin: bool,
+) -> PolicyDecision {
+    use PolicyDecision::{Allow, Deny};
+    let Some(before) = crate::event::event_of(prior) else {
+        return if next.contains_key(crate::event::EVENT_STATE_KEY) {
+            Deny(DenyReason::EventStateInvalid)
+        } else {
+            Allow
+        };
+    };
+    let Some(after) = crate::event::event_of(next) else {
+        return Deny(DenyReason::EventStateInvalid);
+    };
+    if !crate::event::state_keeps_event(next) {
+        return Deny(DenyReason::EventStateInvalid);
+    }
+    if before.contains_key("x") && !after.contains_key("x") {
+        return Deny(DenyReason::EventStateInvalid);
+    }
+    if key_changed(prior, next, crate::event::EVENT_STATE_KEY) && !admin {
+        return Deny(DenyReason::MetaNeedsAdmin);
+    }
+    Allow
 }
 
 /// `bots` against the bot leaves a commit adds and removes (the module
@@ -1869,7 +2078,7 @@ fn judge_bots_without_state(facts: &CommitFacts<'_>) -> PolicyDecision {
             }
         }
     }
-    refuse_bot_seats(&bots, next.as_ref(), facts.bot_aware_required)
+    refuse_bot_seats(&bots, next.as_ref())
 }
 
 /// A BOT'S FOUNDING OF ITS OWN PERSON-TO-BOT CHAT (2026-11-16; docs/
@@ -1877,7 +2086,7 @@ fn judge_bots_without_state(facts: &CommitFacts<'_>) -> PolicyDecision {
 /// leaf alone in a group with no state, and its commit sets a person-to-bot
 /// chat's state (`dm: true`, `bot: "dm"`) naming exactly one admin, a person
 /// who is not the bot, and adds only that person's leaves (at least one).
-/// What the state's `bots` entry, `bat` and `0xF1AB` must say is judged after
+/// What the state's `bots` entry and `bat` must say is judged after
 /// this as for any founding that seats a bot (`seated_by_sender`,
 /// `refuse_bot_seats`).
 fn founds_own_bot_dm(facts: &CommitFacts<'_>) -> bool {
@@ -1966,6 +2175,33 @@ fn entries_could_be_left(map: &Map<String, Value>, bots: &[String]) -> bool {
 /// opened it. A tree with no bot leaf is
 /// allowed.
 pub fn judge_welcome(facts: &WelcomeFacts<'_>) -> PolicyDecision {
+    // AN EVENT'S WELCOME (docs/events.md §The rules): a joiner
+    // refuses a group whose state carries `ee` unless it is a state an event
+    // keeps and the group requires `peachy_events`.
+    if let Some(meta) = facts.meta {
+        if crate::event::carries_event_key(meta) {
+            let state = parse_new(meta)
+                .filter(|_| crate::event::event_bytes_fit(meta))
+                .filter(crate::event::state_keeps_event);
+            let Some(state) = state else {
+                return PolicyDecision::Deny(DenyReason::EventStateInvalid);
+            };
+            if !facts.events_required {
+                return PolicyDecision::Deny(DenyReason::EventStateInvalid);
+            }
+            let hosts = judge_event_hosts(
+                &state,
+                meta,
+                facts.signer,
+                facts.sender_is_bot,
+                facts.joiner,
+                &facts.leaf_keys,
+            );
+            if hosts != PolicyDecision::Allow {
+                return hosts;
+            }
+        }
+    }
     if facts.bots.is_empty() {
         return PolicyDecision::Allow;
     }
@@ -1976,7 +2212,7 @@ pub fn judge_welcome(facts: &WelcomeFacts<'_>) -> PolicyDecision {
         people: facts.people.clone(),
     };
     let meta = facts.meta.and_then(parse_new);
-    let decision = refuse_bot_seats(&bots, meta.as_ref(), facts.bot_aware_required);
+    let decision = refuse_bot_seats(&bots, meta.as_ref());
     if decision != PolicyDecision::Allow {
         return decision;
     }
@@ -2172,7 +2408,7 @@ mod tests {
             sender_is_bot: false,
             seated_bots: vec![],
             seated_people: vec![],
-            bot_aware_required: false,
+            events_required: false,
         }
     }
 

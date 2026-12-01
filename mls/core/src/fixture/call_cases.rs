@@ -26,6 +26,7 @@ use crate::error::{Error, Result};
 /// | `mediaAdvance` | `secretHex`, `steps` | `{"secretHex"}` — advanced `steps` times |
 /// | `mediaKeyPair` | `ikmHex` | `{"publicKeyHex"}` |
 /// | `openMediaGrant` | `ikmHex` (the recipient's key pair), `callIdHex`, `senderLeaf`, `toLeaf`, `encHex`, `ciphertextHex` | `{"generation","secretHex","sessionId","trackNames"}` |
+/// | `botSeat` | `trustedKeys` (`{"kid","publicKeyHex"}`…), `seatHex`, `callIdHex`, `participantId`, `botActor` | `{"statementHex","holds"}` — whether a member's core binds a bot's `Joined` under that seat |
 ///
 /// A refusal is an `Err`, which each replay compares with the case's
 /// `expectError`.
@@ -223,6 +224,35 @@ pub(super) fn evaluate_call_case(case_json: &str) -> Result<String> {
                 "innerHex": to_hex(&opened.inner),
             })
         }
+        "botSeat" => {
+            let mut trusted = crate::identity::TrustedServerKeys::new();
+            for key in field("trustedKeys")?
+                .as_array()
+                .ok_or_else(|| Error::invalid("`trustedKeys` is a list"))?
+            {
+                let kid = key
+                    .get("kid")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| Error::invalid("a trusted key needs a `kid`"))?;
+                let public: [u8; 32] = key
+                    .get("publicKeyHex")
+                    .and_then(Value::as_str)
+                    .map(|hex| hex_bytes(hex, "publicKeyHex"))
+                    .transpose()?
+                    .and_then(|raw| raw.try_into().ok())
+                    .ok_or_else(|| Error::invalid("a trusted key's `publicKeyHex` is 32 bytes"))?;
+                trusted.insert(kid, &public)?;
+            }
+            let call_id: [u8; call::CALL_ID_BYTES] = bytes("callIdHex")?
+                .try_into()
+                .map_err(|_| Error::invalid("`callIdHex` is 16 bytes"))?;
+            let participant = text("participantId")?;
+            let actor = text("botActor")?;
+            json!({
+                "statementHex": to_hex(&call::bot_call_seat_statement(&call_id, &participant, &actor)?),
+                "holds": call::bot_call_seat_holds(&trusted, &bytes("seatHex")?, &call_id, &participant, &actor),
+            })
+        }
         "ring" => {
             let state = field("state")?.to_string();
             let event = field("event")?.to_string();
@@ -233,7 +263,7 @@ pub(super) fn evaluate_call_case(case_json: &str) -> Result<String> {
             return Err(Error::invalid(format!(
                 "unknown call {other:?}; known: constants, senderKey, encode, decode, sealLive, \
                  openLive, liveReplay, envelope, ring, selfUpdateOffset, senderKeyV2, \
-                 mediaAdvance, mediaKeyPair, openMediaGrant"
+                 mediaAdvance, mediaKeyPair, openMediaGrant, botSeat"
             )))
         }
     };

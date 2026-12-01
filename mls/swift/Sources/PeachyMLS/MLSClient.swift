@@ -1834,8 +1834,9 @@ public final class MLSClient: @unchecked Sendable {
 
     /// The actor id of the member whose commit seated this device in
     /// `groupID` by a Welcome (the Welcome's verified GroupInfo signer, kept
-    /// with the group's state), or `nil` for a group this device founded or
-    /// joined on a build before it was kept. A Welcome from one of this
+    /// with the group's state), or `nil` for a group this device founded,
+    /// joined by a resync (no Welcome), or joined on a build before it was
+    /// kept, so `nil` never says "founded here". A Welcome from one of this
     /// account's own devices is a linked device being seated, never this
     /// person being added back (docs/account-store.md §Record values,
     /// **Leaving a group**). `nil` too for a group not held.
@@ -1968,16 +1969,35 @@ public final class MLSClient: @unchecked Sendable {
     /// ``MLSError/Code/settleFirst`` puts the key package back: the same call
     /// succeeds once the saved commit is settled. Returns the group id joined
     /// (docs/delivery.md §Two seats under one group id).
-    public func join(welcome: Data, headEpoch: UInt64, headVerifier: Data) throws -> Data {
+    ///
+    /// `stampSet` is the head's `stamp_set_digest`, read with it (empty when
+    /// the head named none): an encrypted event's Welcome at the head is then
+    /// taken only when the stamp keys its state names are that set, else it
+    /// throws ``MLSError/Code/policyRefused`` (docs/events.md §Governed by
+    /// its hosts). `nil` checks nothing.
+    public func join(
+        welcome: Data, headEpoch: UInt64, headVerifier: Data, stampSet: Data? = nil
+    ) throws -> Data {
         try locked { handle in
             var joined = PeachyMlsBuffer()
             try withBytes(welcome) { bytes, length in
                 try withBytes(headVerifier) { verifier, verifierLength in
-                    try check(
-                        peachy_mls_group_join_at_head(
-                            handle, bytes, length, headEpoch, verifier, verifierLength, &joined
+                    if let stampSet {
+                        try withBytes(stampSet) { set, setLength in
+                            try check(
+                                peachy_mls_group_join_at_head_set(
+                                    handle, bytes, length, headEpoch, verifier, verifierLength,
+                                    set, setLength, &joined
+                                )
+                            )
+                        }
+                    } else {
+                        try check(
+                            peachy_mls_group_join_at_head(
+                                handle, bytes, length, headEpoch, verifier, verifierLength, &joined
+                            )
                         )
-                    )
+                    }
                 }
             }
             return takeData(&joined)
@@ -1993,21 +2013,35 @@ public final class MLSClient: @unchecked Sendable {
     /// the verifier is taken and confirmed, as one at the head is; one whose
     /// send key does not, or one at or above `keptFrom` with nothing logged,
     /// throws ``MLSError/Code/alreadyAMember``. Pass only an answer the
-    /// server gave: a failed read holds the Welcome.
+    /// server gave: a failed read holds the Welcome. `stampSet` as in
+    /// ``join(welcome:headEpoch:headVerifier:stampSet:)``.
     public func join(
-        welcome: Data, headEpoch: UInt64, headVerifier: Data, loggedVerifier: Data, keptFrom: UInt64?
+        welcome: Data, headEpoch: UInt64, headVerifier: Data, loggedVerifier: Data, keptFrom: UInt64?,
+        stampSet: Data? = nil
     ) throws -> Data {
         try locked { handle in
             var joined = PeachyMlsBuffer()
             try withBytes(welcome) { bytes, length in
                 try withBytes(headVerifier) { verifier, verifierLength in
                     try withBytes(loggedVerifier) { logged, loggedLength in
-                        try check(
-                            peachy_mls_group_join_at_head_logged(
-                                handle, bytes, length, headEpoch, verifier, verifierLength,
-                                logged, loggedLength, keptFrom ?? UInt64.max, &joined
+                        if let stampSet {
+                            try withBytes(stampSet) { set, setLength in
+                                try check(
+                                    peachy_mls_group_join_at_head_logged_set(
+                                        handle, bytes, length, headEpoch, verifier, verifierLength,
+                                        set, setLength, logged, loggedLength,
+                                        keptFrom ?? UInt64.max, &joined
+                                    )
+                                )
+                            }
+                        } else {
+                            try check(
+                                peachy_mls_group_join_at_head_logged(
+                                    handle, bytes, length, headEpoch, verifier, verifierLength,
+                                    logged, loggedLength, keptFrom ?? UInt64.max, &joined
+                                )
                             )
-                        )
+                        }
                     }
                 }
             }
@@ -2441,7 +2475,7 @@ public final class MLSClient: @unchecked Sendable {
     ///
     /// **Staged, not adopted** — see ``mergePendingCommit(groupID:)``.
     public func addMember(groupID: Data, keyPackage: KeyPackage) throws -> CommitBundle {
-        try locked { handle in
+        return try locked { handle in
             var commit = PeachyMlsBuffer()
             var welcome = PeachyMlsBuffer()
             try withBytes(groupID) { group, groupLength in
@@ -2475,7 +2509,7 @@ public final class MLSClient: @unchecked Sendable {
     ///
     /// **Staged, not adopted** — see ``mergePendingCommit(groupID:)``.
     public func addMembers(groupID: Data, keyPackages: [KeyPackage]) throws -> CommitBundle {
-        try locked { handle in
+        return try locked { handle in
             var commit = PeachyMlsBuffer()
             var welcome = PeachyMlsBuffer()
             let list = encodeByteList(keyPackages.map(\.data))
@@ -2818,6 +2852,22 @@ public final class MLSClient: @unchecked Sendable {
         }
     }
 
+    /// Whether the group's context requires `peachy_bot_aware` (0xF1AB) of
+    /// every leaf: a key package without it can't be added to it, and once
+    /// required it is never dropped. Throws for a group this device doesn't
+    /// hold.
+    public func groupRequiresBotAware(groupID: Data) throws -> Bool {
+        try locked { handle in
+            var requires = false
+            try withBytes(groupID) { group, groupLength in
+                try check(
+                    peachy_mls_group_requires_bot_aware(handle, group, groupLength, &requires)
+                )
+            }
+            return requires
+        }
+    }
+
     /// LEAVE: propose the removal of the leaf at `leafIndex`, one of this
     /// device's own person's leaves (its own included).
     ///
@@ -3149,19 +3199,32 @@ public final class MLSClient: @unchecked Sendable {
     /// possible yet; else the core's JSON,
     /// `{"commit","epoch","sendKey","nextVerifier","stamp","rewind","replaced","settled"}`:
     /// what `SubmitCommit` takes, `rewind` set when it is an admin's rewind.
-    /// A refused submit is ``resyncRefused(groupID:nowMs:)``.
+    /// A refused submit is ``resyncRefused(groupID:nowMs:)``. `stampSet` is
+    /// the head's `stamp_set_digest` (empty when it named none): for an
+    /// encrypted event an answer then counts only when its state carries
+    /// `ee` and names that set. `nil` checks nothing.
     public func resyncJoin(
-        groupID: Data, headEpoch: UInt64, headVerifier: Data, nowMs: UInt64
+        groupID: Data, headEpoch: UInt64, headVerifier: Data, stampSet: Data? = nil, nowMs: UInt64
     ) throws -> String? {
         try locked { handle in
             var buffer = PeachyMlsBuffer()
             try withBytes(groupID) { group, groupLength in
                 try withBytes(headVerifier) { verifier, verifierLength in
-                    try check(
-                        peachy_mls_group_resync_join(
-                            handle, group, groupLength, headEpoch, verifier, verifierLength,
-                            nowMs, &buffer)
-                    )
+                    if let stampSet {
+                        try withBytes(stampSet) { set, setLength in
+                            try check(
+                                peachy_mls_group_resync_join_set(
+                                    handle, group, groupLength, headEpoch, verifier, verifierLength,
+                                    set, setLength, nowMs, &buffer)
+                            )
+                        }
+                    } else {
+                        try check(
+                            peachy_mls_group_resync_join(
+                                handle, group, groupLength, headEpoch, verifier, verifierLength,
+                                nowMs, &buffer)
+                        )
+                    }
                 }
             }
             let json = String(decoding: takeData(&buffer), as: UTF8.self)
@@ -5031,6 +5094,98 @@ public final class MLSClient: @unchecked Sendable {
         }
     }
 
+    /// WHETHER THE WELCOME THAT SEATED THIS DEVICE IN `groupID` OPENED
+    /// `keyPackage` (one this device made for an ask and never published):
+    /// true when the leaf that Welcome seated is that KeyPackage's, so only
+    /// somebody who read the ask could have built it. False for a group this
+    /// device founded or holds no seat record for. Needs no account key.
+    public func seatOpenedBy(groupID: Data, keyPackage: Data) throws -> Bool {
+        try locked { handle in
+            var opened = false
+            try withBytes(groupID) { group, groupLength in
+                try withBytes(keyPackage) { package, packageLength in
+                    try check(
+                        peachy_mls_client_seat_opened_by(
+                            handle, group, groupLength, package, packageLength, &opened))
+                }
+            }
+            return opened
+        }
+    }
+
+    /// WHETHER `keyPackage` IS SPENT IN `groupID`: it already seated a device
+    /// there by this device's notes, so a seat from it would be refused (a
+    /// key package seats once) and an ask carrying it is a replay. Needs no
+    /// account key.
+    public func keyPackageSpent(groupID: Data, keyPackage: Data) throws -> Bool {
+        try locked { handle in
+            var spent = false
+            try withBytes(groupID) { group, groupLength in
+                try withBytes(keyPackage) { package, packageLength in
+                    try check(
+                        peachy_mls_client_key_package_spent(
+                            handle, group, groupLength, package, packageLength, &spent))
+                }
+            }
+            return spent
+        }
+    }
+
+    /// AN ADMIN'S GOVERNOR PROOF FOR A CALL TO A GOVERNED INBOX
+    /// (docs/sealed-messages.md §A governed inbox): the proto's
+    /// `GovernorProof`. `stamp` (64 bytes) is this device's account's stamp
+    /// over the inbox statement (`inbox`, the inbox's 32-byte handle; `op`,
+    /// the call's op bytes) at the governing group `groupID`'s current epoch;
+    /// `sendKey` (32 bytes) is that group's send key at the same epoch.
+    /// Throws unless this device commits in the group. Needs no account key.
+    public func inboxProof(groupID: Data, inbox: Data, op: Data) throws -> (stamp: Data, sendKey: Data) {
+        try locked { handle in
+            var stamp = PeachyMlsBuffer()
+            var sendKey = PeachyMlsBuffer()
+            try withBytes(groupID) { group, groupLength in
+                try withBytes(inbox) { box, boxLength in
+                    try withBytes(op) { statement, statementLength in
+                        try check(
+                            peachy_mls_client_inbox_proof(
+                                handle, group, groupLength, box, boxLength, statement, statementLength,
+                                &stamp, &sendKey))
+                    }
+                }
+            }
+            return (takeData(&stamp), takeData(&sendKey))
+        }
+    }
+
+    /// THIS ADMIN'S ASK KEY for the governed inbox of `listingID` (32 bytes):
+    /// the public half an asker seals its ask to, which the admin writes as
+    /// their `lk.ak` entry. The same on every device of the account. Throws
+    /// before ``setAccountKey(_:)``.
+    public func askKey(listingID: Data) throws -> Data {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try withBytes(listingID) { listing, listingLength in
+                try check(peachy_mls_client_ask_key(handle, listing, listingLength, &buffer))
+            }
+            return takeData(&buffer)
+        }
+    }
+
+    /// OPEN AN ASK sealed to this admin's ask key for `listingID`: the signed
+    /// seat ask, or nil when it was not sealed to this admin. Throws before
+    /// ``setAccountKey(_:)``.
+    public func openAsk(listingID: Data, sealed: Data) throws -> Data? {
+        try locked { handle in
+            var buffer = PeachyMlsBuffer()
+            try withBytes(listingID) { listing, listingLength in
+                try withBytes(sealed) { box, boxLength in
+                    try check(peachy_mls_client_open_ask(handle, listing, listingLength, box, boxLength, &buffer))
+                }
+            }
+            let ask = takeData(&buffer)
+            return ask.isEmpty ? nil : ask
+        }
+    }
+
     /// THE STAMP for the commit staged in `groupID`, as it is submitted
     /// (`submitted`: the bytes `SubmitCommit` carries, a carried commit's
     /// whole entry included), as the core's JSON `{"stamp","set","own"}`: `stamp`
@@ -5910,4 +6065,74 @@ private func withOptionalCString<R>(
 ) rethrows -> R {
     guard let string else { return try body(nil) }
     return try string.withCString { try body($0) }
+}
+
+// MARK: - Encrypted events
+
+/// THE EVENT CODEC (docs/events.md; `mls/core/src/event.rs`): the
+/// one reader and writer of an encrypted event's forms, shared by every
+/// client. `op` names the call and `args` its arguments; the response is the
+/// core's own object:
+///
+/// | `op` | `args` | Response |
+/// |---|---|---|
+/// | `readState` | `meta`: the group's state, as text | `present` (the state writes `ee` at all), `event` (the `ee` as read: display fields that do not read left out, `pa` defaulted) or `NSNull` |
+/// | `checkFoundingState` | `meta` | `ok`, and `problem` when not |
+/// | `readAnswer` | `text`: a hello's plaintext; optional `mg` | `rs`: `{s, g, q, n}` or `NSNull`; with an answer, `tie` (equal `n`: the lower `tie` wins) |
+/// | `writeAnswer` | `ak`, `s`; a new answer: `now` (unix ms) and `prior` (the greatest `n` held, absent for none); a repeat: `n`; optional `g`, `q` | `text`: the hello, `n`, `tie` |
+/// | `readPreview` | `text` | `preview`: `{n, ap, a?, ak?, ei}` or `NSNull` |
+/// | `writePreview` | `n`, `ap`, `ei`; optional `a`, `hd`, `ak` (the admins' ask keys) | `text`, space-padded to 1,998 bytes |
+///
+/// The link and its asks are a governed inbox's: ``GovernedInboxCodec``.
+///
+/// Needs no client. Throws `invalidArgument` for an unknown `op` or a
+/// missing argument; a value that merely does not read is a null.
+public enum EventCodec {
+    public static func call(_ op: String, _ args: [String: Any] = [:]) throws -> [String: Any] {
+        var request = args
+        request["op"] = op
+        let data = try JSONSerialization.data(withJSONObject: request)
+        let text = String(decoding: data, as: UTF8.self)
+        var buffer = PeachyMlsBuffer()
+        try text.withCString { json in
+            try MLSClient.checkStatus(peachy_mls_event_codec(json, &buffer))
+        }
+        let response = takeData(&buffer)
+        guard let object = try JSONSerialization.jsonObject(with: response) as? [String: Any] else {
+            throw MLSError(code: .invalidArgument, message: "the event codec answered no object")
+        }
+        return object
+    }
+}
+
+/// THE GOVERNED INBOX CODEC (docs/sealed-messages.md §A governed
+/// inbox; `mls/core/src/listing_inbox.rs`): the one reader and writer of a
+/// governed inbox's forms, shared by every client. `op` names the call and
+/// `args` its arguments; the response is the core's own object:
+///
+/// | `op` | `args` | Response |
+/// |---|---|---|
+/// | `encodeLink` | `k`: the join key, 22 base64url characters | `fragment` |
+/// | `decodeLink` | `fragment` | `link`: `{k}` or `NSNull` |
+/// | `askKeys` | `meta`: the group's state, as text | `keys`: `lk.ak` cut to the state's admins, `[{a, e}]` |
+/// | `sealAsk` | `keys` (the preview's `ak`), `ask` (base64url) | `sealed` (base64url) |
+///
+/// Needs no client. Throws `invalidArgument` for an unknown `op` or a
+/// missing argument; a value that merely does not read is a null.
+public enum GovernedInboxCodec {
+    public static func call(_ op: String, _ args: [String: Any] = [:]) throws -> [String: Any] {
+        var request = args
+        request["op"] = op
+        let data = try JSONSerialization.data(withJSONObject: request)
+        let text = String(decoding: data, as: UTF8.self)
+        var buffer = PeachyMlsBuffer()
+        try text.withCString { json in
+            try MLSClient.checkStatus(peachy_mls_governed_inbox_codec(json, &buffer))
+        }
+        let response = takeData(&buffer)
+        guard let object = try JSONSerialization.jsonObject(with: response) as? [String: Any] else {
+            throw MLSError(code: .invalidArgument, message: "the governed inbox codec answered no object")
+        }
+        return object
+    }
 }

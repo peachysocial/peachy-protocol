@@ -2,7 +2,7 @@
 # Bots
 
 **Status:** describes the protocol as implemented by the `peachy-protocol`
-0.3.0 release. **Revision:** 2, 2026-11-26. **Editor:** Peachy Social, Inc.
+0.3.0 release. **Revision:** 4, 2026-11-30. **Editor:** Peachy Social, Inc.
 
 This document specifies how a bot takes part in sealed conversations: its
 account and its one device, the `pdc3` credential that names it a bot, the
@@ -254,11 +254,15 @@ both hold:
 
 1. every leaf advertises `0xF1AB` (`groupMemberSupportsBot` true for every
    roster position, [Bot doors](mls-core.md#bot-doors)), or the group's
-   `pol.meta` is `"any"` or absent, or the writer is in `adm`; and
+   `pol.meta` is `"any"` or absent, or the writer is in `adm`, or the
+   `bots.beside_old_devices` remote flag is on (the server turns it on only
+   once no build it serves runs such a core:
+   [A leaf that doesn't read bots](#a-leaf-that-doesnt-read-bots)); and
 2. `GetMe.feature_gates` lists `"bots.read"` ([Gates](#gates)).
 
-Otherwise the write is deferred, re-checked whenever the group's roster or a
-member's leaf changes, and made once both hold.
+Otherwise the write is kept, re-checked whenever the group's roster or a
+member's leaf changes, the flags move or GetMe answers, and made once both
+hold; it is never dropped for waiting.
 
 **The leaf self-update.** `0xF1AB` appears on a leaf only once its device
 has sent a leaf made by a 0.3.0 core. So a client on a build that reads bots
@@ -270,16 +274,97 @@ first sweep of the groups by a hash of the device and the group
 re-check. Fixture: `mls/fixtures/formats/bot-addressing.json` (`tagWrite`,
 `leafUpdate`).
 
-**An old device doesn't hold up an add.** A device on a build below the
-served minimum can't fetch, so it never sends that self-update. Before a
-bot's add, the adder's device removes, each in an ordinary Remove commit of
-its own, every leaf without `0xF1AB` whose person keeps another leaf in the
-group that has it, where it may remove that leaf (its own person's, or
-anybody's when it is in `adm`). The person stays a member. The removal is
-placed for the removed device like any commit, so once it runs a current
-build it drains it and asks back in with a seat ask
-([Rejoin with a sealed seat ask](delivery.md#rejoin-with-a-sealed-seat-ask)). Only a person none of whose leaves
-has `0xF1AB` holds the add up.
+While `bots.beside_old_devices` is off, a member's write of `bot` and a
+bot's add wait for it; with the flag on neither does
+([A leaf that doesn't read bots](#a-leaf-that-doesnt-read-bots)), and it
+still keeps a leaf current for the next capability.
+
+### A leaf that doesn't read bots
+
+A person's leaf without `0xF1AB` is a device on a build from before bots,
+or a device on a current build whose leaf hasn't renewed yet (it sends its
+leaf self-update in its own time). While the flag below is on, the first kind
+is below the served minimum: its session is refused until it updates, and a
+web tab is refused by the bundle stamp it sends
+([Retired builds](delivery.md#retired-builds)). Either way it judges no
+commit in the meantime, and once updated it drains every commit with a core
+that reads bots. So it never sees a bot as a person, and **no device is
+removed for being old**. A bot is added beside it:
+
+- **Every core takes it.** The core judges no requirement of `0xF1AB` when a
+  bot is seated: not a commit that seats one, nor a Welcome into a group that
+  holds one, the bot's own included
+  ([The core's bot rules](#the-cores-bot-rules)). Once a group requires
+  `0xF1AB` nothing drops it: a group that requires it holds no leaf without
+  it, so no honest writer needs to.
+- **What a device writes is the `bots.beside_old_devices` remote flag.**
+  On, a commit that seats a bot (a bot's add, a bot's founding of its own
+  chat) requires `0xF1AB` only when every leaf after the commit lists it, so
+  the bot goes in beside a leaf without it; a group where every leaf lists
+  it keeps requiring it, whoever commits next. Off, the commit that seats a
+  bot requires `0xF1AB` of every leaf, which MLS refuses while any leaf
+  lacks it (RFC 9420 §11.1). The core refuses to write such a commit while
+  any leaf after it lacks it, the bot's own included: MLS judges an Add
+  against the requirement before the commit, so a bot whose package lacks
+  it would otherwise be seated by the commit that starts requiring it, and
+  no later change of the group's state would go. So the add sheet holds the
+  add: "Can't add @tower until Ana opens the latest Peachy." (or "until Ana,
+  Bo, and 2 others open the latest Peachy.", "until your other devices open
+  the latest Peachy."), naming each other person with a leaf without
+  `0xF1AB` by the adder's label, and the adder's own other devices; the
+  line clears by itself when the tree changes. The adder's own device never
+  holds the add: it sends its leaf self-update at Add and adds. Either way,
+  nothing is taken out before the add.
+- **A key package without `0xF1AB`** comes from a device that hasn't run a
+  build that reads bots: that build replaces the device's key-package pool
+  on its first run ([Publish](delivery.md#publish)). A seat into a group
+  doesn't use one when the group requires `0xF1AB` (MLS checks an added
+  leaf against the requirement before the commit; the core's door
+  `groupRequiresBotAware`, [Bot doors](mls-core.md#bot-doors)), or, while
+  the flag is off, when the group seats a bot or is a person-to-bot chat (a
+  core from before bots refuses a Welcome into one). That holds for every
+  seat: a person's add, an invite, a community's seat run, a person's own
+  new device. A person none of whose packages may be used is pending like
+  anyone with no package: "Ana will join when they open the latest
+  Peachy.", and their seat is filled once a device of theirs has updated
+  (its new key packages are a change to the person's devices, which their
+  other devices answer by seating it). While the flag is off, a founding
+  that seats a bot leaves out the devices whose packages lack it, the
+  founder's own other devices included, and they come in the same way.
+- **The device that hasn't updated.** While its build is below the minimum,
+  it draws the update screen when opened and its session is refused; a web
+  tab asks for the minimum whenever it returns to the foreground. Its
+  envelopes are still placed for it. Once it updates, it drains the bot's
+  add in order with its new core, reads the chat's bot state and the bot's
+  messages ([What a seated bot sends](#what-a-seated-bot-sends): a seated
+  bot's roster is every account a person's commit names, so its envelopes
+  were placed for this device too), and shows the add as the transcript's
+  ordinary "Ana added @bot", the same disclosure a person's add gets; from
+  then on it addresses the seated bot like any member. Then it sends its own
+  leaf self-update in its own time.
+- **Away longer than the mailbox keeps.** Envelopes older than 30 days are
+  gone and the mailbox says `lost`. The device forgets each group it is
+  behind in and sends a sealed seat ask, which any member answers
+  ([Rejoin with a sealed seat ask](delivery.md#rejoin-with-a-sealed-seat-ask));
+  its old leaf was never removed, so the ask is admitted on the ordinary
+  rule, and the Welcome carries the bot state. What expired stays gone; a
+  member may cover the gap with Share history on that person's row
+  ([History shares](sealed-messages.md#history-shares)), which files only
+  entries older than the device's latest Welcome that it doesn't hold.
+
+**When the flag may turn on.** A core without `bots.beside_old_devices`
+refuses a bot seated without the requirement (`bot_seated_when_disallowed`,
+28; a bot on such a core refuses its own Welcome) and forks itself off the
+group, and a core before 0.3.0 reads a plain member's write of `bot` under
+admin-only info as an admin's change. A writer with the flag on writes the
+first form only beside a leaf without `0xF1AB`, so a group where every leaf
+lists it never meets it. The server turns the flag on only once every build
+it serves carries the reading of both: each platform's served minimum, the web's and any
+exempt review build's included; the bot SDK's served minimum; the Peachy
+bot's container; and the published core, since a client of your own on a
+publication without it forks ([Versions and refusals](#versions-and-refusals)).
+No commit is refused for requiring `0xF1AB`: a group that requires it stays
+valid.
 
 ### An expired device
 
@@ -299,6 +384,33 @@ once it runs a current build it drains it and asks back in
 ([Rejoin with a sealed seat ask](delivery.md#rejoin-with-a-sealed-seat-ask)).
 No row is drawn for it on any device.
 
+**The removed device keeps the state its removal left.** Its copy ends
+(not active) but holds the tree and state the removal commit produced, so
+it reads its own person in `aw`. A device that holds no leaf asks back in
+when another of its person's devices holds one, **or when that state
+awaits its person**; it forgets the group's record (the account's `chat`
+record) only when neither holds and no leaf of its person, its own
+included, is left. Builds up to the 2026-11-30 minimums (iOS 2487, Mac
+1461, Android 1886, web 20261130.0041) did not read `aw` there: an
+awaited person's only device asked nothing and dropped the record.
+
+**So a member re-seats an awaited person without their ask.** A member's
+device that commits in the group fetches key packages for each person `aw`
+names, at most once per person every 15 minutes, and adds any that
+advertises `0xF1AB` in an ordinary Add (a package without it is spent and
+skipped). Every build takes the Welcome: a Welcome replaces a copy a
+removal ended, and a copy ended with no leaf of its person left keeps no
+roster to draw it against
+([A Welcome into a group this device knew](delivery.md#a-welcome-into-a-group-this-device-knew)).
+Once they hold a leaf, `aw` drops them as below. Nothing new crosses the
+wire: the Add is the one a seat ask's answer makes. And since those builds
+never ask the server to replace their key-package pool, a publish carrying
+an ordinary package that advertises `0xF1AB` retires the device's
+unconsumed ordinary packages that don't
+([Publish](delivery.md#publish)). The core's rule test is
+`mls/core/tests/expired_leaves.rs`; every client replays one shared table of
+when a device asks and when a member re-seats.
+
 The core judges it for the committer and every receiver:
 
 - a Remove of a person's leaf that lacks `0xF1AB` is any identified
@@ -315,18 +427,20 @@ The core judges it for the committer and every receiver:
 
 A core before this rule refuses the commit from anybody but an admin or the
 leaf's own person, so a client sends it only once every device it keeps in
-the group runs this core or later (the minimum is raised past it), and until
-then removes only what plain policy lets it, as in the paragraph above.
+the group runs this core or later (the minimum is raised past it).
 
 Peachy's clients send it behind the `bots.expired_leaves` remote flag,
-whose floors are the first builds that carry this rule. With it on, the
+whose floors are the first builds that carry this rule. The flag was on
+from 2026-11-30 01:06Z to about 03:45Z and is off for good: no device is
+taken out for being old. The rest of this section is what every client
+still does for the chats that commit left awaiting somebody. With it on, the
 adder's device takes out every person leaf without `0xF1AB` but its own in
 that one commit before the add, and right after drops from `aw` anybody
 who kept another leaf. Whatever the flag says, a client that reads `aw`
 counts the people it names who hold no leaf as members, shown as needing to
-update Peachy; never fetches a package for them, since one would be the
-expired device's; admits their seat ask; and, after each roster pass,
-drops from `aw` anybody seated again. An admin's removal of somebody `aw`
+update Peachy; seats them only from a package that advertises `0xF1AB`,
+never the expired device's; admits their seat ask; re-seats them as above;
+and, after each roster pass, drops from `aw` anybody seated again. An admin's removal of somebody `aw`
 names drops them from it, and so does their leaving the community, or
 being removed from it, in each of its rooms. Whatever door an add comes
 through (a community's admission, an invite's seat, the add sheet), it
@@ -335,10 +449,12 @@ their updated device, never the expired one. In a governed group each of
 these commits is an admin's device's, as the add is
 ([Own-scope commits](delivery.md#own-scope-commits)).
 
-A chat whose state seats a bot leaf requires the capability `0xF1AB`
+A chat whose state seats a bot leaf may require the capability `0xF1AB`
 (`peachy_bot_aware`, [Extensions and capabilities](mls-core.md#extensions-and-capabilities))
-on every leaf, so a device that does not read these keys can never be in a
-group that holds a bot. Who may change each key is
+on every leaf, as every seating did until 2026-11-30, and need not
+([A leaf that doesn't read bots](#a-leaf-that-doesnt-read-bots)): a device
+that does not read these keys is on a build the server serves nothing. Who
+may change each key is
 [The core's bot rules](#the-cores-bot-rules). Fixture:
 `mls/fixtures/formats/bot-meta.json`.
 
@@ -375,9 +491,9 @@ requires that the chat's `bot` reads `"member"`, `pol.bot` lets
 this person add, Advanced Chat Privacy is off, bots are not paused
 ([Gates](#gates)), the bot is approved where the chat's community approves
 bots ([Asking for a bot](#asking-for-a-bot)), the person holds
-`bots.reading`, every leaf advertises `0xF1AB` once the adder has removed
-its old devices' leaves (above), and the chat is not a direct chat between
-people. The adder picks the grants among those the listing asks
+`bots.reading`, the add is not held for a device that hasn't updated
+([A leaf that doesn't read bots](#a-leaf-that-doesnt-read-bots)), and the
+chat is not a direct chat between people. The adder picks the grants among those the listing asks
 for; one it requires is always written. Where `pol.post` is `"adm"`, `post`
 is written only when the bot requires it.
 
@@ -466,9 +582,10 @@ does not give the bot the seal
 ([The person's bot settings](#the-persons-bot-settings)).
 
 **Writing first.** A bot MAY write first there, or found the chat
-([Bot accounts](#bot-accounts)). Accept on its request is the one consent,
-the read notice's OK and the `consent` to its `label_version`; until then the
-person's devices address it as a paused bot.
+([Bot accounts](#bot-accounts)). Accept on its request is the one consent:
+the OK ([The OK in a chat the bot founded](#the-ok-in-a-chat-the-bot-founded))
+and the `consent` to its `label_version`; until then the person's devices
+address it as a paused bot.
 
 A bot MAY leave a person-to-bot chat that has been idle 30 days, by asking to
 be removed; the person's device then founds a new one at their next message,
@@ -527,7 +644,8 @@ A bot holds no join tokens: `IssueCallTokens` refuses a bot session
 (`permission_denied`, `peachy-refusal: bot-session`), and the bot joins and
 keeps its place under its own session, through call rpcs outside the
 published subset. It sends a signed `Joined` naming its
-own leaf, answers others' as every device does
+own leaf and carrying its seat ([A bot's seat](#a-bots-seat)), answers
+others' as every device does
 ([Signaling](calls.md#signaling)), and beats every 10 s. A bot may join any
 call live in a chat that grants it `call`. The server refuses a paused bot's
 join and heartbeat (`peachy-refusal: bot-paused`), signs out a suspended or
@@ -560,6 +678,46 @@ the server as a member's removal does
 none in that chat for 10 minutes, even once it is active again. The pause,
 suspension or revoked token itself sets no keep-out: one that no member's
 device in the call saw keeps the bot out of nothing.
+
+### A bot's seat
+
+A person's participant row names no account; a bot's names the bot. So
+`JoinCall` answers a bot's session with a **seat** (`bot_seat`): the
+server's Ed25519 signature, under its device-credential key
+([The trusted server keys](identity.md#the-trusted-server-keys)), that the
+participant id it just issued is that bot's row in that call.
+
+```
+seat      = u8 kid length (1..=64) ‖ kid (printable ASCII) ‖ signature (64)
+statement = "peachy bot call seat v1" ‖ call_id (16)
+            ‖ u16be(len) ‖ participant_id ‖ u16be(len) ‖ bot account (actor id)
+```
+
+The statement starts with its own context, which no credential's signed
+bytes (a JSON payload) can, so a seat never reads as a credential nor one as
+a seat.
+
+- **The bot.** Its core starts a participation only under a seat that holds
+  for that call, that id and its own account, and puts it in field 9 of
+  every signed `Joined` of that participation
+  ([Signaling](calls.md#signaling)). A live `Joined` carries none: it binds
+  nothing.
+- **A member's device.** Its core binds a bot leaf's signed `Joined` only
+  when the seat holds, under a key in the same trusted set it checks
+  credentials against, for that call id, the `Joined`'s participant id and
+  the account the leaf's credential names. Otherwise the `Joined` is refused:
+  no tile, no join line, no grant, no session. So a bot is bound only to the
+  row the server seated it in: never one its operator joined under a
+  person's call tokens, never another bot's, never an id nobody issued it.
+  A member's `Remove` of a bot therefore names a row the server holds as
+  that bot's, and the server's keep-out applies
+  ([Removing a bot from a call](#removing-a-bot-from-a-call)).
+
+The seat names no expiry: it is good for its call, and a bot that joins
+again gets a new row and a new seat. A seat for an earlier row of the same
+bot in the same call still binds it there, to a row the server holds as
+that bot's. Fixture: `mls/fixtures/calls.json` (`botSeat`, and the
+`decode-joined-bot-seat` cases).
 
 ### Starting a call
 
@@ -603,8 +761,7 @@ receiver draws whole.
 
 A person's device grants its media secret to a bot only in a `MediaKey`
 addressed to the bot leaf, under the rules of
-[Addressing bot leaves](#addressing-bot-leaves) and
-[The read notice](#the-read-notice). The core seals it to no bot leaf by
+[Addressing bot leaves](#addressing-bot-leaves). The core seals it to no bot leaf by
 default: the device names the bots it addresses for the call (`grantBots` on
 the call media door, by account id); a bot named later is advanced to by the
 one-step ratchet, and one no longer named makes the device rotate past its
@@ -628,11 +785,10 @@ honor the `Remove` put the bot out, stop binding that
 bot's leaves whatever participant id a later `Joined` names, rotate past its
 leaf, and drop the bot's `Offer` in that chat for 10 minutes. Until those
 rotations land, the bot still holds the media keys it was granted. A device
-that joins or reloads after the removal doesn't learn of it, and no device
-checks which participant a bot's `Joined` names, so a bot whose `Joined`
-names another id escapes the server's keep-out, and if that id is another
-bot's participant in the call, the server removes that bot instead. The bot
-stays in the chat.
+that joins or reloads after the removal doesn't learn of it, but a bot's
+`Joined` binds only under its seat ([A bot's seat](#a-bots-seat)), so the id
+a `Remove` names is always one of that bot's own rows, and the server's
+keep-out holds it out of the call. The bot stays in the chat.
 Fixture: `mls/fixtures/formats/bot-addressing.json` (`callRemove`).
 
 ### Limits and spam
@@ -647,31 +803,38 @@ with `adopt_remote_flags`. The server may switch off bots in calls
 (`peachy-refusal: bot-calls-off`), refusing a bot's start and join and
 putting out every bot already in a call.
 While the switch is off, or not yet received, a device binds no bot's
-`Joined` and grants a bot no key.
+`Joined` and grants a bot no key. While it is on, a device binds a bot only
+under its seat ([A bot's seat](#a-bots-seat)). Production turns it on only
+once every native platform's minimum covers the first builds that check the
+seat: a bots-release build before them binds a bot to whatever row its
+`Joined` names.
 
 ## History to bots
 
 A seated bot reads what is sent after it joins. Earlier messages reach it
-only when a member shares their own
-([History shares](sealed-messages.md#history-shares)), as for a person: the
-adder is offered nothing, the last 30 days or everything when they have a
-message of their own from before the add, and a later member may share too.
+only when a member shares them, exactly as with a person
+([History shares](sealed-messages.md#history-shares)): the adder is offered
+nothing, the last 30 days or everything when their device holds a message it
+would share from before the add, and any member may share later.
 
-- **Only the sharer's own words.** A share that names a bot holds only the
-  sharer's own messages, dated before the bot's latest seating (its `bots`
-  entry's `at`), never a message with a timer, and never words the sharer
-  was handed in a share. With no seating known, it holds nothing.
-- **It names only that bot.** It is an ordinary person share: version 2,
-  `"to": "person"`, `for` the bot's actor id, apart from any share to people
-  the same add seats.
-- **The bot keeps to the same rule.** It files only a share whose `for` or
-  `with` names it, and from it only entries whose author is the share's
-  sender (from the MLS credential), from before its latest seating (an `at`
-  in a whole second strictly earlier than the second of the seating), with
-  ids it holds nothing for, and no id named twice. An entry missing an id, an
-  author or a time is dropped.
+- **It is the person share.** A share that names a bot holds what one naming
+  a person holds for the same window: every member's messages the sharer's
+  device would share, with the group's system rows. It is version 2,
+  `"to": "person"`, with the bot in `for` or `with` beside any people it
+  names.
+- **The bot files it as a person's device does.** It files only a share
+  whose `for` or `with` names it, and from it entries from any author by the
+  quotation rules: from before its latest seating (an `at` in a whole second
+  strictly earlier than the second of the seating), from a gap it really
+  missed (later than the newest message it holds there from before the
+  seating that is not a quotation), and only into ids it holds nothing for.
+  An id named twice, and an entry missing an id, an author or a time, are
+  dropped. Every entry is the sharer's claim, never the author's signed
+  message.
 - Nothing of an Advanced Chat Privacy chat's past is shared, and nothing is
   shared with a bot the sharer blocked.
+- An older bot reader that keeps only the entries whose author is the
+  share's sender files less of the same share; it never refuses it.
 
 Fixture: `mls/fixtures/formats/bot-history.json` (`fileForBot`).
 
@@ -686,69 +849,44 @@ A person's bot settings are records of the encrypted account store
 | `account` | `botRequests` | `"verified"` (only bots that wear the seal) or `"none"` (no bot's message request lands). Missing: anyone. Anything else is `"none"`. |
 | `bot`, keyed by the bot's actor id | `consent` | The `label_version` the person agreed to before their first send. |
 | | `usedAt` | Unix milliseconds of their last message to it. |
-| | `okChats` | `"<group id>/<operator>"` for each chat and operator where the person said OK to the read notice for this bot, or added it themselves; the operator is the bot's owner id at the time (`""` when `GetBot` named none). An entry that is not a string, or names no operator, is ignored and kept. Forgetting a bot removes `consent` and `usedAt`, never `okChats`. |
-| | `okCalls` | The same form, for each chat where the person said OK to calls. Matched exactly as `okChats` is; every write keeps the other fields. Nothing removes an entry yet, so one bot's record reaches the record cap ([WriteStore](account-store.md#writestore)) at about 100 chats, or about 50 whose OK covered calls, and a write past it is refused as `resource_exhausted`. |
+| | `okChats` | `"<group id>/<operator>"` for each person-to-bot chat the bot founded where the person gave the OK ([The OK in a chat the bot founded](#the-ok-in-a-chat-the-bot-founded)); the operator is the bot's owner id at the time (`""` when `GetBot` named none). Builds before revision 4 also wrote an entry for each group where the person said OK to a read notice, or added the bot. An entry that is not a string, or names no operator, is ignored and kept. Forgetting a bot removes `consent` and `usedAt`, never `okChats`. |
+| | `okCalls` | Written only by builds before revision 4, in the same form, where an OK covered calls. Read by nothing; every write keeps it. |
 
 A block of a bot, or of any organization's account, is the ordinary
 `contact` record's `blocked`, keyed by its actor id ([Blocking](#blocking)).
 
-## The read notice
+## The OK in a chat the bot founded
 
-Each member who did not add a bot says OK once, per chat, bot and operator,
-before their own device sends it anything. The notice holds while a chat other than a person-to-bot chat the person
-founded seats a bot that its `bots` names, and the person's `bot` record
-lacks `"<group id>/<operator>"` in `okChats`. The operator is the owner's id
-as the device takes it now (the pending owner from its `effective_at` on).
-The notice names the operator, and covers calls when the bot's listing
-requests `call` (or `GetBot` has not answered). OK adds the entry to
-`okChats`, and to `okCalls` when it covered calls, and sends one ordinary
-self-update commit there, signed in, which puts the person on the bot's
-roster ([Throttling](#throttling), "The roster"). An entry matches only
-exactly, so the notice holds again for a new owner once an admin keeps the
-bot. No notice is asked while Advanced Chat Privacy is on, bots are
-paused, or the chat is still a message request.
+A bot joins a chat as a person does, and its members are told as they are
+of a person: the add's ordinary event in the transcript ("Ada added @bot")
+and the bot's row in chat info, which names who runs it. Nothing is asked of
+them. A member's devices address a seated bot from its seating on, under
+[Addressing bot leaves](#addressing-bot-leaves), whoever added it, in its
+calls too; the bot's messages reach every member
+([Throttling](#throttling), "The roster").
 
-**A mention asks first.** A mention is no OK by itself. A message that
-mentions a seated bot whose notice still holds is not sent until the person
-says OK, and the OK's commit goes before the send is addressed. A message
-sent from outside a composer (a notification's reply) is no OK, and the bot
-is held for it.
-
-Until the entry is in `okChats`, the person's devices address that bot in
-that chat as a paused one ([Addressing bot leaves](#addressing-bot-leaves)).
-Their devices send it no message and no history share.
-
-**Calls hold on `okCalls`.** A device holds a bot out of a chat's calls (no
-ring, call signal or call record addressed to it, and no media granted)
-while it is held for messages, or while its listing requests `call` (or
-`GetBot` has not answered, or the chat grants it `call`) and `okCalls` lacks
-the entry. `okCalls` is written by an OK that covered calls, an OK asked at a
-call, an invitation's Accept whose line said calls, an add that granted
-`call`, and turning on the chat's `call` grant for the bot.
-
-These also say OK, with no notice: adding the bot yourself; an admin keeping
-the bot after its owner changed (an OK to the new owner, once the keep
-lands); and accepting a request into a group whose invitation named the bot
-(`inv.rb`), for only the bots it named, and for calls only where it said so.
-The device keeps the invitation's `rb` with the accept, one per Join (two
-invitations to one group keep one each), each with the group's invite tag,
-from before the Join goes until the group's first read takes every accept
-under its tag. A Join that is refused (its answer doesn't land) or withdrawn
-(the invitation's Delete or Block, on any of the person's devices) drops its
-own accept and no other; leaving the screen after the answer landed drops
-nothing. A kept accept outlives a restart only while its Join is pending: its
-invitation reads answered Join, or the group it leads to is already held. The
-group's first read applies only an accept whose invitation, if still held,
-reads answered Join, and drops the rest. While an accept is kept for a group
-the device holds, or is being applied, the group draws no card, so no draw
-between the group's first read and those OKs asks again what the Join
-answered. The card waits only in a group some accept is kept for.
+The one chat where a person's devices hold a bot is a person-to-bot chat the
+bot founded ([Its own person-to-bot chat](#its-own-person-to-bot-chat)):
+there they address it as a paused one until the person's `bot` record holds
+`"<group id>/<operator>"` in `okChats`. The operator is the owner's id as
+the device takes it now (the pending owner from its `effective_at` on), and
+an entry matches only exactly, so an OK to one operator is no OK to the
+next. Accept on the bot's request writes the entry, with `consent`; so does
+the person's own first message there, before that send is addressed. Either
+then sends one ordinary self-update commit there, signed in, so the bot
+hears from the person.
 
 **The OK's commit is owed until it lands.** A device keeps a mark, per chat,
 from writing an OK until the server accepts that OK's self-update commit, and
 sends the commit again when it next reads that group at a new epoch, before
 its next send there, and when the app starts. The mark is never cleared on a
 refusal. Another device of the account needs no mark.
+
+**Builds before revision 4** asked each member of any other chat who did
+not add a bot to say OK, per chat, bot and operator, in a card, at a first
+mention and at a call, held the bot until they did, and wrote `okChats`
+entries for groups and `okCalls`. A client keeps those entries and requires
+none.
 
 ## Invitations
 
@@ -783,8 +921,9 @@ Only commits and Welcomes, so its tree never forks, while **the bot is
 paused**: by its owner, or because its owner changed (the entry's `o` is not
 the owner `GetBot` names, which is `pending_owner` from `effective_at` on).
 It reads on from where it is when it resumes. A person's device also
-addresses a bot this way in a chat where the person has not yet said OK to
-its read notice, and wherever the person blocked the bot or its organization. A
+addresses a bot this way in a person-to-bot chat the bot founded until the
+person's OK ([The OK in a chat the bot founded](#the-ok-in-a-chat-the-bot-founded)),
+and wherever the person blocked the bot or its organization. A
 paused bot is still a member and learns who joins and leaves.
 
 A device never leaves a bot leaf out because the server throttled it.
@@ -865,20 +1004,21 @@ it is limited by their account and refused, never dropped; a device reads
 `throttled_device_ids` there as a failed send.
 
 **The roster.** The server keeps, with each seat, a roster of the accounts
-the bot may reach there (a person-to-bot chat's too). An account joins it
-only as the signed-in committer of a commit there that seats or names the
-bot's device (the adder, and each member whose OK to the read notice sends a
-signed-in self-update), or as an account the commit welcomes. Every later
-commit keeps the accounts it names and drops the ones it leaves out; a commit
-of the bot's own, or with no signed-in committer, adds only the people it
-welcomes. A person's commit addressed to the tree that leaves the bot's
-device out deletes its seat.
+the bot may reach there (a person-to-bot chat's too): the chat's people, as
+a person's commit there names them. A person's commit that seats or names
+the bot's device sets the roster to every account it names or welcomes, its
+signed-in committer included, and no bot. So the members already there are
+on it from the seating; anyone welcomed
+later joins it; and a commit that leaves an account out drops it. A commit
+of the bot's own adds only the people it welcomes and drops nobody. A
+person's commit addressed to the tree that leaves the bot's device out
+deletes its seat.
 
-**A bot's own sends** reach only accounts on one of its rosters. Anyone
-else's device is left out and named in `throttled_device_ids`; a send that
-reaches nobody is refused (`peachy-refusal: bot-not-seated`). A bot session's
-commit must be addressed to people of its seat's roster
-(`peachy-refusal: bot-commit-short`).
+**A bot's own sends** reach only accounts on one of its rosters: in a group,
+every member. Anyone else's device is left out and named in
+`throttled_device_ids`; a send that reaches nobody is refused
+(`peachy-refusal: bot-not-seated`). A bot session's commit must be addressed
+to people of its seat's roster (`peachy-refusal: bot-commit-short`).
 
 **Per owner.** A bot's own sends draw on its owner's allowance, all the
 owner's bots together: to one person at most 60 a minute with bursts of 20,
@@ -986,8 +1126,8 @@ a group with neither is judged exactly as before.
   bot is not paused, and `GetBot` lists the bot's device as not revoked.
 - Outside a governed group, any member removes a bot leaf.
 - A commit whose resulting state seats a bot leaf while `acp` is on, while
-  `bot` does not read `"member"` outside a person-to-bot chat, without
-  `0xF1AB` required, with more than 8 bot leaves, with two leaves of one bot,
+  `bot` does not read `"member"` outside a person-to-bot chat, with more
+  than 8 bot leaves, with two leaves of one bot,
   with a bot leaf `bots` does not name, or, in a person-to-bot chat, with
   anything but exactly one person (any number of their devices) and exactly
   one bot leaf, is `bot_seated_when_disallowed` (28).
@@ -1018,8 +1158,11 @@ a group with neither is judged exactly as before.
   other add by it is `add_needs_admin` (16), a removal of anyone else
   `remove_needs_admin` (17), and any other change of the value
   `meta_needs_admin` (18).
-- The required capabilities may gain `0xF1AB`, never lose it, and gain
+- The required capabilities may gain `0xF1AB` or lose it, and change
   nothing else; anything else is `group_context_extensions_unsupported` (6).
+  Whether they require `0xF1AB` is not judged of a seating. Cores before
+  2026-11-30 refused a seating without it (28) and its loss (6)
+  ([A leaf that doesn't read bots](#a-leaf-that-doesnt-read-bots)).
 
 Each member that refuses a commit by a bot leaf stops the bot in that group
 ([Stopping a bot](#stopping-a-bot)) and reports it (`ReportBotCommit`): the
@@ -1081,7 +1224,8 @@ the bot's leaf and entry from the old group if it still may.
   published SDK writes.
 - **Remote flags.** A bot reads the served flag document as the web client
   does (`GetRemoteConfig`; [Remote flags](mls-core.md#remote-flags)), as
-  platform `web` with its build the SDK's build time.
+  platform `web` with its build the SDK's build time. A bot's token is not a
+  person's session, so it is served the shared document.
 
 A client SHOULD NOT retry a refusal this document defines unchanged.
 
@@ -1209,7 +1353,8 @@ unlisted together.
 A bot's operator is the owner `GetBot` names, never anything the bot sends
 and never the viewer's label for a person. A device names it wherever a
 person chooses to send a bot something: adding it, the first message to it,
-a message request from it, and the read notice.
+and a message request from it. Chat info names it for every bot a chat
+seats.
 
 ## Key transparency
 
@@ -1235,11 +1380,10 @@ Beyond [Metadata](metadata.md), the server learns:
 - which conversations a bot's device is in and who added it, kept 30 days
   after the bot was last named, sent to or sent from there, or until a
   commit leaves it out;
-- **the accounts of a chat that seats a bot**, its roster
+- **every account of a chat that seats a bot**, its roster
   ([Throttling](#throttling), "The roster"), with the hashed handle, kept
-  with the seat. Saying OK to a bot's read
-  notice is a signed-in commit, so the server learns which person said OK to
-  which bot, on which handle, and when;
+  with the seat. The OK in a chat a bot founded is a signed-in commit, so
+  the server learns which person accepted which bot's chat, and when;
 - **who starts with which bot, and when,** kept with the seat (above);
 - **reach and testers:** whom a bot's owner lets reach it, a development
   bot's testers, and each attempt at first contact from outside a bot's
@@ -1254,6 +1398,9 @@ Beyond [Metadata](metadata.md), the server learns:
   granted it their media;
 - **the hourly refresh:** a device's batch names every bot it knows;
 - **which process runs a bot:** its random instance name, while it runs;
+- **daily counts per bot:** its sends, its requests throttled or refused
+  (by the refusal's mark), sends to it left out, and reports of it, one
+  number per meter per UTC day, kept 90 days;
 - **which organizations a person blocked,** while the block lasts.
 
 It never reads a person's bot settings, what was shared with a bot, a bot's
@@ -1280,14 +1427,28 @@ specification.
   certificate does not cover; who owns it, and the seal, are `GetBot`'s
   answer.
 - **A bot reads what it is sent.** A seated bot holds the chat's keys like
-  any member: until a person says OK, their devices send it nothing, but it
-  can open anything the server copies to it. These rules limit what an honest
+  any member, and every member's devices send to it from its seating on: an
+  add is disclosed as a person's is, by its event and chat info, not asked.
+  It can open anything the server copies to it. These rules limit what an honest
   member's device sends a bot; a device that ignores them can send it anything it can
   read. The authors a history share names are the sharer's claim.
 - **Changes take up to an hour to reach devices**; the server's own refusals
   act at once.
 - **The server stops a bot only everywhere**; stopping it in one chat is its
   members' devices'.
+- **A roster is its members' word.** The server cannot see a group's tree,
+  so it takes the accounts a member's commit names. Only a member commits
+  (the head takes no commit without the epoch's send key), and a sessionless
+  commit proves the access key of everyone it names. An account a member
+  names falsely is reached on devices that hold nothing of the chat, so
+  nothing the bot sends them opens; the member could place as much there
+  directly.
+- **A bot reaches everyone in a group it is in.** A bot added to a large
+  group posts to all its members. What bounds it: members' devices take its
+  own posts only under `post`, its replies only to mentions of it; its sends
+  draw on its owner's allowance per person and in all
+  ([Throttling](#throttling)); and members can remove it, block it or report
+  it ([Stopping a bot](#stopping-a-bot)).
 - **Reach is checked only at the key-package fetch**: not for the other
   members of a group someone in reach adds the bot to, and a fetched package
   can be reused.

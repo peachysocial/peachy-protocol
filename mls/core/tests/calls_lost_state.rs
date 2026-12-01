@@ -152,6 +152,7 @@ fn client_joined(member: &Client, participant: &str, session: &str) -> CallSigna
             started_at_ms: 0,
             media_key_pq: Vec::new(),
             participation: None,
+            bot_seat: Vec::new(),
         },
     )
 }
@@ -505,6 +506,7 @@ fn a_wall_clock_step_does_not_forget_a_live_stamp() {
                 started_at_ms: 0,
                 media_key_pq: Vec::new(),
                 participation: None,
+                bot_seat: Vec::new(),
             },
         );
         member.seal_call_signal(GROUP, &signal).unwrap()

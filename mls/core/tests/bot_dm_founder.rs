@@ -22,7 +22,10 @@ fn welcome(meta: &[u8], sender_is_bot: bool) -> WelcomeFacts<'_> {
         sender_is_bot,
         bots: vec![X.into()],
         people: vec![BO.into()],
-        bot_aware_required: true,
+        events_required: false,
+        signer: "",
+        joiner: "",
+        leaf_keys: Vec::new(),
     }
 }
 

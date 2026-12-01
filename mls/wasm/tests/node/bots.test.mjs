@@ -56,10 +56,15 @@ test('a bot is seated, read as a bot and removed', () => {
   const ada = groupOfAda(iss);
   const bot = open(iss, 'actor-bot', 'device-bot', 32, true);
 
+  // No bot yet: nothing requires f1ab.
+  assert.equal(ada.groupRequiresBotAware(GROUP), false);
   const seat = ada.groupAddBotWithMeta(GROUP, bot.generateKeyPackage(), SEATED);
   assert.ok(seat.welcome instanceof Uint8Array && seat.welcome.length > 0);
   ada.mergePendingCommit(GROUP);
   bot.joinFromWelcome(seat.welcome);
+  // Every leaf lists f1ab, so the seating requires it.
+  assert.equal(ada.groupRequiresBotAware(GROUP), true);
+  assert.throws(() => ada.groupRequiresBotAware(new TextEncoder().encode('44444444-4444-4444-8444-444444444444')));
   assert.deepEqual(ada.groupMeta(GROUP), SEATED);
 
   const roster = ada.roster(GROUP);

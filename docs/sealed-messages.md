@@ -23,7 +23,7 @@ shown here.
 | Term | Meaning |
 |---|---|
 | conversation id | A lowercase, hyphenated UUID string, for example `0f8e2a1c-5b7d-4e9a-8c3f-2d1b6a9e7c40`. |
-| group id | The MLS `group_id`: the UTF-8 bytes of the conversation id (36 bytes). Every exporter context and envelope key below uses these bytes. |
+| group id | The MLS `group_id`: the UTF-8 bytes of the conversation id (36 bytes). Every exporter context and envelope key below uses these bytes. A client MUST refuse a group id holding `A-Z` where it founds, takes a Welcome or joins by an external commit (`is_canonical_group_id` in `mls/core/src/group.rs`). |
 | actor id | A person's stable account key, a lowercase UUID. It is what MLS credentials name. |
 | device id | A device's UUID, as `RegisterDevice` returned it. |
 | frame id | The UUID a sender mints for one transcript message (`i`, below). Members name a message to each other by it. |
@@ -718,7 +718,7 @@ frames it handles, so a device seated later gets them with the history:
   account's own device as `sr` on each conversation
   ([Handing history to your own new device](#handing-history-to-your-own-new-device)):
   oldest first, at most 500 (the newest), within the share's window, outside
-  a chunk's budget. A `nothing` share, and a share to a bot, carry none.
+  a chunk's budget. A `nothing` share carries none.
 - An entry is `{"k","e","at","s","j",…}`: the kind (`group_link`,
   `member_left`, `disappearing_timer`), the epoch the change landed at (from
   1; a row with none is not handed), its original time, who did it, who it
@@ -1091,7 +1091,7 @@ Rules for the proposal:
 |---|---|---|
 | `v` | 1 | Format. A reader MUST refuse any other value. New keys are added; existing keys never change meaning. |
 | `n` | string | The name ([The name is in the group](#the-name-is-in-the-group)). May be empty. |
-| `t` | string | The topic. Same character rules as `n`, at most 1,000 scalars and 4,000 bytes ([Long topics](#long-topics)). Written only when non-empty. |
+| `t` | string | The topic. Peachy's clients draw it under no chat's name since 2026-11-30; a group without `d` shows it in its info as its description, and a community's listing still shows an entry's copy. Same character rules as `n`, at most 1,000 scalars and 4,000 bytes ([Long topics](#long-topics)). Written only when non-empty. |
 | `a` | object | The group photo ([The group photo](#the-group-photo)). |
 | `d` | string | The description ([The group description](#the-group-description)): the character rules of `t`, line breaks allowed, at most 480 scalars and 1,920 bytes. Written only when non-empty. |
 | `adm` | array | Admins: 1 to 64 distinct actor ids. A group whose `adm`, `pol`, `lk` and `ban` all read is a policy group ([The group's policy](mls-core.md#the-groups-policy)). |
@@ -1111,6 +1111,7 @@ Rules for the proposal:
 | `jk` | string | Only beside `cm`: the open group's join key, 16 bytes as 22 base64url characters. Absent: the group is not listed. |
 | `acp` | any | Advanced Chat Privacy: while on, no member's app sends the conversation's messages to Peachy's AI notification feature (outside this specification) or to a bot ([bots.md](bots.md)). |
 | `ev` | any | State of a feature outside this specification. |
+| `ee` | object | This group is an encrypted event: its time, place and the host's choices ([The event state](events.md#the-event-state)). Written only by the founding commit and never removed. |
 | `xdir` | array | In a community's own group: further listed groups, `[{g, n, t?, k, rb?, ra?, o?, on?}]`, at most 40, never with `au`. `o` and `on` name the community that owns a group shared in; no `o` is a group brought in. |
 | `lst` | object | `{"c":<community id>,"k":<join key>}`: this group is brought into community `c`, its join inbox opened by `k`. |
 | `sh` | array | The communities this group is shared with, `[{"c":…,"n":…,"gg"?:…,"sd"?:…,"p"?:…}]`, at most 10, in the order they accepted ([Guest orders](#guest-orders)). |
@@ -1163,8 +1164,9 @@ stays at 500 scalars and 1,000 bytes.
 ### The group description
 
 A group's description `d` is what the group says about itself at length:
-what it is for, its rules, its links. It is drawn in the group's info, never
-in a list or a header.
+what it is for, its rules, its links. It is drawn in the group's info (a
+two-line preview under its name, and a page holding all of it) and on the
+card at the top of a group request, never in a list or a header.
 
 - **The rule.** The character rules of `t` with a line break (U+000A, only)
   allowed, at most 480 Unicode scalars and 1,920 bytes of UTF-8. A writer
@@ -1420,6 +1422,136 @@ is not found, the group's own head with the same key. A device whose person
 is an admin of both the group and its community gives such a listing a head
 of its own, as Reset link does.
 
+### A governed inbox
+
+*Used by one kind of group so far, an encrypted event ([Encrypted
+events](events.md), capability `0xF1B9`), whose hosts are its admins.*
+
+A governed inbox is a listing's inbox ([A listed group's
+inbox](#a-listed-groups-inbox)) that ANSWERS TO A GOVERNED GROUP'S HANDLE,
+as a governed group's own link answers to the group ([Commit
+stamps](delivery.md#commit-stamps)), and takes asks only for that group's
+admins. It holds no keys of its own.
+
+- **Opening it.** An admin's device opens the head naming the governing
+  group's handle (`CreateHandleRequest.governed_by`), which must exist and
+  hold a stamp set, with `inbox_only` and both hashes. It does so before the
+  listing's keys are written anywhere anybody else reads, so nobody who
+  derives the inbox from the link's key opens it first; a key whose head
+  did not open is never opened again, and the link moves to fresh keys
+  instead. The open carries a governor proof (below) whose op is
+  `"peachy inbox open v1" ‖ verifier ‖ join key hash ‖ reader key hash`,
+  the head's own.
+- **The governor proof** (`GovernorProof`: `stamp`, `send_key`) rides every
+  call that changes or reads the inbox: the open, the preview
+  (`SetGroupLinkRequest.governor`), the read of the asks
+  (`JoinInbox.governor`), their clearing
+  (`AckJoinRequestsRequest.governor`) and the close
+  (`CloseListingInboxRequest.governor`). `stamp` is the commit stamp over
+  the governing handle at its CURRENT epoch with no new set, by a key of
+  that handle's live set, whose "commit" is the inbox statement
+  `"peachy governed inbox v1" ‖ inbox handle ‖ op`; `send_key` is the
+  governing group's send key at that epoch, whose SHA-256 must be the
+  verifier the handle holds now. The ops are the preview's link statement
+  (as on a governed group's own link), `"peachy inbox close v1"`,
+  `"peachy inbox fetch v2"`, and `"peachy inbox ack v1" ‖ SHA-256(the ids,
+  lowercased, sorted, joined by a line feed)`. The proof names the inbox
+  and the group, carries no time, and lands only until the group's next
+  commit, which moves the send key. On a governed inbox the reader key
+  alone changes and reads nothing. `SendJoinRequest` and
+  `FetchGroupLinkPreview` are unchanged: anybody with the link asks and
+  reads the preview. The core makes the proof
+  (`inbox_proof`; C `peachy_mls_client_inbox_proof`, wasm `inboxProof`,
+  Swift `inboxProof(groupID:inbox:op:)`, Kotlin `MlsClient.inboxProof`).
+- **Who is an admin there** is whoever the governing handle's set says. A
+  promotion, a demotion and an admin's leave are the group's own state
+  commits, which move the set. An admin's removal takes them out of `adm`
+  in a commit made before the Remove, while their leaf is still in the
+  tree, so their key leaves the set first; the Remove then moves the send
+  key past their device.
+- **The admins' ask keys** (`lk.ak`). Each admin has an ask key for a
+  listing, derived from their account's store key ([The held account
+  key](account-store.md#the-held-account-key)) and the listing id, the same
+  on all their devices: X25519, secret `HKDF-SHA256(store key, salt =
+  empty, info = "peachy admin ask key v1" ‖ 0x00 ‖ listing id)`, clamped,
+  the listing id as its lowercase UUID text in UTF-8.
+  `lk.ak` lists them, `[{"a":<actor id>,"e":<ask key>}]`, the public half
+  as unpadded base64url, at most 64. An admin's device writes its own
+  entry, every other entry kept. A reader takes them through the core
+  (`askKeys`), which reads them leniently (an entry that does not read is
+  left out, as is a second entry for one actor) and cuts them to the
+  state's admins, in `adm` order: an entry for anybody else is never a key
+  of the inbox. A move to fresh listing keys writes the mover's own entry
+  alone, since ask keys are per listing. The ask keys open asks and stamp
+  nothing. The preview lists them beside its other keys, `ak`, a list of
+  the keys alone.
+- **An ask is for the admins alone.** It is sealed to every ask key the
+  preview lists before it is sealed under the listing id:
+  `0x02 ‖ n ‖ n × (R ‖ E ‖ w) ‖ c`, where `n` is one byte, 1 to 64, each
+  slot (`R` and `E` 32 bytes each, `w` 48) names the ask key `R`
+  it is for, and the asker draws a fresh 32-byte content key and, per ask
+  key `R`, a fresh X25519 pair `(e, E)`;
+  `w = AES-256-GCM(HKDF-SHA256(X25519(e, R), salt = empty, info =
+  "peachy admin ask v1" ‖ 0x00 ‖ E ‖ R, L = 32), nonce = 0^12, content
+  key)`; and `c = AES-256-GCM(content key, nonce = 0^12, the signed seat
+  ask)`. A member who is no admin, or the server, opens the outer seal at
+  most. An admin's device opens it with `openAsk` (C
+  `peachy_mls_client_open_ask`), which tries only a slot naming that
+  admin's key and answers nothing when there is none or it does not open.
+  A reader refuses any other version byte: version 1, whose slots named no
+  key, is no sealed ask.
+- **What an admin's device does with an ask** is read from the keys its
+  slots name, before anything is opened (`askFate` on the governed inbox
+  codec: the ask, this admin's ask key, and the keys the state lists now,
+  `askKeys`), so that every admin tells junk from another admin's ask at
+  once:
+  - **`mine`**: a slot names this admin's key. The device opens it; one
+    that does not open there, or opens and is no signed seat ask, is
+    cleared (acked) at once, since nobody else was meant to open that slot.
+  - **`others`**: no slot names this admin's key, but one names another
+    key the state lists now. It is left for that admin, whose device opens
+    it or clears it as junk, and cleared here once it is 24 hours old: the
+    asker's preview may have been read before this admin's entry was
+    written, or after a move named the mover alone.
+  - **`nobody`**: no slot names a key the state lists now (a former admin's,
+    an old listing's, a made-up one), or it is no sealed ask. No admin can
+    ever open it, so it is cleared at once.
+
+  An ask that does not open under the listing id, or is no seat ask, is
+  cleared at once too. So anyone holding the link can put asks in the
+  inbox, but no admin's device leaves junk there longer than the next pass
+  of a device of the admin its slots name. A verified ask that is stale or
+  from the future is cleared once it is 24 hours old.
+- **What the server meters.** Anybody can open a governed inbox, so the
+  server charges a caller's address by the work it asks for: every
+  governor proof by the keys of the governing set it can make the server
+  try, at most eight governed inboxes in one fetch, each inbox once; and
+  every ask by its bytes across all inboxes, with a governed inbox taking
+  thirty asks from one address at once, then one a minute.
+- **The carried key package.** The ask carries a one-time KeyPackage the
+  asking device made for it and never published. The core keeps a record
+  of each seat: `seatOpenedBy` answers whether the Welcome that seated
+  this device opened that package (so only somebody who read the ask built
+  it), and `keyPackageSpent` whether a package already seated a device in
+  the group, so an ask carrying it again is a replay (C
+  `peachy_mls_client_seat_opened_by`, `peachy_mls_client_key_package_spent`).
+- **The link** (version 2). `https://pchy.app/g/#<fragment>`, the fragment
+  1 version byte `0x02` and the listing's 16-byte key `k`, unpadded
+  base64url: 17 bytes, 23 characters. It carries no group id, and `k`
+  never reaches the server: the head is opened under the hash of the
+  approval key, and a link holder presents the approval key to fetch the
+  preview, to ask and to renew an ask. A reader MUST refuse any other
+  version byte, any other length, and a `k` that `listing_inbox` refuses;
+  a group-link reader refuses version `0x02`, as it refuses every version
+  it does not know.
+
+The core's one reader and writer of these forms is the governed inbox codec
+(`encodeLink`, `decodeLink`, `askKeys`, `sealAsk`, `askFate`; C
+`peachy_mls_governed_inbox_codec`, wasm `governedInboxCodec`, Swift
+`GovernedInboxCodec`, Kotlin `Envelope.governedInboxCodec`), and an admin's
+ask key comes from `askKey` (C `peachy_mls_client_ask_key`). Golden vectors:
+the `governed` cases of `mls/fixtures/listing-inbox.json`.
+
 ### Invites
 
 `inv` marks a two-person conversation that is an invitation into another
@@ -1438,7 +1570,8 @@ an integer from 1 to 500, and `p: true`, meaning the inviter listed the invitee
 in the target group's `pnd`. A reader treats each that does not read as
 absent, and ignores any other key inside `inv`. The invitation's `n` is the
 target group's name; it carries no `a` and names no member. A writer of `r`
-MUST carry `c` and `p` through.
+MUST carry `c` and `p` through. An encrypted event's invitation also
+carries `ee: true` ([Invited on Peachy](events.md#invited-on-peachy)).
 
 **A share offer** is an invitation whose `inv` also carries `sh`,
 `{"c", "n", "g", "k"}`: the owner community's id and name, the shared group's
@@ -1722,7 +1855,8 @@ A receiver:
 1. Reads the claimed sender (`note_sender`) and looks it up in its own
    account's device list. The device MUST be another of the account's devices,
    not revoked, approved, and certified by the account identity key; otherwise
-   the note is dropped.
+   the note is dropped. A note sent to all of the account's devices reaches
+   its sender too, which drops it here as its own.
 2. Opens it against that device's signing key (`note_open_signed`), which
    refuses a note issued more than 7 days ago or more than 10 minutes ahead of
    the receiver's clock.
@@ -1742,7 +1876,7 @@ key, as `ListDevices` last told it), nor when it cannot tell.
 | `peachy` | Body | Meaning |
 |---|---|---|
 | `read` | `{"v":1,"g":conversation id,"m":envelope id,"at":ms}` | The read position moved. Debounced to one per conversation per 2 seconds. Never for a message not yet sent. |
-| `receipts` | `{"v":1,"g":…,"rc":{actor:{"r":[frame ids],"d":[frame ids]}},"re":{frame id:[reaction]}}` | Receipt marks for a conversation, to a device just seated in it. At most 16 of each per reader, oldest first. `re` carries the reactions that stand, clears included. |
+| `receipts` | `{"v":1,"g":…,"rc":{actor:{"r":[frame ids],"d":[frame ids]}},"re":{frame id:[reaction]},"rs":{actor:answer}}` | Receipt marks for a conversation, to a device just seated in it. At most 16 of each per reader, oldest first. `re` carries the reactions that stand, clears included. `rs` carries an encrypted event's answers to a device of the account newly in its tree ([Answers](events.md#answers)). |
 | `transfer` | `{"v":1,"f":3,"ptr":pointer}` or `{"v":1,"f":3,"none":true}` | A history hand-off, or none to hand off. The pointer's key is sealed to the recipient device (`kb`, [Handing history to your own new device](#handing-history-to-your-own-new-device)). |
 | `history` | `{"v":1,"d":device id,"f":held format}` | A device asks a sibling for a hand-off. |
 | `calls` | — | Not specified here. A device that does not implement it drops it. |

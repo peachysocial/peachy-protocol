@@ -1,0 +1,2809 @@
+{
+  "version": 1,
+  "about": "Encrypted events (docs/events.md): the codec every client reads an event with, mls/core/src/event.rs, asked through the fixture door (kind \"event\"). Each case is one request to the event codec, the same request an app makes in production through peachy_mls_event_codec (C), EventCodec.call (Swift), Envelope.eventCodec (Kotlin) or eventCodec (wasm), and what it answers: expect.response, or expect.error for a request the codec refuses. state/: the ee key of a group's state: what is strict (unreadable/) and the display fields that read as absent (lenient/). founding/: the state an event keeps (rule 3). answer/: the rs a hello carries; a new answer's n is max(prior + 1, now), and tie (the hello's SHA-256, hex) breaks equal n, lower winning. preview/: the invitation, a link preview with an ei block (and the admins' ask keys ak), padded to 1,998 inner bytes so the sealed preview is the server's 2,048-byte cap. The rules a commit is judged by are the judge-event-* cases of rosters.json. The event's link, its admins' ask keys (lk.ak) and asks sealed to them are a governed inbox's: the governed cases of listing-inbox.json.",
+  "cases": [
+    {
+      "id": "state/full",
+      "kind": "event",
+      "why": "Every key this revision knows, each within its range.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1795312800000,\"e\":1795327200000,\"z\":\"America/Los_Angeles\",\"p\":{\"n\":\"The Roof\",\"c\":\"12 Example St\",\"la\":37.77,\"lo\":-122.42},\"pa\":\"day\",\"th\":\"dusk\",\"cap\":40,\"mg\":2,\"cal\":true,\"hd\":true,\"hg\":true,\"x\":true}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "s": 1795312800000,
+            "e": 1795327200000,
+            "z": "America/Los_Angeles",
+            "p": {
+              "n": "The Roof",
+              "c": "12 Example St",
+              "la": 37.77,
+              "lo": -122.42
+            },
+            "pa": "day",
+            "th": "dusk",
+            "cap": 40,
+            "mg": 2,
+            "cal": true,
+            "hd": true,
+            "hg": true,
+            "x": true
+          }
+        }
+      }
+    },
+    {
+      "id": "state/minimal",
+      "kind": "event",
+      "why": "Only the format: the date is not set, and the place shows once a guest has answered.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/no-event",
+      "kind": "event",
+      "why": "A chat: no ee at all.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true}"
+      },
+      "expect": {
+        "response": {
+          "present": false,
+          "event": null
+        }
+      }
+    },
+    {
+      "id": "state/unknown-key-ignored",
+      "kind": "event",
+      "why": "A key this build does not know is ignored, and the rest reads.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":5,\"zz\":{\"a\":1}}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "s": 5,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/place-trimmed-default-address",
+      "kind": "event",
+      "why": "The place's name is trimmed, its address is empty when absent, and it may carry no coordinates.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"p\":{\"n\":\"  The Roof \\n\"}}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "p": {
+              "n": "The Roof",
+              "c": ""
+            },
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/edges-high",
+      "kind": "event",
+      "why": "The largest instant, capacity and plus-ones, and the longest zone, theme and place.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":9007199254740990,\"e\":9007199254740991,\"z\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"th\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"cap\":100000,\"mg\":20,\"p\":{\"n\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"c\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"la\":90,\"lo\":-180}}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "s": 9007199254740990,
+            "e": 9007199254740991,
+            "z": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "p": {
+              "n": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+              "c": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "la": 90,
+              "lo": -180
+            },
+            "pa": "rsvp",
+            "th": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "cap": 100000,
+            "mg": 20
+          }
+        }
+      }
+    },
+    {
+      "id": "state/edges-low",
+      "kind": "event",
+      "why": "The smallest instant, capacity and plus-ones.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1,\"e\":2,\"z\":\"Z\",\"th\":\"0\",\"cap\":1,\"mg\":1,\"pa\":\"2h\"}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "s": 1,
+            "e": 2,
+            "z": "Z",
+            "pa": "2h",
+            "th": "0",
+            "cap": 1,
+            "mg": 1
+          }
+        }
+      }
+    },
+    {
+      "id": "state/unreadable/v-2",
+      "kind": "event",
+      "why": "A format this build does not know. Unreadable.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":2}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": null
+        }
+      }
+    },
+    {
+      "id": "state/unreadable/v-missing",
+      "kind": "event",
+      "why": "No format. Unreadable.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"s\":5}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": null
+        }
+      }
+    },
+    {
+      "id": "state/unreadable/v-string",
+      "kind": "event",
+      "why": "The format is the number 1. Unreadable.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":\"1\"}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": null
+        }
+      }
+    },
+    {
+      "id": "state/unreadable/not-object",
+      "kind": "event",
+      "why": "ee is an object. Unreadable.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":\"on\"}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": null
+        }
+      }
+    },
+    {
+      "id": "state/unreadable/x-false",
+      "kind": "event",
+      "why": "x is the literal true or absent. Unreadable.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"x\":false}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": null
+        }
+      }
+    },
+    {
+      "id": "state/unreadable/x-one",
+      "kind": "event",
+      "why": "x is the literal true, not 1. Unreadable.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"x\":1}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": null
+        }
+      }
+    },
+    {
+      "id": "state/unreadable/too-long",
+      "kind": "event",
+      "why": "An ee past 2,048 bytes serialized. Unreadable.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"zz\":\"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\"}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": null
+        }
+      }
+    },
+    {
+      "id": "state/lenient/s-zero",
+      "kind": "event",
+      "why": "A start of 0. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":0}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/s-past-max",
+      "kind": "event",
+      "why": "A start past 2^53 - 1. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":9007199254740992}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/s-fraction",
+      "kind": "event",
+      "why": "A start that is not an integer. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":1.5}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/s-string",
+      "kind": "event",
+      "why": "A start that is not a number. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":\"1795312800000\"}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/e-without-s",
+      "kind": "event",
+      "why": "An end with no start. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"e\":5}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/e-equals-s",
+      "kind": "event",
+      "why": "An end that is not after the start: the start stays. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":5,\"e\":5}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "s": 5,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/e-before-s",
+      "kind": "event",
+      "why": "An end before the start. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":5,\"e\":4}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "s": 5,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/z-without-s",
+      "kind": "event",
+      "why": "A zone with no start. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"z\":\"UTC\"}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/z-empty",
+      "kind": "event",
+      "why": "An empty zone. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":5,\"z\":\"\"}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "s": 5,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/z-too-long",
+      "kind": "event",
+      "why": "A zone of 65 characters. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":5,\"z\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "s": 5,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/z-bad-character",
+      "kind": "event",
+      "why": "A zone with a space. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":5,\"z\":\"America/Los Angeles\"}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "s": 5,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/p-no-name",
+      "kind": "event",
+      "why": "A place with no name. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"p\":{\"c\":\"12 Example St\"}}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/p-blank-name",
+      "kind": "event",
+      "why": "A place whose name is only spaces. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"p\":{\"n\":\"   \"}}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/p-name-too-long",
+      "kind": "event",
+      "why": "A place name of 201 scalars. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"p\":{\"n\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\"}}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/p-address-too-long",
+      "kind": "event",
+      "why": "An address of 301 scalars. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"p\":{\"n\":\"x\",\"c\":\"ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/p-address-not-string",
+      "kind": "event",
+      "why": "An address that is not a string. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"p\":{\"n\":\"x\",\"c\":5}}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/p-one-coordinate",
+      "kind": "event",
+      "why": "A latitude with no longitude. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"p\":{\"n\":\"x\",\"la\":1}}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/p-latitude-out-of-range",
+      "kind": "event",
+      "why": "A latitude past 90. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"p\":{\"n\":\"x\",\"la\":90.5,\"lo\":0}}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/p-longitude-out-of-range",
+      "kind": "event",
+      "why": "A longitude past 180. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"p\":{\"n\":\"x\",\"la\":0,\"lo\":-180.5}}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/p-coordinate-string",
+      "kind": "event",
+      "why": "A coordinate that is not a number. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"p\":{\"n\":\"x\",\"la\":\"1\",\"lo\":2}}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/pa-now",
+      "kind": "event",
+      "why": "There is no value for showing the place at once: read as the default. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"pa\":\"now\"}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/pa-not-string",
+      "kind": "event",
+      "why": "pa is a string. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"pa\":true}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/th-uppercase",
+      "kind": "event",
+      "why": "A theme with an uppercase letter. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"th\":\"Dusk\"}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/th-empty",
+      "kind": "event",
+      "why": "An empty theme. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"th\":\"\"}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/th-too-long",
+      "kind": "event",
+      "why": "A theme of 65 characters. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"th\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/cap-zero",
+      "kind": "event",
+      "why": "A capacity of 0. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"cap\":0}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/cap-past-max",
+      "kind": "event",
+      "why": "A capacity of 100,001. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"cap\":100001}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/cap-string",
+      "kind": "event",
+      "why": "A capacity that is not a number. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"cap\":\"40\"}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/mg-zero",
+      "kind": "event",
+      "why": "Plus-ones of 0. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"mg\":0}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/mg-past-max",
+      "kind": "event",
+      "why": "Plus-ones of 21. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"mg\":21}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/cal-false",
+      "kind": "event",
+      "why": "cal is the literal true or absent. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"cal\":false}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/hd-one",
+      "kind": "event",
+      "why": "hd is the literal true, not 1. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"hd\":1}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/hg-string",
+      "kind": "event",
+      "why": "hg is the literal true, not a string. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"hg\":\"true\"}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "state/lenient/rest-still-reads",
+      "kind": "event",
+      "why": "One bad display field takes nothing else with it. A display field: read as absent.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":5,\"cap\":0,\"th\":\"dusk\",\"x\":true}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "s": 5,
+            "pa": "rsvp",
+            "th": "dusk",
+            "x": true
+          }
+        }
+      }
+    },
+    {
+      "id": "state/unreadable/duplicate-key",
+      "kind": "event",
+      "why": "A duplicate key anywhere makes the whole state unreadable.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"R\",\"ee\":{\"v\":1,\"s\":5,\"s\":6}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": null
+        }
+      }
+    },
+    {
+      "id": "state/unreadable/state-v-2",
+      "kind": "event",
+      "why": "A state whose own format is not 1 is unreadable, so no event is read from it.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":2,\"n\":\"R\",\"ee\":{\"v\":1}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": null
+        }
+      }
+    },
+    {
+      "id": "state/unreadable/not-json",
+      "kind": "event",
+      "why": "A state that is not JSON.",
+      "request": {
+        "op": "readState",
+        "meta": "{"
+      },
+      "expect": {
+        "response": {
+          "present": false,
+          "event": null
+        }
+      }
+    },
+    {
+      "id": "state/unreadable/too-long-as-written",
+      "kind": "event",
+      "why": "The length is the bytes the writer wrote: an ee that would fit written compactly, written with spaces past 2,048 bytes, is unreadable. No reader re-serializes to measure.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"R\",\"ee\":{\"v\":1,\"s\":5                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                }}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": null
+        }
+      }
+    },
+    {
+      "id": "state/unreadable/written-twice",
+      "kind": "event",
+      "why": "A state that writes ee twice.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"R\",\"ee\":{\"v\":1},\"ee\":{\"v\":1}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": null
+        }
+      }
+    },
+    {
+      "id": "state/just-fits",
+      "kind": "event",
+      "why": "An ee of exactly 2,048 bytes serialized reads.",
+      "request": {
+        "op": "readState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"zz\":\"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\"}}"
+      },
+      "expect": {
+        "response": {
+          "present": true,
+          "event": {
+            "v": 1,
+            "pa": "rsvp"
+          }
+        }
+      }
+    },
+    {
+      "id": "founding/ok",
+      "kind": "event",
+      "why": "A state an event keeps.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":5}}"
+      },
+      "expect": {
+        "response": {
+          "ok": true
+        }
+      }
+    },
+    {
+      "id": "founding/ok-with-link",
+      "kind": "event",
+      "why": "With a link that needs approval, a timer and a co-host.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\",\"bbbbbbbb-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"lk\":{\"k\":\"AAECAwQFBgcICQoLDA0ODw\",\"r\":\"EBESExQVFhcYGRobHB0eHw\",\"a\":\"adm\"},\"dis\":86400,\"ee\":{\"v\":1,\"s\":5}}"
+      },
+      "expect": {
+        "response": {
+          "ok": true
+        }
+      }
+    },
+    {
+      "id": "founding/no-ee",
+      "kind": "event",
+      "why": "A chat is not an event.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true}"
+      },
+      "expect": {
+        "response": {
+          "ok": false,
+          "problem": "ee does not read"
+        }
+      }
+    },
+    {
+      "id": "founding/unreadable-ee",
+      "kind": "event",
+      "why": "An ee that does not read.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":2}}"
+      },
+      "expect": {
+        "response": {
+          "ok": false,
+          "problem": "ee does not read"
+        }
+      }
+    },
+    {
+      "id": "founding/ok-bad-display-field",
+      "kind": "event",
+      "why": "A display field that does not read refuses nothing.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"pa\":\"now\",\"cap\":0}}"
+      },
+      "expect": {
+        "response": {
+          "ok": true
+        }
+      }
+    },
+    {
+      "id": "founding/ok-stk-to-compute",
+      "kind": "event",
+      "why": "The founder hands the core an empty stk, which the core fills from the hosts' leaves.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":5}}"
+      },
+      "expect": {
+        "response": {
+          "ok": true
+        }
+      }
+    },
+    {
+      "id": "founding/no-stk",
+      "kind": "event",
+      "why": "An event is governed: its state names its hosts' stamp keys.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":5}}"
+      },
+      "expect": {
+        "response": {
+          "ok": false,
+          "problem": "stk does not read"
+        }
+      }
+    },
+    {
+      "id": "founding/stk-unreadable",
+      "kind": "event",
+      "why": "A stk that does not read.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":\"keys\",\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":5}}"
+      },
+      "expect": {
+        "response": {
+          "ok": false,
+          "problem": "stk does not read"
+        }
+      }
+    },
+    {
+      "id": "founding/no-acp",
+      "kind": "event",
+      "why": "No Advanced Chat Privacy.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"ee\":{\"v\":1,\"s\":5}}"
+      },
+      "expect": {
+        "response": {
+          "ok": false,
+          "problem": "acp is not true"
+        }
+      }
+    },
+    {
+      "id": "founding/acp-false",
+      "kind": "event",
+      "why": "acp is the literal true.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":false,\"ee\":{\"v\":1,\"s\":5}}"
+      },
+      "expect": {
+        "response": {
+          "ok": false,
+          "problem": "acp is not true"
+        }
+      }
+    },
+    {
+      "id": "founding/no-admin",
+      "kind": "event",
+      "why": "No host.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":5}}"
+      },
+      "expect": {
+        "response": {
+          "ok": false,
+          "problem": "adm names no admin"
+        }
+      }
+    },
+    {
+      "id": "founding/empty-admins",
+      "kind": "event",
+      "why": "An empty adm.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":5}}"
+      },
+      "expect": {
+        "response": {
+          "ok": false,
+          "problem": "adm names no admin"
+        }
+      }
+    },
+    {
+      "id": "founding/add-any",
+      "kind": "event",
+      "why": "Anybody may add.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"any\",\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":5}}"
+      },
+      "expect": {
+        "response": {
+          "ok": false,
+          "problem": "pol.add is not adm"
+        }
+      }
+    },
+    {
+      "id": "founding/add-default",
+      "kind": "event",
+      "why": "pol.add left to its default, which is anybody.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"meta\":\"adm\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":5}}"
+      },
+      "expect": {
+        "response": {
+          "ok": false,
+          "problem": "pol.add is not adm"
+        }
+      }
+    },
+    {
+      "id": "founding/meta-any",
+      "kind": "event",
+      "why": "Anybody may edit.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"any\"},\"acp\":true,\"ee\":{\"v\":1,\"s\":5}}"
+      },
+      "expect": {
+        "response": {
+          "ok": false,
+          "problem": "pol.meta is not adm"
+        }
+      }
+    },
+    {
+      "id": "founding/no-policy",
+      "kind": "event",
+      "why": "No pol at all.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"acp\":true,\"ee\":{\"v\":1,\"s\":5}}"
+      },
+      "expect": {
+        "response": {
+          "ok": false,
+          "problem": "pol.add is not adm"
+        }
+      }
+    },
+    {
+      "id": "founding/chat-only-dm",
+      "kind": "event",
+      "why": "An event's state never carries dm.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"dm\":true,\"ee\":{\"v\":1,\"s\":5}}"
+      },
+      "expect": {
+        "response": {
+          "ok": false,
+          "problem": "a chat-only key"
+        }
+      }
+    },
+    {
+      "id": "founding/chat-only-cm",
+      "kind": "event",
+      "why": "An event's state never carries cm.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"cm\":\"c0c0c0c0-0000-4000-8000-000000000001\",\"ee\":{\"v\":1,\"s\":5}}"
+      },
+      "expect": {
+        "response": {
+          "ok": false,
+          "problem": "a chat-only key"
+        }
+      }
+    },
+    {
+      "id": "founding/chat-only-cg",
+      "kind": "event",
+      "why": "An event's state never carries cg.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"cg\":\"c0c0c0c0-0000-4000-8000-000000000001\",\"ee\":{\"v\":1,\"s\":5}}"
+      },
+      "expect": {
+        "response": {
+          "ok": false,
+          "problem": "a chat-only key"
+        }
+      }
+    },
+    {
+      "id": "founding/chat-only-ev",
+      "kind": "event",
+      "why": "An event's state never carries ev.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"ev\":{\"i\":\"e0e0e0e0-0000-4000-8000-000000000002\",\"k\":\"q83vEjRWeJCrze8SNFZ4kA\"},\"ee\":{\"v\":1,\"s\":5}}"
+      },
+      "expect": {
+        "response": {
+          "ok": false,
+          "problem": "a chat-only key"
+        }
+      }
+    },
+    {
+      "id": "founding/chat-only-lst",
+      "kind": "event",
+      "why": "An event's state never carries lst.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"lst\":{\"c\":\"c0c0c0c0-0000-4000-8000-000000000001\",\"k\":\"AAECAwQFBgcICQoLDA0ODw\"},\"ee\":{\"v\":1,\"s\":5}}"
+      },
+      "expect": {
+        "response": {
+          "ok": false,
+          "problem": "a chat-only key"
+        }
+      }
+    },
+    {
+      "id": "founding/chat-only-sh",
+      "kind": "event",
+      "why": "An event's state never carries sh.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"sh\":[],\"ee\":{\"v\":1,\"s\":5}}"
+      },
+      "expect": {
+        "response": {
+          "ok": false,
+          "problem": "a chat-only key"
+        }
+      }
+    },
+    {
+      "id": "founding/chat-only-org",
+      "kind": "event",
+      "why": "An event's state never carries org.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"org\":\"c0c0c0c0-0000-4000-8000-000000000001\",\"ee\":{\"v\":1,\"s\":5}}"
+      },
+      "expect": {
+        "response": {
+          "ok": false,
+          "problem": "a chat-only key"
+        }
+      }
+    },
+    {
+      "id": "founding/chat-only-bot",
+      "kind": "event",
+      "why": "An event's state never carries bot.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"bot\":\"member\",\"ee\":{\"v\":1,\"s\":5}}"
+      },
+      "expect": {
+        "response": {
+          "ok": false,
+          "problem": "a chat-only key"
+        }
+      }
+    },
+    {
+      "id": "founding/chat-only-bots",
+      "kind": "event",
+      "why": "An event's state never carries bots.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"bots\":[],\"ee\":{\"v\":1,\"s\":5}}"
+      },
+      "expect": {
+        "response": {
+          "ok": false,
+          "problem": "a chat-only key"
+        }
+      }
+    },
+    {
+      "id": "founding/chat-only-bat",
+      "kind": "event",
+      "why": "An event's state never carries bat.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"bat\":0,\"ee\":{\"v\":1,\"s\":5}}"
+      },
+      "expect": {
+        "response": {
+          "ok": false,
+          "problem": "a chat-only key"
+        }
+      }
+    },
+    {
+      "id": "founding/chat-only-bap",
+      "kind": "event",
+      "why": "An event's state never carries bap.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"bap\":{},\"ee\":{\"v\":1,\"s\":5}}"
+      },
+      "expect": {
+        "response": {
+          "ok": false,
+          "problem": "a chat-only key"
+        }
+      }
+    },
+    {
+      "id": "founding/chat-only-d",
+      "kind": "event",
+      "why": "An event's state never carries d: its description is the topic t.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"d\":\"Bring a coat\",\"ee\":{\"v\":1,\"s\":5}}"
+      },
+      "expect": {
+        "response": {
+          "ok": false,
+          "problem": "a chat-only key"
+        }
+      }
+    },
+    {
+      "id": "founding/duplicate-key",
+      "kind": "event",
+      "why": "A state with a duplicate key does not read.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"v\":1}"
+      },
+      "expect": {
+        "response": {
+          "ok": false,
+          "problem": "the state does not read"
+        }
+      }
+    },
+    {
+      "id": "founding/too-long",
+      "kind": "event",
+      "why": "A state past 16,384 bytes.",
+      "request": {
+        "op": "checkFoundingState",
+        "meta": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"adm\":[\"aaaaaaaa-0000-4000-8000-000000000000\"],\"stk\":[{\"a\":\"aaaaaaaa-0000-4000-8000-000000000000\",\"k\":\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"}],\"pol\":{\"add\":\"adm\",\"meta\":\"adm\"},\"acp\":true,\"t\":\"tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\",\"ee\":{\"v\":1}}"
+      },
+      "expect": {
+        "response": {
+          "ok": false,
+          "problem": "the state is too long"
+        }
+      }
+    },
+    {
+      "id": "answer/read/going",
+      "kind": "event",
+      "why": "Going with a plus-one and a note.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"going\",\"g\":1,\"q\":\"Running late\",\"n\":3}}"
+      },
+      "expect": {
+        "response": {
+          "rs": {
+            "s": "going",
+            "g": 1,
+            "q": "Running late",
+            "n": 3
+          },
+          "tie": "ee7dc35b422d53e6c4364d45b688930eb31a89679371d884e57281e79fbede90"
+        }
+      }
+    },
+    {
+      "id": "answer/read/defaults",
+      "kind": "event",
+      "why": "No g and no q read as 0 and empty.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"maybe\",\"n\":1}}"
+      },
+      "expect": {
+        "response": {
+          "rs": {
+            "s": "maybe",
+            "g": 0,
+            "q": "",
+            "n": 1
+          },
+          "tie": "075ddb1801e0304f6f09dde0492a482cd778d76c7c4490388b833afbff65881b"
+        }
+      }
+    },
+    {
+      "id": "answer/read/no-brings-nobody",
+      "kind": "event",
+      "why": "g reads as 0 when the answer is no.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"no\",\"g\":3,\"n\":2}}"
+      },
+      "expect": {
+        "response": {
+          "rs": {
+            "s": "no",
+            "g": 0,
+            "q": "",
+            "n": 2
+          },
+          "tie": "3da3b5777f9cde51dc695ac512077fbd1193c09bf629152fd6dda5acf563f30a"
+        }
+      }
+    },
+    {
+      "id": "answer/read/capped-at-mg",
+      "kind": "event",
+      "why": "A reader caps g at the event's mg.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"going\",\"g\":5,\"n\":1}}",
+        "mg": 2
+      },
+      "expect": {
+        "response": {
+          "rs": {
+            "s": "going",
+            "g": 2,
+            "q": "",
+            "n": 1
+          },
+          "tie": "37af77f5bebcf6b1e93c11575eab2083748ff6c6be3e9b184353b672c45d8e4c"
+        }
+      }
+    },
+    {
+      "id": "answer/read/capped-at-none",
+      "kind": "event",
+      "why": "An event that names no mg takes no plus-ones.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"going\",\"g\":5,\"n\":1}}",
+        "mg": 0
+      },
+      "expect": {
+        "response": {
+          "rs": {
+            "s": "going",
+            "g": 0,
+            "q": "",
+            "n": 1
+          },
+          "tie": "37af77f5bebcf6b1e93c11575eab2083748ff6c6be3e9b184353b672c45d8e4c"
+        }
+      }
+    },
+    {
+      "id": "answer/read/unknown-key",
+      "kind": "event",
+      "why": "An unknown key is ignored, in the hello and in rs.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"going\",\"n\":1,\"zz\":1},\"zz\":2}"
+      },
+      "expect": {
+        "response": {
+          "rs": {
+            "s": "going",
+            "g": 0,
+            "q": "",
+            "n": 1
+          },
+          "tie": "720e869ab4b8a0150154f3635da19aab675405bd4969e71979a32e93177e78f7"
+        }
+      }
+    },
+    {
+      "id": "answer/read/g-edge",
+      "kind": "event",
+      "why": "Twenty plus-ones.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"going\",\"g\":20,\"n\":1}}"
+      },
+      "expect": {
+        "response": {
+          "rs": {
+            "s": "going",
+            "g": 20,
+            "q": "",
+            "n": 1
+          },
+          "tie": "76914607ece7a697cea906160965f2c4816cd716303955ad99b9ca96c6cff1ec"
+        }
+      }
+    },
+    {
+      "id": "answer/read/q-edge",
+      "kind": "event",
+      "why": "A note of 500 scalars.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"going\",\"q\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\",\"n\":1}}"
+      },
+      "expect": {
+        "response": {
+          "rs": {
+            "s": "going",
+            "g": 0,
+            "q": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+            "n": 1
+          },
+          "tie": "94d0c20b4aeecc7837430163a618ce38db4fe7b68d05056cf29162530abcd253"
+        }
+      }
+    },
+    {
+      "id": "answer/read/n-edge",
+      "kind": "event",
+      "why": "The greatest sequence.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"going\",\"n\":9007199254740991}}"
+      },
+      "expect": {
+        "response": {
+          "rs": {
+            "s": "going",
+            "g": 0,
+            "q": "",
+            "n": 9007199254740991
+          },
+          "tie": "ae4a2a51f6946a3191b1f696aeb462105ec1d8173dd817ff3dce782fe0c4c352"
+        }
+      }
+    },
+    {
+      "id": "answer/read/none/plain-hello",
+      "kind": "event",
+      "why": "A hello with no answer.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\"}"
+      },
+      "expect": {
+        "response": {
+          "rs": null
+        }
+      }
+    },
+    {
+      "id": "answer/read/none/s-unknown",
+      "kind": "event",
+      "why": "An answer that is not going, maybe or no. The answer changes nothing.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"yes\",\"n\":1}}"
+      },
+      "expect": {
+        "response": {
+          "rs": null
+        }
+      }
+    },
+    {
+      "id": "answer/read/none/s-missing",
+      "kind": "event",
+      "why": "No answer. The answer changes nothing.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"n\":1}}"
+      },
+      "expect": {
+        "response": {
+          "rs": null
+        }
+      }
+    },
+    {
+      "id": "answer/read/none/g-past-max",
+      "kind": "event",
+      "why": "Twenty-one plus-ones. The answer changes nothing.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"going\",\"g\":21,\"n\":1}}"
+      },
+      "expect": {
+        "response": {
+          "rs": null
+        }
+      }
+    },
+    {
+      "id": "answer/read/none/g-negative",
+      "kind": "event",
+      "why": "Negative plus-ones. The answer changes nothing.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"going\",\"g\":-1,\"n\":1}}"
+      },
+      "expect": {
+        "response": {
+          "rs": null
+        }
+      }
+    },
+    {
+      "id": "answer/read/none/g-string",
+      "kind": "event",
+      "why": "Plus-ones that are not a number. The answer changes nothing.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"going\",\"g\":\"1\",\"n\":1}}"
+      },
+      "expect": {
+        "response": {
+          "rs": null
+        }
+      }
+    },
+    {
+      "id": "answer/read/none/q-too-long",
+      "kind": "event",
+      "why": "A note of 501 scalars. The answer changes nothing.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"going\",\"q\":\"qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq\",\"n\":1}}"
+      },
+      "expect": {
+        "response": {
+          "rs": null
+        }
+      }
+    },
+    {
+      "id": "answer/read/none/q-not-string",
+      "kind": "event",
+      "why": "A note that is not a string. The answer changes nothing.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"going\",\"q\":5,\"n\":1}}"
+      },
+      "expect": {
+        "response": {
+          "rs": null
+        }
+      }
+    },
+    {
+      "id": "answer/read/none/n-missing",
+      "kind": "event",
+      "why": "No sequence. The answer changes nothing.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"going\"}}"
+      },
+      "expect": {
+        "response": {
+          "rs": null
+        }
+      }
+    },
+    {
+      "id": "answer/read/none/n-zero",
+      "kind": "event",
+      "why": "A sequence of 0. The answer changes nothing.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"going\",\"n\":0}}"
+      },
+      "expect": {
+        "response": {
+          "rs": null
+        }
+      }
+    },
+    {
+      "id": "answer/read/none/n-past-max",
+      "kind": "event",
+      "why": "A sequence past 2^53 - 1. The answer changes nothing.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"going\",\"n\":9007199254740992}}"
+      },
+      "expect": {
+        "response": {
+          "rs": null
+        }
+      }
+    },
+    {
+      "id": "answer/read/none/n-fraction",
+      "kind": "event",
+      "why": "A sequence that is not an integer. The answer changes nothing.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"going\",\"n\":1.5}}"
+      },
+      "expect": {
+        "response": {
+          "rs": null
+        }
+      }
+    },
+    {
+      "id": "answer/read/none/rs-not-object",
+      "kind": "event",
+      "why": "rs is an object. The answer changes nothing.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":\"going\"}"
+      },
+      "expect": {
+        "response": {
+          "rs": null
+        }
+      }
+    },
+    {
+      "id": "answer/read/none/hello-v-2",
+      "kind": "event",
+      "why": "A hello of an unknown v is not a hello.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"hello\",\"v\":2,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"going\",\"n\":1}}"
+      },
+      "expect": {
+        "response": {
+          "rs": null
+        }
+      }
+    },
+    {
+      "id": "answer/read/none/no-access-key",
+      "kind": "event",
+      "why": "A hello without a valid ak is not a hello, so its answer is not read.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"hello\",\"v\":1,\"rs\":{\"s\":\"going\",\"n\":1}}"
+      },
+      "expect": {
+        "response": {
+          "rs": null
+        }
+      }
+    },
+    {
+      "id": "answer/read/none/bad-access-key",
+      "kind": "event",
+      "why": "An ak that is not 16 bytes.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAEC\",\"rs\":{\"s\":\"going\",\"n\":1}}"
+      },
+      "expect": {
+        "response": {
+          "rs": null
+        }
+      }
+    },
+    {
+      "id": "answer/read/none/other-tag",
+      "kind": "event",
+      "why": "Another lane frame.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"react\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"going\",\"n\":1}}"
+      },
+      "expect": {
+        "response": {
+          "rs": null
+        }
+      }
+    },
+    {
+      "id": "answer/read/none/duplicate-key",
+      "kind": "event",
+      "why": "A duplicate key makes the payload not a hello.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"going\",\"s\":\"no\",\"n\":1}}"
+      },
+      "expect": {
+        "response": {
+          "rs": null
+        }
+      }
+    },
+    {
+      "id": "answer/read/none/not-json",
+      "kind": "event",
+      "why": "Not JSON.",
+      "request": {
+        "op": "readAnswer",
+        "text": "hello"
+      },
+      "expect": {
+        "response": {
+          "rs": null
+        }
+      }
+    },
+    {
+      "id": "answer/read/none/array",
+      "kind": "event",
+      "why": "Not an object.",
+      "request": {
+        "op": "readAnswer",
+        "text": "[1]"
+      },
+      "expect": {
+        "response": {
+          "rs": null
+        }
+      }
+    },
+    {
+      "id": "answer/write/going",
+      "kind": "event",
+      "why": "The hello a device sends when its person answers: numbered by the clock when that is past what it holds.",
+      "request": {
+        "op": "writeAnswer",
+        "ak": "AAECAwQFBgcICQoLDA0ODw==",
+        "s": "going",
+        "g": 1,
+        "q": "Running late",
+        "prior": 3,
+        "now": 1795000000000
+      },
+      "expect": {
+        "response": {
+          "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"going\",\"g\":1,\"q\":\"Running late\",\"n\":1795000000000}}",
+          "n": 1795000000000,
+          "tie": "27a77a4916d84667401ce12306df084cc83b4fb7ff506c43af2f909a61311ed5"
+        }
+      }
+    },
+    {
+      "id": "answer/write/first",
+      "kind": "event",
+      "why": "A first answer: no prior.",
+      "request": {
+        "op": "writeAnswer",
+        "ak": "AAECAwQFBgcICQoLDA0ODw==",
+        "s": "maybe",
+        "now": 1795000000000
+      },
+      "expect": {
+        "response": {
+          "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"maybe\",\"n\":1795000000000}}",
+          "n": 1795000000000,
+          "tie": "a1306589fc6c0e0a6aab67568757b9258aafa8ee6af1d9c6208e4b717da2545d"
+        }
+      }
+    },
+    {
+      "id": "answer/write/clock-behind",
+      "kind": "event",
+      "why": "A device whose clock is behind what it has seen numbers one past it, never below.",
+      "request": {
+        "op": "writeAnswer",
+        "ak": "AAECAwQFBgcICQoLDA0ODw==",
+        "s": "going",
+        "prior": 1795000000000,
+        "now": 1794000000000
+      },
+      "expect": {
+        "response": {
+          "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"going\",\"n\":1795000000001}}",
+          "n": 1795000000001,
+          "tie": "2f969d55efa85bcf00da64fdce2be4bea10a8848bc9934af0889298d5f5406c1"
+        }
+      }
+    },
+    {
+      "id": "answer/write/clock-equal",
+      "kind": "event",
+      "why": "The clock at exactly the prior number: one past it.",
+      "request": {
+        "op": "writeAnswer",
+        "ak": "AAECAwQFBgcICQoLDA0ODw==",
+        "s": "going",
+        "prior": 1795000000000,
+        "now": 1795000000000
+      },
+      "expect": {
+        "response": {
+          "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"going\",\"n\":1795000000001}}",
+          "n": 1795000000001,
+          "tie": "2f969d55efa85bcf00da64fdce2be4bea10a8848bc9934af0889298d5f5406c1"
+        }
+      }
+    },
+    {
+      "id": "answer/write/repeat",
+      "kind": "event",
+      "why": "A repeat of the answer the device holds, in a later hello, names its n and changes nothing.",
+      "request": {
+        "op": "writeAnswer",
+        "ak": "AAECAwQFBgcICQoLDA0ODw==",
+        "s": "going",
+        "g": 1,
+        "n": 1795000000000
+      },
+      "expect": {
+        "response": {
+          "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"going\",\"g\":1,\"n\":1795000000000}}",
+          "n": 1795000000000,
+          "tie": "c0e27c740a00204c49fbfb2cfa1ff71438f6342f3162a175434db236c5f07771"
+        }
+      }
+    },
+    {
+      "id": "answer/write/no-drops-g",
+      "kind": "event",
+      "why": "A no carries no plus-ones.",
+      "request": {
+        "op": "writeAnswer",
+        "ak": "AAECAwQFBgcICQoLDA0ODw==",
+        "s": "no",
+        "g": 2,
+        "n": 4
+      },
+      "expect": {
+        "response": {
+          "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"no\",\"n\":4}}",
+          "n": 4,
+          "tie": "b60cf17efb67f2e3c0d81ac95ed699c88f30c9ff552866b6b95def3ed5d0125b"
+        }
+      }
+    },
+    {
+      "id": "answer/write/escapes",
+      "kind": "event",
+      "why": "A note is written as JSON text.",
+      "request": {
+        "op": "writeAnswer",
+        "ak": "AAECAwQFBgcICQoLDA0ODw==",
+        "s": "going",
+        "q": "\"hi\"\n",
+        "n": 1
+      },
+      "expect": {
+        "response": {
+          "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"going\",\"q\":\"\\\"hi\\\"\\n\",\"n\":1}}",
+          "n": 1,
+          "tie": "52bdc7de0ad55c1bd31e760adf37ced3c6190426e448b60eb91632d42f40692d"
+        }
+      }
+    },
+    {
+      "id": "answer/write/refused/s",
+      "kind": "event",
+      "why": "An unknown answer is not written.",
+      "request": {
+        "op": "writeAnswer",
+        "ak": "AAECAwQFBgcICQoLDA0ODw==",
+        "s": "yes",
+        "n": 1
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "id": "answer/write/refused/g",
+      "kind": "event",
+      "why": "Twenty-one plus-ones are not written.",
+      "request": {
+        "op": "writeAnswer",
+        "ak": "AAECAwQFBgcICQoLDA0ODw==",
+        "s": "going",
+        "g": 21,
+        "n": 1
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "id": "answer/write/refused/q",
+      "kind": "event",
+      "why": "A note of 501 scalars is not written.",
+      "request": {
+        "op": "writeAnswer",
+        "ak": "AAECAwQFBgcICQoLDA0ODw==",
+        "s": "going",
+        "q": "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+        "n": 1
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "id": "answer/write/refused/no-number",
+      "kind": "event",
+      "why": "An answer needs its number, or the clock to make one.",
+      "request": {
+        "op": "writeAnswer",
+        "ak": "AAECAwQFBgcICQoLDA0ODw==",
+        "s": "going"
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "id": "answer/write/refused/n-zero",
+      "kind": "event",
+      "why": "A number of 0 is not written.",
+      "request": {
+        "op": "writeAnswer",
+        "ak": "AAECAwQFBgcICQoLDA0ODw==",
+        "s": "going",
+        "n": 0
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "id": "answer/write/refused/past-max",
+      "kind": "event",
+      "why": "A prior at 2^53 - 1 leaves no number above it.",
+      "request": {
+        "op": "writeAnswer",
+        "ak": "AAECAwQFBgcICQoLDA0ODw==",
+        "s": "going",
+        "prior": 9007199254740991,
+        "now": 5
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "id": "answer/write/refused/ak",
+      "kind": "event",
+      "why": "A hello needs its access key.",
+      "request": {
+        "op": "writeAnswer",
+        "ak": "AAEC",
+        "s": "going",
+        "n": 1
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "id": "answer/tie/first",
+      "kind": "event",
+      "why": "Two answers of one person with the same n (two devices in one millisecond): each reads with its tie, and the one whose tie is lower wins on every device, whatever order they arrived in.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"going\",\"n\":7}}"
+      },
+      "expect": {
+        "response": {
+          "rs": {
+            "s": "going",
+            "g": 0,
+            "q": "",
+            "n": 7
+          },
+          "tie": "0f9482e9617f3babc5ffc9b78223e5ec8ace5383e35878027b5ffd99516822b4"
+        }
+      }
+    },
+    {
+      "id": "answer/tie/second",
+      "kind": "event",
+      "why": "The other of the two.",
+      "request": {
+        "op": "readAnswer",
+        "text": "{\"peachy\":\"hello\",\"v\":1,\"ak\":\"AAECAwQFBgcICQoLDA0ODw==\",\"rs\":{\"s\":\"no\",\"n\":7}}"
+      },
+      "expect": {
+        "response": {
+          "rs": {
+            "s": "no",
+            "g": 0,
+            "q": "",
+            "n": 7
+          },
+          "tie": "05c5ba3c1cb348ec07e1d69d309c634d749d72dc74c9e7b5707311972b27d1eb"
+        }
+      }
+    },
+    {
+      "id": "preview/write/full",
+      "kind": "event",
+      "why": "The invitation: no count, no place. The cover's pointer goes without its delete token.",
+      "request": {
+        "op": "writePreview",
+        "n": "Rooftop, after hours",
+        "ap": true,
+        "a": {
+          "v": 3,
+          "o": "obj/abc",
+          "k": "a2V5",
+          "n": "bm9uY2U",
+          "s": 1234,
+          "m": "image/jpeg",
+          "cs": 65536,
+          "d": "ZGlnZXN0",
+          "x": "ZGVsZXRl"
+        },
+        "ei": {
+          "s": 1795312800000,
+          "e": 1795327200000,
+          "z": "America/Los_Angeles",
+          "h": "Nadia",
+          "d": "Bring a jacket."
+        }
+      },
+      "expect": {
+        "response": {
+          "text": "{\"v\":1,\"n\":\"Rooftop, after hours\",\"c\":0,\"ap\":true,\"a\":{\"cs\":65536,\"d\":\"ZGlnZXN0\",\"k\":\"a2V5\",\"m\":\"image/jpeg\",\"n\":\"bm9uY2U\",\"o\":\"obj/abc\",\"s\":1234,\"v\":3},\"ei\":{\"v\":1,\"s\":1795312800000,\"e\":1795327200000,\"z\":\"America/Los_Angeles\",\"h\":\"Nadia\",\"d\":\"Bring a jacket.\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        "
+        }
+      }
+    },
+    {
+      "id": "preview/write/bare",
+      "kind": "event",
+      "why": "No date yet, no cover, no description, approval off.",
+      "request": {
+        "op": "writePreview",
+        "n": "Picnic",
+        "ap": false,
+        "ei": {
+          "h": "Nadia"
+        }
+      },
+      "expect": {
+        "response": {
+          "text": "{\"v\":1,\"n\":\"Picnic\",\"c\":0,\"ap\":false,\"ei\":{\"v\":1,\"h\":\"Nadia\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                "
+        }
+      }
+    },
+    {
+      "id": "preview/write/host-and-date-only",
+      "kind": "event",
+      "why": "With hd the name is empty, and the cover and the excerpt are left out.",
+      "request": {
+        "op": "writePreview",
+        "n": "Rooftop, after hours",
+        "ap": true,
+        "hd": true,
+        "a": {
+          "v": 3,
+          "o": "obj/abc",
+          "k": "a2V5",
+          "n": "bm9uY2U",
+          "s": 1234,
+          "m": "image/jpeg",
+          "cs": 65536,
+          "d": "ZGlnZXN0"
+        },
+        "ei": {
+          "s": 5,
+          "z": "UTC",
+          "h": "Nadia",
+          "d": "Bring a jacket."
+        }
+      },
+      "expect": {
+        "response": {
+          "text": "{\"v\":1,\"n\":\"\",\"c\":0,\"ap\":true,\"ei\":{\"v\":1,\"s\":5,\"z\":\"UTC\",\"h\":\"Nadia\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       "
+        }
+      }
+    },
+    {
+      "id": "preview/write/cuts",
+      "kind": "event",
+      "why": "The excerpt is the topic's first 140 scalars and the host's name at most 100.",
+      "request": {
+        "op": "writePreview",
+        "n": "R",
+        "ap": true,
+        "ei": {
+          "h": "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh",
+          "d": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+        }
+      },
+      "expect": {
+        "response": {
+          "text": "{\"v\":1,\"n\":\"R\",\"c\":0,\"ap\":true,\"ei\":{\"v\":1,\"h\":\"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh\",\"d\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        "
+        }
+      }
+    },
+    {
+      "id": "preview/write/canceled",
+      "kind": "event",
+      "why": "A canceled event says so.",
+      "request": {
+        "op": "writePreview",
+        "n": "R",
+        "ap": true,
+        "ei": {
+          "s": 5,
+          "h": "Nadia",
+          "x": true
+        }
+      },
+      "expect": {
+        "response": {
+          "text": "{\"v\":1,\"n\":\"R\",\"c\":0,\"ap\":true,\"ei\":{\"v\":1,\"s\":5,\"h\":\"Nadia\",\"x\":true}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       "
+        }
+      }
+    },
+    {
+      "id": "preview/write/drops-excerpt-first",
+      "kind": "event",
+      "why": "An invitation that would pass the preview's 1,998 inner bytes drops the excerpt.",
+      "request": {
+        "op": "writePreview",
+        "n": "RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR",
+        "ap": true,
+        "a": {
+          "v": 3,
+          "o": "oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo",
+          "k": "a2V5",
+          "n": "bm9uY2U",
+          "s": 1234,
+          "m": "image/jpeg",
+          "cs": 65536,
+          "d": "ZGlnZXN0"
+        },
+        "ei": {
+          "h": "Nadia",
+          "d": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+        }
+      },
+      "expect": {
+        "response": {
+          "text": "{\"v\":1,\"n\":\"RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR\",\"c\":0,\"ap\":true,\"a\":{\"cs\":65536,\"d\":\"ZGlnZXN0\",\"k\":\"a2V5\",\"m\":\"image/jpeg\",\"n\":\"bm9uY2U\",\"o\":\"oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo\",\"s\":1234,\"v\":3},\"ei\":{\"v\":1,\"h\":\"Nadia\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                               "
+        }
+      }
+    },
+    {
+      "id": "preview/write/drops-cover-next",
+      "kind": "event",
+      "why": "Then the cover.",
+      "request": {
+        "op": "writePreview",
+        "n": "R",
+        "ap": true,
+        "a": {
+          "v": 3,
+          "o": "oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo",
+          "k": "a2V5",
+          "n": "bm9uY2U",
+          "s": 1234,
+          "m": "image/jpeg",
+          "cs": 65536,
+          "d": "ZGlnZXN0"
+        },
+        "ei": {
+          "h": "Nadia",
+          "d": "Bring a jacket."
+        }
+      },
+      "expect": {
+        "response": {
+          "text": "{\"v\":1,\"n\":\"R\",\"c\":0,\"ap\":true,\"ei\":{\"v\":1,\"h\":\"Nadia\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      "
+        }
+      }
+    },
+    {
+      "id": "preview/write/bad-end-left-out",
+      "kind": "event",
+      "why": "A display field that does not read is left out, never written.",
+      "request": {
+        "op": "writePreview",
+        "n": "R",
+        "ap": true,
+        "ei": {
+          "s": 5,
+          "e": 4,
+          "h": "N"
+        }
+      },
+      "expect": {
+        "response": {
+          "text": "{\"v\":1,\"n\":\"R\",\"c\":0,\"ap\":true,\"ei\":{\"v\":1,\"s\":5,\"h\":\"N\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    "
+        }
+      }
+    },
+    {
+      "id": "preview/write/refused/host-not-string",
+      "kind": "event",
+      "why": "The host's name is a string.",
+      "request": {
+        "op": "writePreview",
+        "n": "R",
+        "ap": true,
+        "ei": {
+          "h": 5
+        }
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "id": "preview/write/refused/no-ei",
+      "kind": "event",
+      "why": "An invitation needs its ei block.",
+      "request": {
+        "op": "writePreview",
+        "n": "R",
+        "ap": true
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "id": "preview/read/full",
+      "kind": "event",
+      "why": "An invitation as written.",
+      "request": {
+        "op": "readPreview",
+        "text": "{\"v\":1,\"n\":\"Rooftop\",\"c\":0,\"ap\":true,\"a\":{\"v\":3,\"o\":\"obj/abc\",\"k\":\"a2V5\",\"n\":\"bm9uY2U\",\"s\":1234,\"m\":\"image/jpeg\",\"cs\":65536,\"d\":\"ZGlnZXN0\"},\"ei\":{\"v\":1,\"s\":5,\"e\":6,\"z\":\"UTC\",\"h\":\"Nadia\",\"d\":\"Bring a jacket.\",\"x\":true}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    "
+      },
+      "expect": {
+        "response": {
+          "preview": {
+            "n": "Rooftop",
+            "ap": true,
+            "a": {
+              "v": 3,
+              "o": "obj/abc",
+              "k": "a2V5",
+              "n": "bm9uY2U",
+              "s": 1234,
+              "m": "image/jpeg",
+              "cs": 65536,
+              "d": "ZGlnZXN0"
+            },
+            "ei": {
+              "v": 1,
+              "s": 5,
+              "e": 6,
+              "z": "UTC",
+              "h": "Nadia",
+              "d": "Bring a jacket.",
+              "x": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "preview/read/bare",
+      "kind": "event",
+      "why": "Only what is required.",
+      "request": {
+        "op": "readPreview",
+        "text": "{\"v\":1,\"n\":\"\",\"c\":0,\"ap\":false,\"ei\":{\"v\":1,\"h\":\"\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           "
+      },
+      "expect": {
+        "response": {
+          "preview": {
+            "n": "",
+            "ap": false,
+            "ei": {
+              "v": 1,
+              "h": ""
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "preview/read/unknown-keys",
+      "kind": "event",
+      "why": "Unknown keys are ignored, in the preview and in ei.",
+      "request": {
+        "op": "readPreview",
+        "text": "{\"v\":1,\"n\":\"R\",\"c\":0,\"ap\":true,\"zz\":1,\"ei\":{\"v\":1,\"h\":\"N\",\"zz\":2}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            "
+      },
+      "expect": {
+        "response": {
+          "preview": {
+            "n": "R",
+            "ap": true,
+            "ei": {
+              "v": 1,
+              "h": "N"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "preview/read/bad-cover-dropped",
+      "kind": "event",
+      "why": "A cover pointer that is not an object is dropped; the invitation still reads.",
+      "request": {
+        "op": "readPreview",
+        "text": "{\"v\":1,\"n\":\"R\",\"c\":0,\"ap\":true,\"a\":\"x\",\"ei\":{\"v\":1,\"h\":\"N\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  "
+      },
+      "expect": {
+        "response": {
+          "preview": {
+            "n": "R",
+            "ap": true,
+            "ei": {
+              "v": 1,
+              "h": "N"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "preview/read/lenient/excerpt-too-long",
+      "kind": "event",
+      "why": "An excerpt of 141 scalars is a display field: left out.",
+      "request": {
+        "op": "readPreview",
+        "text": "{\"v\":1,\"n\":\"R\",\"c\":0,\"ap\":true,\"ei\":{\"v\":1,\"h\":\"N\",\"d\":\"ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      "
+      },
+      "expect": {
+        "response": {
+          "preview": {
+            "n": "R",
+            "ap": true,
+            "ei": {
+              "v": 1,
+              "h": "N"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "preview/read/lenient/end-before-start",
+      "kind": "event",
+      "why": "A time that does not read is left out.",
+      "request": {
+        "op": "readPreview",
+        "text": "{\"v\":1,\"n\":\"R\",\"c\":0,\"ap\":true,\"ei\":{\"v\":1,\"s\":5,\"e\":5,\"h\":\"N\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              "
+      },
+      "expect": {
+        "response": {
+          "preview": {
+            "n": "R",
+            "ap": true,
+            "ei": {
+              "v": 1,
+              "s": 5,
+              "h": "N"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "preview/read/old-block-name",
+      "kind": "event",
+      "why": "A preview whose block is named ev is not an event's.",
+      "request": {
+        "op": "readPreview",
+        "text": "{\"v\":1,\"n\":\"R\",\"c\":0,\"ap\":true,\"ev\":{\"v\":1,\"h\":\"N\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          "
+      },
+      "expect": {
+        "response": {
+          "preview": null
+        }
+      }
+    },
+    {
+      "id": "preview/read/refused/group-preview",
+      "kind": "event",
+      "why": "A group link's preview has no ei: not an event.",
+      "request": {
+        "op": "readPreview",
+        "text": "{\"v\":1,\"n\":\"Sunday climbers\",\"c\":12,\"ap\":false}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               "
+      },
+      "expect": {
+        "response": {
+          "preview": null
+        }
+      }
+    },
+    {
+      "id": "preview/read/refused/count",
+      "kind": "event",
+      "why": "An invitation never carries a count.",
+      "request": {
+        "op": "readPreview",
+        "text": "{\"v\":1,\"n\":\"R\",\"c\":3,\"ap\":true,\"ei\":{\"v\":1,\"h\":\"N\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          "
+      },
+      "expect": {
+        "response": {
+          "preview": null
+        }
+      }
+    },
+    {
+      "id": "preview/read/refused/no-count",
+      "kind": "event",
+      "why": "c is required, and 0.",
+      "request": {
+        "op": "readPreview",
+        "text": "{\"v\":1,\"n\":\"R\",\"ap\":true,\"ei\":{\"v\":1,\"h\":\"N\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                "
+      },
+      "expect": {
+        "response": {
+          "preview": null
+        }
+      }
+    },
+    {
+      "id": "preview/read/refused/v-2",
+      "kind": "event",
+      "why": "A preview format this build does not know.",
+      "request": {
+        "op": "readPreview",
+        "text": "{\"v\":2,\"n\":\"R\",\"c\":0,\"ap\":true,\"ei\":{\"v\":1,\"h\":\"N\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          "
+      },
+      "expect": {
+        "response": {
+          "preview": null
+        }
+      }
+    },
+    {
+      "id": "preview/read/refused/ei-v-2",
+      "kind": "event",
+      "why": "An ei format this build does not know.",
+      "request": {
+        "op": "readPreview",
+        "text": "{\"v\":1,\"n\":\"R\",\"c\":0,\"ap\":true,\"ei\":{\"v\":2,\"h\":\"N\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          "
+      },
+      "expect": {
+        "response": {
+          "preview": null
+        }
+      }
+    },
+    {
+      "id": "preview/read/refused/ei-no-host",
+      "kind": "event",
+      "why": "ei needs h.",
+      "request": {
+        "op": "readPreview",
+        "text": "{\"v\":1,\"n\":\"R\",\"c\":0,\"ap\":true,\"ei\":{\"v\":1}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  "
+      },
+      "expect": {
+        "response": {
+          "preview": null
+        }
+      }
+    },
+    {
+      "id": "preview/read/refused/ei-host-too-long",
+      "kind": "event",
+      "why": "A host name of 101 scalars.",
+      "request": {
+        "op": "readPreview",
+        "text": "{\"v\":1,\"n\":\"R\",\"c\":0,\"ap\":true,\"ei\":{\"v\":1,\"h\":\"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      "
+      },
+      "expect": {
+        "response": {
+          "preview": null
+        }
+      }
+    },
+    {
+      "id": "preview/read/refused/ei-x-false",
+      "kind": "event",
+      "why": "x is the literal true.",
+      "request": {
+        "op": "readPreview",
+        "text": "{\"v\":1,\"n\":\"R\",\"c\":0,\"ap\":true,\"ei\":{\"v\":1,\"h\":\"N\",\"x\":false}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                "
+      },
+      "expect": {
+        "response": {
+          "preview": null
+        }
+      }
+    },
+    {
+      "id": "preview/read/refused/ap-not-boolean",
+      "kind": "event",
+      "why": "ap is a boolean.",
+      "request": {
+        "op": "readPreview",
+        "text": "{\"v\":1,\"n\":\"R\",\"c\":0,\"ap\":1,\"ei\":{\"v\":1,\"h\":\"N\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             "
+      },
+      "expect": {
+        "response": {
+          "preview": null
+        }
+      }
+    },
+    {
+      "id": "preview/read/refused/n-not-string",
+      "kind": "event",
+      "why": "n is a string.",
+      "request": {
+        "op": "readPreview",
+        "text": "{\"v\":1,\"n\":5,\"c\":0,\"ap\":true,\"ei\":{\"v\":1,\"h\":\"N\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            "
+      },
+      "expect": {
+        "response": {
+          "preview": null
+        }
+      }
+    },
+    {
+      "id": "preview/read/refused/duplicate-key",
+      "kind": "event",
+      "why": "A duplicate key.",
+      "request": {
+        "op": "readPreview",
+        "text": "{\"v\":1,\"n\":\"R\",\"n\":\"S\",\"c\":0,\"ap\":true,\"ei\":{\"v\":1,\"h\":\"N\"}}"
+      },
+      "expect": {
+        "response": {
+          "preview": null
+        }
+      }
+    },
+    {
+      "id": "preview/read/refused/not-json",
+      "kind": "event",
+      "why": "Not JSON.",
+      "request": {
+        "op": "readPreview",
+        "text": "preview"
+      },
+      "expect": {
+        "response": {
+          "preview": null
+        }
+      }
+    },
+    {
+      "id": "door/unknown-op",
+      "kind": "event",
+      "why": "An op the codec does not know is refused, never answered.",
+      "request": {
+        "op": "readEverything"
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "id": "door/missing-argument",
+      "kind": "event",
+      "why": "A missing argument is refused.",
+      "request": {
+        "op": "readState"
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "id": "preview/write/ask-keys",
+      "kind": "event",
+      "why": "The invitation lists the admins' ask keys (the preview's ak, a governed inbox's), to which an asker seals its ask.",
+      "request": {
+        "op": "writePreview",
+        "n": "R",
+        "ap": true,
+        "ei": {
+          "h": "Nadia"
+        },
+        "ak": [
+          "5NaJ-nwnouE7eUINEIOLUVFNLbIDsx6Lx08ydAwhPn4",
+          "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ"
+        ]
+      },
+      "expect": {
+        "response": {
+          "text": "{\"v\":1,\"n\":\"R\",\"c\":0,\"ap\":true,\"ak\":[\"5NaJ-nwnouE7eUINEIOLUVFNLbIDsx6Lx08ydAwhPn4\",\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"],\"ei\":{\"v\":1,\"h\":\"Nadia\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   "
+        }
+      }
+    },
+    {
+      "id": "preview/write/refused/bad-ask-key",
+      "kind": "event",
+      "why": "An ask key that is not 32 bytes is not written.",
+      "request": {
+        "op": "writePreview",
+        "n": "R",
+        "ap": true,
+        "ei": {
+          "h": "N"
+        },
+        "ak": [
+          "short"
+        ]
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "id": "preview/read/ask-keys",
+      "kind": "event",
+      "why": "The admins' ask keys an asker reads (the preview's ak); one that does not read is left out.",
+      "request": {
+        "op": "readPreview",
+        "text": "{\"v\":1,\"n\":\"R\",\"c\":0,\"ap\":true,\"ak\":[\"5NaJ-nwnouE7eUINEIOLUVFNLbIDsx6Lx08ydAwhPn4\",\"short\",\"hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ\"],\"ei\":{\"v\":1,\"h\":\"N\"}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               "
+      },
+      "expect": {
+        "response": {
+          "preview": {
+            "n": "R",
+            "ap": true,
+            "ak": [
+              "5NaJ-nwnouE7eUINEIOLUVFNLbIDsx6Lx08ydAwhPn4",
+              "hVuQWsM4pUxAd8IqT_hVP37hUHw932wDVTi6PDtVoCQ"
+            ],
+            "ei": {
+              "v": 1,
+              "h": "N"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

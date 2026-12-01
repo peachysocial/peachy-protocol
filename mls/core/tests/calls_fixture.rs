@@ -96,6 +96,7 @@ fn every_call_case_gets_the_verdict_it_expects() {
         "mediaAdvance",
         "mediaKeyPair",
         "openMediaGrant",
+        "botSeat",
     ] {
         assert!(calls.contains(call), "no `{call}` case");
     }
@@ -256,6 +257,7 @@ fn a_signed_joined_must_name_its_senders_own_leaf() {
                 started_at_ms: 0,
                 media_key_pq: Vec::new(),
                 participation: None,
+                bot_seat: Vec::new(),
             },
         )
     };

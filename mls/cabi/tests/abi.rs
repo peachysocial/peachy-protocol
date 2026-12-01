@@ -5249,6 +5249,7 @@ fn call_door_after_a_removal_merged_elsewhere(door: CallDoor) {
                 started_at_ms: 0,
                 media_key_pq: Vec::new(),
                 participation: None,
+                bot_seat: Vec::new(),
             },
         );
         // A participant's heartbeat.

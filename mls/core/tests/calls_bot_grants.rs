@@ -16,12 +16,20 @@
 //!    or not handed in yet, a device binds no bot leaf and grants it
 //!    nothing: its signed `Joined` is refused, and one bound while it was on
 //!    is unbound and rotated past at the next door.
+//! 5. A bot is bound only to the row the server seated it in
+//!    (docs/bots.md §A bot's seat): its signed `Joined` binds only
+//!    under the server's seat for that call, that id and its own account,
+//!    so it never takes a person's row, another bot's, or an id nobody
+//!    issued it, and its own core starts no participation without one.
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 mod support;
 
-use peachy_mls_core::call::{CallSignal, CallSignalBody, OpenedCallSignal};
+use peachy_mls_core::call::{
+    call_media_key_pair, call_media_pq_key_pair, sign_bot_call_seat, CallSignal, CallSignalBody,
+    OpenedCallSignal, Participation,
+};
 use peachy_mls_core::{Client, ClientConfig, Incoming, PeachyStorage};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -99,7 +107,7 @@ fn three() -> Vec<Client> {
     all
 }
 
-/// Each person's device names the bot (its person said OK).
+/// Each person's device names the bot (the chat addresses it).
 fn ok_the_bot(all: &mut [Client], people: &[usize]) {
     for &i in people {
         let answer = media(
@@ -140,6 +148,30 @@ fn settle(all: &mut [Client], from: usize, envelopes: Vec<Vec<u8>>) {
     }
 }
 
+/// The seat the server's `JoinCall` answers `actor` with for `participant`
+/// in this call: signed with the test issuer's key, the one every member
+/// trusts (support's `issuer`, seed 7s).
+fn seat(participant: &str, actor: &str) -> Vec<u8> {
+    let server = issuer();
+    sign_bot_call_seat(&[7u8; 32], server.kid(), &CALL_ID, participant, actor).unwrap()
+}
+
+/// `all[i]` starts its participation: the bot (index 2) under the seat the
+/// server gave it for that id, a person under none.
+fn start(all: &mut [Client], i: usize, participant: &str, session: &str) {
+    let tracks = [format!("{session}-audio")];
+    if all[i].identity().is_bot() {
+        let seat = seat(participant, BOT);
+        all[i]
+            .call_media_start_as_bot(GROUP, &CALL_ID, participant, session, &tracks, &seat)
+            .unwrap();
+    } else {
+        all[i]
+            .call_media_start(GROUP, &CALL_ID, participant, session, &tracks)
+            .unwrap();
+    }
+}
+
 fn joined_envelope(member: &mut Client, participant: &str, session: &str) -> Vec<u8> {
     let signal = CallSignal::new(
         CALL_ID,
@@ -152,21 +184,14 @@ fn joined_envelope(member: &mut Client, participant: &str, session: &str) -> Vec
             started_at_ms: 0,
             media_key_pq: Vec::new(),
             participation: None,
+            bot_seat: Vec::new(),
         },
     );
     member.seal_call_signal_on_mls_lane(GROUP, &signal).unwrap()
 }
 
 fn join(all: &mut [Client], i: usize, participant: &str, session: &str) {
-    all[i]
-        .call_media_start(
-            GROUP,
-            &CALL_ID,
-            participant,
-            session,
-            &[format!("{session}-audio")],
-        )
-        .unwrap();
+    start(all, i, participant, session);
     let envelope = joined_envelope(&mut all[i], participant, session);
     settle(all, i, vec![envelope]);
     let grants = all[i].call_media_share(GROUP, &CALL_ID).unwrap();
@@ -234,7 +259,7 @@ fn naming_a_bot_grants_it_and_dropping_it_rotates_past_it() {
     join(&mut all, 1, "p-bo", "s-bo");
     join(&mut all, 2, "p-bot", "s-bot");
     assert_eq!(keyed_for(&mut all[2], ada_leaf), Some(false));
-    // Ada said OK: her device names the bot, and grants it.
+    // Ada's device names the bot, and grants it.
     let answer = media(
         &mut all[0],
         json!({"op": "grantBots", "callId": call_hex(), "actors": [BOT]}),
@@ -242,7 +267,7 @@ fn naming_a_bot_grants_it_and_dropping_it_rotates_past_it() {
     settle(&mut all, 0, sent(&answer));
     assert_eq!(keyed_for(&mut all[2], ada_leaf), Some(true));
     assert_eq!(keyed_for(&mut all[2], bo_leaf), Some(false));
-    // Bo, who never said OK, still reads Ada.
+    // Bo, whose device never names it, still reads Ada.
     assert_eq!(keyed_for(&mut all[1], ada_leaf), Some(true));
     // Naming it again owes nothing.
     let again = media(
@@ -281,15 +306,7 @@ fn a_removed_bot_stays_out_under_a_new_participant_id() {
     // The bot's leaf comes back under the id its operator's own person
     // account joined with: refused at both.
     all[2].call_media_end(GROUP, &CALL_ID).unwrap();
-    all[2]
-        .call_media_start(
-            GROUP,
-            &CALL_ID,
-            "p-operator",
-            "s-op",
-            &["s-op-audio".into()],
-        )
-        .unwrap();
+    start(&mut all, 2, "p-operator", "s-op");
     let envelope = joined_envelope(&mut all[2], "p-operator", "s-op");
     for i in [0, 1] {
         assert!(try_open(&mut all[i], &envelope).is_none(), "refused at {i}");
@@ -314,9 +331,7 @@ fn a_device_that_never_bound_the_bot_keeps_it_out_when_told_whose_it_was() {
         json!({"op": "remove", "callId": call_hex(), "participantId": "p-bot", "botActor": BOT}),
     );
     assert!(sent(&answer).is_empty());
-    all[2]
-        .call_media_start(GROUP, &CALL_ID, "p-bot-2", "s-bot", &["s-bot-audio".into()])
-        .unwrap();
+    start(&mut all, 2, "p-bot-2", "s-bot");
     let envelope = joined_envelope(&mut all[2], "p-bot-2", "s-bot");
     assert!(try_open(&mut all[1], &envelope).is_none());
     assert!(
@@ -335,7 +350,7 @@ fn with_bots_calls_off_a_bots_joined_binds_nowhere_and_it_is_granted_nothing() {
     bots_calls(&mut all[1], None);
     join(&mut all, 0, "p-ada", "s-ada");
     join(&mut all, 1, "p-bo", "s-bo");
-    // Both said OK to the bot: only the flag keeps it out.
+    // Both devices name the bot: only the flag keeps it out.
     ok_the_bot(&mut all, &[0, 1]);
     join(&mut all, 2, "p-bot", "s-bot");
     let again = joined_envelope(&mut all[2], "p-bot", "s-bot");
@@ -369,7 +384,7 @@ fn devices_that_disagree_on_bots_calls_keep_the_peoples_call_whole() {
     join(&mut all, 2, "p-bot", "s-bot");
     assert!(keyed_for(&mut all[0], bot_leaf).is_none(), "off: not bound");
     assert!(keyed_for(&mut all[1], bot_leaf).is_some(), "on: bound");
-    // The bot reads Bo, who sees on and said OK, and not Ada.
+    // The bot reads Bo, who sees on and names it, and not Ada.
     assert_eq!(keyed_for(&mut all[2], bo_leaf), Some(true));
     assert_ne!(keyed_for(&mut all[2], ada_leaf), Some(true));
     // Ada and Bo still read each other.
@@ -524,4 +539,140 @@ fn bots_calls_off_then_on_binds_the_bot_again_at_its_next_joined() {
         json!({"op": "grantBots", "callId": call_hex(), "actors": [BOT]}),
     )));
     assert!(grants_bot(&mut all[2], &out), "on: granted again");
+}
+
+/// What `member`'s core says to `envelope`: `Ok` bound (or taken), `Err`
+/// its refusal.
+fn open_verdict(member: &mut Client, envelope: &[u8]) -> Result<OpenedCallSignal, String> {
+    let inner = member.open_envelope(envelope).unwrap().unwrap().inner;
+    member
+        .open_call_signal(GROUP, &inner)
+        .map_err(|err| err.to_string())
+}
+
+/// A signed `Joined` from the bot's leaf as a core of its operator's own
+/// making writes it: real call keys of its own, a fresh participation mark,
+/// any participant id and any seat.
+fn forged_joined(bot: &mut Client, participant: &str, seat: Vec<u8>, seq: u64) -> Vec<u8> {
+    let (_, x25519) = call_media_key_pair(&[0x60 + seq as u8; 32]).unwrap();
+    let (_, x_wing) = call_media_pq_key_pair(&[0x70 + seq as u8; 32]).unwrap();
+    let signal = CallSignal::new(
+        CALL_ID,
+        CallSignalBody::Joined {
+            participant_id: participant.into(),
+            session_id: String::new(),
+            track_names: Vec::new(),
+            leaf_index: leaf(bot),
+            media_key: x25519.to_vec(),
+            started_at_ms: NOW as u64 * 1000 + seq,
+            media_key_pq: x_wing,
+            participation: Some(Participation {
+                id: [seq as u8; 16],
+                seq,
+            }),
+            bot_seat: seat,
+        },
+    );
+    bot.seal_call_signal_as_written(GROUP, &signal).unwrap()
+}
+
+#[test]
+fn a_bot_is_bound_only_to_the_row_the_server_seated_it_in() {
+    let mut all = three();
+    let bot_leaf = leaf(&all[2]);
+    join(&mut all, 0, "p-ada", "s-ada");
+    join(&mut all, 1, "p-bo", "s-bo");
+    ok_the_bot(&mut all, &[0, 1]);
+    // Its operator joined under a person's call tokens as `p-anon`, and has
+    // the bot's Joined claim that row: with no seat, with the bot's own seat
+    // for its real row, or with another bot's seat for that bot's row.
+    let other_bot = "actor-other-bot";
+    for (seq, (participant, seat)) in [
+        ("p-anon", Vec::new()),
+        ("p-anon", seat("p-bot", BOT)),
+        ("p-other", seat("p-other", other_bot)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let seq = seq as u64 + 1;
+        let envelope = forged_joined(&mut all[2], participant, seat, seq);
+        for i in [0, 1] {
+            let refused = open_verdict(&mut all[i], &envelope)
+                .err()
+                .unwrap_or_else(|| panic!("{participant} #{seq}: bound at {i}"));
+            assert!(
+                refused.contains("without the server's seat"),
+                "{participant} #{seq} at {i}: {refused}"
+            );
+            assert!(
+                keyed_for(&mut all[i], bot_leaf).is_none(),
+                "no tile, no keys at {i}"
+            );
+        }
+    }
+    // A seat under a key the members don't trust seats nothing either.
+    let rogue = sign_bot_call_seat(&[9u8; 32], issuer().kid(), &CALL_ID, "p-anon", BOT).unwrap();
+    let envelope = forged_joined(&mut all[2], "p-anon", rogue, 9);
+    for i in [0, 1] {
+        assert!(
+            open_verdict(&mut all[i], &envelope).is_err(),
+            "rogue key at {i}"
+        );
+    }
+    // The server's seat for the row it gave the bot: bound, and granted.
+    let envelope = forged_joined(&mut all[2], "p-bot", seat("p-bot", BOT), 10);
+    for i in [0, 1] {
+        let opened = open_verdict(&mut all[i], &envelope).expect("its own row binds");
+        settle(&mut all, i, opened.send);
+        assert!(keyed_for(&mut all[i], bot_leaf).is_some(), "bound at {i}");
+    }
+}
+
+#[test]
+fn a_bots_own_core_starts_only_under_a_seat_that_holds_and_sends_it() {
+    let mut all = three();
+    let bot_leaf = leaf(&all[2]);
+    // No seat, another id's, another bot's, another call's: refused.
+    assert!(all[2]
+        .call_media_start(GROUP, &CALL_ID, "p-bot", "s-bot", &[])
+        .is_err());
+    for wrong in [
+        seat("p-anon", BOT),
+        seat("p-bot", "actor-other-bot"),
+        sign_bot_call_seat(
+            &[7u8; 32],
+            issuer().kid(),
+            b"fedcba9876543210",
+            "p-bot",
+            BOT,
+        )
+        .unwrap(),
+    ] {
+        assert!(all[2]
+            .call_media_start_as_bot(GROUP, &CALL_ID, "p-bot", "s-bot", &[], &wrong)
+            .is_err());
+    }
+    // A person's participation carries none.
+    assert!(all[0]
+        .call_media_start_as_bot(GROUP, &CALL_ID, "p-ada", "s-ada", &[], &seat("p-ada", ADA))
+        .is_err());
+    // Through the JSON door, as the SDK starts: the seat in `botSeatHex`.
+    let hex: String = seat("p-bot", BOT)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    media(
+        &mut all[2],
+        json!({"op": "start", "callId": call_hex(), "participantId": "p-bot", "sessionId": "s-bot",
+               "trackNames": ["s-bot-audio"], "botSeatHex": hex}),
+    );
+    join(&mut all, 0, "p-ada", "s-ada");
+    let envelope = joined_envelope(&mut all[2], "p-bot", "s-bot");
+    let opened = open_verdict(&mut all[0], &envelope).expect("its core sends the seat");
+    match &opened.signal.body {
+        CallSignalBody::Joined { bot_seat, .. } => assert_eq!(bot_seat, &seat("p-bot", BOT)),
+        other => panic!("not a Joined: {other:?}"),
+    }
+    assert!(keyed_for(&mut all[0], bot_leaf).is_some());
 }

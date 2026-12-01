@@ -169,7 +169,10 @@ The floor is kept **per store key**, and a reader MUST NOT forget one: not
 when it drops the key, not when the person starts over, not on a sign-out,
 and not when the install starts over as a new device. A device that takes
 a store key again (from disk, a box or the PIN vault) takes back its floor,
-whatever identity root comes with it. The reference clients file each
+whatever identity root comes with it. Floors end only with the install's
+own storage: an uninstalled app, or local data erased because the key that
+seals it at rest is lost (and the floors with it). What signs in after that
+is a new device, and has no floor. The reference clients file each
 floor under the first 16 bytes of
 `SHA-256("peachy store floor v1" || 0x00 || store_key)`, in hex.
 
@@ -462,6 +465,7 @@ Keyed by the conversation's group id.
 | `archivedAt` | number | Archived since this moment. |
 | `successor` | string | The group id this group was founded again under, that this account follows ([A commit the policy refuses](delivery.md#a-commit-the-policy-refuses)). Written only on the old group's record. |
 | `rejoin` | array of strings | A governed group's people to ask for a seat from a device that holds nothing of it: actor ids, the group's admins first, at most 16, never your own. |
+| `accepted` | `true` | An encrypted event only: you said yes to it on one of your devices (founded it, asked in by its link, accepted an invitation, or accepted it as a request), so every device of yours draws it as yours, not as a request ([Governed by its hosts](events.md#governed-by-its-hosts)). Only those acts write it, never how a device got in: a device that joined by a resync, or that another device of yours seated, takes the event's standing from this record. Leave, Decline and a removal remove it (a removal is a commit by somebody else that takes your last leaf); any other value is not a yes. |
 
 Rules that every client applies when it reads these:
 
